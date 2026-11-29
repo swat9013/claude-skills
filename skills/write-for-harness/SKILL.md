@@ -138,7 +138,7 @@ findings を 1 件ずつ次の区分に分け、Act on だけを対象ファイ�
 | Consider | 範囲内の指摘のうち Act on に当たらないもの (reference を引けない改善余地・info・誤検知か意図的な設計とみた指摘) | 反映せず、理由を添えて返す。直すかは呼び出し元が決める |
 | Noted | 範囲外の指摘と、不採用と宣言された指摘 | 反映せず、記録として返す |
 
-設計 doc の指摘 (category が `conformance` / `design drift`) は、範囲内なら手順 4 で Read した principle-design-conformance の区分で置く。同 leaf が agent が直すとする指摘は Act on (引く reference の行は設計 doc の行) にし、人へ返すとする指摘は Consider に「方針の変更 — 人へ返す」を理由に添えて置く — 設計 doc を変えるのは人の決定なので、本 skill も呼び出し元も設計 doc を書き換えて解消しない。設計 doc と他の規範が食い違う指摘は principle-norm-precedence で裁き、設計 doc が勝たなければ Consider に置いて、勝った規範の行か、優先順位で決まらないことを理由に添える。
+設計 doc の指摘 (category が `conformance` / `design drift`) は、範囲内なら手順 4 で Read した principle-design-conformance の区分で置く。同 leaf が agent が直すとする指摘は Act on (引く reference の行は設計 doc の行) にし、人へ返すとする指摘は Consider に「方針の変更 — 人へ返す」を理由に添えて置く — 設計 doc を変えるのは人の決定なので、本 skill も呼び出し元も、設計 doc を書き換えたことで解消したとしない (呼び出し元が設計 doc の直しを書くなら、人が変更を受け入れるかを決めるときに読む、判断を要する箇所として人へ返す)。設計 doc と他の規範が食い違う指摘は principle-norm-precedence で裁き、設計 doc が勝たなければ Consider に置いて、勝った規範の行か、優先順位で決まらないことを理由に添える。
 
 指摘はどれもこの 3 区分のどれかに置き、外したい指摘も Consider に理由を添えて置く — 指摘を落とせるのは反証だけで、本 skill は反証の工程を持たない。
 

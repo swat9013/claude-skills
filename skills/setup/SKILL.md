@@ -176,7 +176,7 @@ Claude Code 内蔵 sandbox の設定。macOS / Linux / WSL2 で動く。
 |---|---|---|
 | sandbox 本体 | `enabled: true` / `failIfUnavailable: true` / `autoAllowBashIfSandboxed: true` / `allowUnsandboxedCommands: false` | 起動不能時に unsandboxed へ黙って fallback させない。`dangerouslyDisableSandbox` による脱出を全面禁止 |
 | sandbox 脱出 (普遍) | `excludedCommands` に `gh:*` / `glab:*` / `herdr:*` と、subprocess で gh・herdr を起動する skill script の tilde path | **sandbox の設計由来**の制約。`gh` / `glab` は credential (`~/.config/gh` 等) が sandbox の credential 保護で読めず起動失敗、`herdr` は socket connect が遮断される。**除外したコマンドには sandbox の制約が一切かからない**ので、守りは permission 層だけになる — 破壊的な subcommand を含むものは deny と対で扱う |
-| filesystem 書込 | `allowWrite` に `~/.claude/metrics` / `~/.cache/uv` | 順に permission 記録・uv 実行の cache。いずれも cwd 外なので既定では書けない |
+| filesystem 書込 | `allowWrite` に `~/.claude/metrics` / `~/.cache/uv` / `~/.local/state/swat-skills` | 順に permission 記録・uv 実行の cache・goal-drive の goal の記録。いずれも cwd 外なので既定では書けない |
 | network | `allowedDomains` に `github.com` / `api.github.com` / `*.githubusercontent.com` / `codeload.github.com` / `api.anthropic.com` / `statsig.anthropic.com` | ここまでが実依存の最小。言語 ecosystem の domain (`pypi.org` / registry 系) は**適用先の依存に合わせてアレンジ提案で足す** |
 
 ## 環境依存チューニング

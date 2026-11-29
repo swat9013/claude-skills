@@ -69,8 +69,9 @@ system.md / usecases.md / domain.puml の 3 成果物は既定で全部作る。
    ```
 
    `.svg` は `.puml` と必ず対で更新する (source だけ直すと README が古い図を貼り続ける)
-4. 決定の根拠と退けた案を `rationale.md` に、根拠に要る日付つきの観測を `observations/` に書く。決定のうち記録として残す価値があるものは `decision/NNNN-<slug>.md` に記録する (基準と様式は artifacts.md)。rationale.md と observations/ の文面は、書く前に逐語でユーザーへ示し、承認された文面だけを書く
+4. 決定の根拠と退けた案を `rationale.md` に、根拠に要る日付つきの観測を `observations/` に書く。決定のうち記録として残す価値があるものは `decision/NNNN-<slug>.md` に記録する (基準と様式は artifacts.md)。rationale.md・observations/・decision/ の文面はユーザーに問わずに書く — ユーザーは変更を受け入れるかを決めるときに手順 6 の一覧で文面を読むので、書く前に問うと同じ文面を 2 度読ませる。問うのは、どの観測を根拠に採るかのように、調べても決まらずユーザーの判断を仰ぐものだけにする
 5. 書き終えた設計 doc を、[verification.md](references/verification.md) 段 4 (書いた経緯を知らない読み手に読ませる) に通す
+6. 手順 4 で書いた文面 (段 4 で直した後のもの) を、段 4 の一覧と 1 つにまとめて、人が判断する箇所として 1 件ずつユーザーへ挙げる。書いた文面には file と見出し・変更前後の文面 (新しい file は変更前が空)・そう決めた根拠・退けた案を添える
 
 ## 4. 既存設計を更新する
 
@@ -81,6 +82,7 @@ system.md / usecases.md / domain.puml の 3 成果物は既定で全部作る。
 - 過去の決定を覆すときは decision/ の旧 file を書き換えず、新しい決定 file を起こして旧 file を Superseded にする
 - 更新で入る決定にも、[references/artifacts.md](references/artifacts.md) の「決定の見直し条件」が定めるものを添え、ユーザーに決めてもらう
 - 文章を直す前に [references/artifacts.md](references/artifacts.md) の「読みやすさの基準」を Read し、直し終えたら、直した設計 doc を [verification.md](references/verification.md) 段 4 に通す
+- rationale.md・observations/・decision/ の文面の書き方と、書いた文面を人が判断する箇所として挙げることは、「3.」の手順 4・6 と同じ
 
 ## 何をしない skill か
 
