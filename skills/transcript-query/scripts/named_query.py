@@ -115,6 +115,19 @@ def checkout_root(cwd: str) -> dict[str, str | None]:
     return {"root": str(common.parent) if bare == "false" else None, "cause": None}
 
 
+def main_checkout_root(cwd: str) -> str | None:
+    """`checkout_root` の root。repo が main checkout を持たなければ None で、git が答えられなければ止まる。
+
+    root を要る問いはどれもこれを呼び、止まり方を問いごとに分けない。root 無しで続けると、main checkout の下の
+    file を名指せなかった答えを、名指せた答えと見分けられない。
+    """
+    checkout = checkout_root(cwd)
+    if checkout["cause"]:
+        raise Stopped("bad_argument", f"{cwd} の repo の main checkout を git から引けません ({checkout['cause']})。"
+                                      "git が動く環境で、repo の中から呼び直してください")
+    return checkout["root"]
+
+
 def main_population(_params: Mapping[str, str]) -> tuple[str, ...]:
     return MAIN_POPULATION
 
@@ -131,6 +144,8 @@ class NamedQuery:
     `population` は条件から母集団を決める。母集団を選ばせる問いだけが差し替える (設計規則 (10))。
     `named_transcript` は transcript の path を受ける条件の名前で、読む範囲をその main の file と
     subagent の file に絞る。劣化の件数も同じ範囲で数え、schema snapshot の照合だけは lake 全体で行う。
+    `named_agent` は subagent の agent id を受ける条件の名前で、読む範囲をその id の subagent の transcript 1 つに
+    絞る。当たる transcript が 1 つに決まらなければ答えずに止まる。劣化の件数と照合の範囲は `named_transcript` と同じ。
     """
 
     sql: str = ""
@@ -139,3 +154,4 @@ class NamedQuery:
     population: Callable[[Mapping[str, str]], tuple[str, ...]] = main_population
     build: Callable[[QueryRun], list[dict]] | None = None
     named_transcript: str | None = None
+    named_agent: str | None = None

@@ -655,6 +655,9 @@ CONTRACT = {
         "usage は 1 つの応答を 1 回だけ数える。usage.by_skill は skill に帰属した turn だけの合計 (下限) で、"
         "帰属の付かない turn は totals にだけ入る。「この skill が消費させた総量」とは読まない。",
         "sufficient_for_relative_judgment が false なら相対判定は成立しない — 観測不足であって不使用の証拠ではない。",
+        "返り値の absent_counted_paths が覆うのは、rule が読む skill・MCP server・plugin の count と sessions_presented の"
+        "数え方。agent の count (meta.total_invocations のうち agent の分)・usage・injected_chars・agent と deferred tool の"
+        "提示の数え方は覆わない。",
         "sessions の母集団は「skill invocation を持つ session ∪ コード編集を持つ session ∪ plan mode の session」。"
         "skill を 1 つも呼ばなかった session も載るので、has_code_edit / has_plan_mode を coverage の分母に取れる "
         "(loaded_skills が空の行が未遵守の側)。どれも無い session は載らない。",

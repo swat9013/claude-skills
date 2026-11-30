@@ -27,7 +27,7 @@ from typing import Mapping
 from named_queries import _permissions_contract as contract
 from named_queries import _permissions_matcher as matcher
 from named_queries import _permissions_settings as settings_mod
-from named_query import ALL_POPULATION, MAIN_POPULATION, NamedQuery, QueryRun, Stopped
+from named_query import ALL_POPULATION, MAIN_POPULATION, NamedQuery, QueryRun, Stopped, main_checkout_root
 
 SECTIONS = {"project": ("project",), "global": ("global",), "all": ("project", "global")}
 POPULATIONS = {"main": MAIN_POPULATION, "all": ALL_POPULATION}
@@ -692,27 +692,28 @@ def _summarize_settings_sources(described: list[dict], entries: list[settings_mo
     return rows
 
 
-def build_section(name: str, events: list[Event], repo_root: Path, split_epoch: float) -> tuple[dict, list]:
+def build_section(name: str, events: list[Event], repo_root: Path, main_checkout: Path | None,
+                  split_epoch: float) -> tuple[dict, list]:
     """section 1 つ分の集計と、その section の設定 entry (rule 評価の入力)。
 
     rule 評価は mart 全体の総実行数 (判定可能性) を要するので、ここでは行わない。
     """
     roots = _scope_roots(name, repo_root)
     scoped = [event for event in events if not roots or matcher.cwd_in_scope(event.cwd, roots)]
-    entries = settings_mod.collect_permission_entries(name, repo_root, GLOBAL_SETTINGS)
+    entries = settings_mod.collect_permission_entries(name, repo_root, GLOBAL_SETTINGS, main_checkout)
     matched = _entry_matches(entries, scoped)
     coverage = axis_b_coverage(entries, matched, scoped)
     if name == "global":
         global_coverage = coverage
     else:
-        global_entries = settings_mod.collect_permission_entries("global", repo_root, GLOBAL_SETTINGS)
+        global_entries = settings_mod.collect_permission_entries("global", repo_root, GLOBAL_SETTINGS, main_checkout)
         global_coverage = axis_b_coverage(global_entries, _entry_matches(global_entries, scoped), scoped)
     axis_a = build_axis_a(entries, matched, scoped, split_epoch)
     axis_b = build_axis_b(scoped, coverage, global_coverage)
     bypass = build_bypass_sequences(scoped)
     return {
         "settings_sources": _summarize_settings_sources(
-            settings_mod.describe_settings_paths(name, repo_root, GLOBAL_SETTINGS), entries),
+            settings_mod.describe_settings_paths(name, repo_root, GLOBAL_SETTINGS, main_checkout), entries),
         "event_count": len(scoped),
         "distinct_sessions": len({event.session_id for event in scoped}),
         "outcome_totals": dict(collections.Counter(event.outcome for event in scoped)),
@@ -776,16 +777,29 @@ def _population(params: Mapping[str, str]) -> tuple[str, ...]:
     return POPULATIONS[params["transcript_kind"]]
 
 
+def _main_checkout(repo_root: Path) -> tuple[str | None, Path | None]:
+    """repo の main checkout の root と、project の層にその settings.local.json を足す先。
+
+    repo_root が main checkout そのものなら足さない — symlink で別の表記になっても project_local と同じ file なので、
+    足すと同じ entry を 2 度数える。比べるのは symlink を解いた path。
+    """
+    root = main_checkout_root(str(repo_root))
+    if root is None or Path(root).resolve() == repo_root.resolve():
+        return root, None
+    return root, Path(root)
+
+
 def build(run: QueryRun) -> list[dict]:
     if run.window.since is None or run.window.until is None:
         raise Stopped("bad_argument", "permissions は --since と --until の両方が要ります (窓を前後半に割るため)")
     section_param = run.params["section"]
     # cwd は絶対 path なので、相対の値のまま比べると project section が黙って 0 件になる
     repo_root = Path(os.path.abspath(os.path.expanduser(run.params["repo_root"] or os.getcwd())))
+    checkout_root, main_checkout = _main_checkout(repo_root) if section_param != "global" else (None, None)
     midpoint = (run.window.since + run.window.until) / 2
     events = _events(run)
     firings = run.select(HOOK_FIRINGS)
-    built = {name: build_section(name, events, repo_root, midpoint) for name in SECTIONS[section_param]}
+    built = {name: build_section(name, events, repo_root, main_checkout, midpoint) for name in SECTIONS[section_param]}
     sections = {name: section for name, (section, _entries) in built.items()}
     # section all の project は global の部分集合なので、足すと同じ実行を 2 度数える
     total_events = (sections["global"] if "global" in sections else sections["project"])["event_count"]
@@ -808,10 +822,12 @@ def build(run: QueryRun) -> list[dict]:
             "section": section_param,
             "transcript_kind": run.params["transcript_kind"],
             "repo_root": str(repo_root.resolve()),
+            "main_checkout_root": checkout_root,
             "global_settings": str(GLOBAL_SETTINGS),
-            "settings_denominator": settings_mod.describe_settings_paths(section_param, repo_root, GLOBAL_SETTINGS),
+            "settings_denominator": settings_mod.describe_settings_paths(
+                section_param, repo_root, GLOBAL_SETTINGS, main_checkout),
             "unreadable_declared_state": settings_mod.describe_unreadable_declared_state(
-                section_param, repo_root, GLOBAL_SETTINGS, CONFIG_DIR),
+                section_param, repo_root, GLOBAL_SETTINGS, CONFIG_DIR, main_checkout),
             "total_events": total_events,
             "sufficient_threshold": contract.DEFAULT_SUFFICIENT_THRESHOLD,
             "sufficient_for_relative_judgment": sufficient,

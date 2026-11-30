@@ -5,11 +5,8 @@
 
 `reset --hard` と force push は、失った変更を戻せないので、抜け道があると承知のうえで止める (ADR 0108)。
 ref の削除 (`branch -D` / `tag -d` / `push --delete`) は、deny されない別の書き方で同じ削除が通るので止めない (同 ADR)。
-次の deny はどの置く理由にも当たらず、外すと決まっている (実装は各 issue で行う):
-
-- `clean -f` / checkout・restore による作業ツリーの復元 (#1288 の決定): stash や cp で同じ効果が出るうえ、
-  守る対象 (agent が作っていない未 commit 変更) は worktree の隔離が構造で守るので、backstop として残す
-  価値が往復の費用を上回らない
+`clean -f` と checkout・restore による作業ツリーの復元も止めない (ADR 0128): stash や cp で同じ効果が出るので、
+deny しても往復が増えるだけで守る範囲は変わらない。
 
 fail-posture: **fail-closed** (ADR 0046)。payload を読めなかったときは素通しせず deny する。読み取り失敗を
 素通しにすると command が空文字になり、下の判定が全部不成立のまま passthrough して、本 hook が塞いでいる
@@ -77,19 +74,6 @@ _HARD_FLAG = re.compile(r"--hard|(?<![\w/=-])--h(?:ar?)?(?![\w-])")
 # `reset/sub`、引用の中の文章の `reset --hard の説明` は subcommand でない
 _RESET_SUBCOMMAND = re.compile(r"reset(?![\w\s./-])")
 
-# clean / checkout / restore の token の区切りは、空白に加えてリダイレクト (`<` `>`) とクォート (`"` `'`)。
-# `git clean -fd>/dev/null` / `git clean "-fd"` の flag を 1 token として読む。空白へ置き換えてから分割へ渡すので、
-# 分割はクォートを 1 つも見ない
-_TOKEN_BREAKS = str.maketrans("<>\"'", "    ")
-
-# checkout によるファイルの復元 (作業ツリーの変更を捨てる) の引数。`.` / `..` そのものか `./` / `../` で始まる
-# path (`git checkout .` / `./src` / `../x`)。この形は branch 名になれない (git の refname 規則) ので、
-# `git checkout <branch>` を巻き込まない
-_CHECKOUT_RELATIVE_PATH = re.compile(r"\.\.?(/.*)?")
-
-# 短縮 flag の束ね (`-f` / `-SW` 等)
-_SHORT_FLAGS = re.compile(r"-[A-Za-z]+")
-
 # 「これは git push か」の判定は token 境界まで見る。リテラル 1 空白だと `git  push --force` が素通りし、
 # `^git push` だけだと `git pushx --force` を force push として掴む。境界は空白に限らない (`git push>log` も
 # push)。除くのは識別子が続く形 (`git pushx` / `git push-foo`)
@@ -125,64 +109,6 @@ def strip_git_global_options(command: str) -> str:
 def is_git(word: str) -> bool:
     """path 付き (`/usr/bin/git`) と `\\git` も git として読む。"""
     return word.removeprefix("\\").rsplit("/", 1)[-1] == "git"
-
-
-def clean_forces(arguments: list[str]) -> bool:
-    """短縮 flag の `f` は束ねのどこにあってもよい (`-fd` / `-df` / `-xdf`)。"""
-    return any(word == "--force" or (_SHORT_FLAGS.fullmatch(word) and "f" in word) for word in arguments)
-
-
-def checkout_restores(arguments: list[str]) -> bool:
-    """pathspec の区切り `--` があるか (`git checkout -- x` / `git checkout HEAD -- x`)、相対 path の形の引数があるか。
-
-    当たらない形: dotfile の path (`git checkout .gitignore`) と、`--` の無い `git checkout <path>` /
-    `git checkout <rev> <path>`。
-    """
-    return any(word == "--" or _CHECKOUT_RELATIVE_PATH.fullmatch(word) for word in arguments)
-
-
-def restore_discards(arguments: list[str]) -> bool:
-    """例外は index だけを戻す形 (`--staged` / `-S`) で、作業ツリーも書き換える `--worktree` / `-W` を伴えば deny する。
-
-    例外はその断片の中だけで見る — 断片の外へ漏らすと `git restore --staged . && git restore x` の後段まで
-    免除される。
-    """
-    staged = worktree = False
-    for word in arguments:
-        if word == "--":  # 以降は pathspec
-            break
-        if word == "--staged":
-            staged = True
-        elif word == "--worktree":
-            worktree = True
-        elif word.startswith("-s"):  # -s<tree> は値を伴う (束ねの文字を flag と読まない)
-            continue
-        elif _SHORT_FLAGS.fullmatch(word):
-            staged = staged or "S" in word
-            worktree = worktree or "W" in word
-    return not staged or worktree
-
-
-_DISCARD_JUDGES = {"clean": clean_forces, "checkout": checkout_restores, "restore": restore_discards}
-
-
-def discarding_subcommands(subject: str) -> set[str]:
-    """作業ツリーの変更を捨てる形で呼ばれた subcommand (clean / checkout / restore) を返す。
-
-    3 判定は同じ断片を見る (判定ごとに区切りを綴ると、片方だけ境界が割れて抜け道になる)。判定の起点は断片内の
-    任意の位置の `git <subcommand>` で、前に `{` / `then` / `do` / `time` / `FOO=1` / `xargs` 等が付いても飛ばさない。
-    flag と引数は subcommand の後ろから断片の終わりまでを見るので、`git clean -n && rm -f x` の `-f` を clean の
-    flag と読まない。
-    """
-    hits: set[str] = set()
-    for words in command_segments(subject.translate(_TOKEN_BREAKS)):
-        for index, word in enumerate(words[:-1]):
-            if is_git(word):
-                hits.update(
-                    name for name, discards in _DISCARD_JUDGES.items()
-                    if words[index + 1] == name and discards(words[index + 2:])
-                )
-    return hits
 
 
 def is_reset(word: str) -> bool:
@@ -277,13 +203,6 @@ def judge_destructive_operations(command: str) -> None:
         deny(f"破壊的git操作は禁止。{RESTORE_GUIDE}")
 
     subject = strip_git_global_options(command)
-    discarding = discarding_subcommands(subject)
-    if "clean" in discarding:
-        deny(f"破壊的git操作は禁止。{RESTORE_GUIDE}")
-    if "checkout" in discarding:
-        deny(f"git checkout によるファイルの復元 (-- <path> / .) は禁止。{RESTORE_GUIDE}")
-    if "restore" in discarding:
-        deny(f"git restore（ワーキングツリー変更の破棄）は禁止。index だけを戻すなら git restore --staged <path>。{RESTORE_GUIDE}")
 
     # `--force-with-lease` は token 境界の都合で permission 層の deny を通過しており、lease 保護があるため
     # 意図通りとして許容している (docs/reference/settings-knowledge.md)。hook 側も同じ扱いにする

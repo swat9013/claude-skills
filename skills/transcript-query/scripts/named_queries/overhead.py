@@ -19,7 +19,7 @@ import os
 from pathlib import Path
 from typing import Mapping
 
-from named_query import NamedQuery, QueryRun, Stopped, checkout_root
+from named_query import NamedQuery, QueryRun, Stopped, main_checkout_root
 
 STATIC_SOURCES = ("skill_listing", "mcp_instructions", "deferred_tools", "agent_listing")
 MEMORY_SOURCE = "memory_file"
@@ -166,13 +166,11 @@ def _build(run: QueryRun) -> list[dict]:
     if resolved["repo"] is None:
         raise Stopped("bad_argument", f"cwd の {cwd} から repo を解決できません ({resolved['cause']})。"
                                       "git が動く環境で、repo の中から呼び直してください")
-    checkout = checkout_root(cwd)
-    if checkout["cause"]:
-        raise Stopped("bad_argument", f"cwd の {cwd} の repo の main checkout を git から引けません ({checkout['cause']})。"
-                                      "git が動く環境で、repo の中から呼び直してください")
+    root = main_checkout_root(cwd)
+    run.meta["main_checkout_root"] = root
     session_repos = {row["session_id"]: row for row in run.select(SESSION_REPOS)}
     repo_sessions = {session for session, row in session_repos.items() if row["repo"] == resolved["repo"]}
-    (memory,) = run.select(MEMORY_INJECTIONS, repo_sessions=sorted(repo_sessions), root=checkout["root"],
+    (memory,) = run.select(MEMORY_INJECTIONS, repo_sessions=sorted(repo_sessions), root=root,
                            home=str(Path.home()))
     costs = [*run.select(STATIC_COSTS), *memory["costs"]]
     compactions = run.select(COMPACTIONS)
@@ -212,6 +210,11 @@ CONTRACT: Mapping[str, object] = {
                         "absolute_paths_folded・sample_path・differs_from_disk_sessions・first_injected_at・last_injected_at",
         "compaction": "sessions_with_boundary・total_boundaries・by_trigger・dropped_tokens・sessions[] (session_id・boundaries・"
                       "cumulative_dropped_tokens・max_pre_tokens)",
+    },
+    "meta": {
+        "main_checkout_root": "memory_files[] の path を畳む起点にした main checkout の root (git の common dir の親)。"
+                              "null なら repo は main checkout を持たず (bare の repo に並べた worktree・submodule など)、"
+                              "main checkout の下の file を root からの path に畳んでいない",
     },
     "token_estimator": "approx: cjk 1 字/token + その他 4 字/token (tokenizer 非使用)",
     "notes": [

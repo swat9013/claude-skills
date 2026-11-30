@@ -59,7 +59,7 @@ issue ごとに、3 軸すべてを、検査対象の本文 (書き換え案が�
 - **① 規範違反の指定**: issue や triage コメントが示す選択肢・置き場・構造の指定のうち、その通りに実装すると手順 2 の規範に反するもの。たとえば、層規則で禁じた向きの参照を生む「双方向にする」という選択肢や、component の責務定義に反する置き場への絞り込み。issue に選択肢が並ぶ場合、1 つでも違反する選択肢があれば指摘する。worker はどれでも選びうるため。
   - **受け入れ条件に入った解き方**: 受け入れ条件が、解けたかの観測ではなく解き方 (書き込む節・文面の逐語) を指定している行。修正案は、その行を観測できる条件に言い直し、解き方を候補として受け入れ条件の外へ移す形にする。規範か設計 doc が解き方を決めていれば、受け入れ条件の外でその path と見出しを引く形にする — 受け入れ条件に残すと、実装とレビューがよりよい解き方を受け入れ条件への違反として退ける
   - **gate**: 手順 2 で開いた gate は走査対象を確かめ、gate が**見ていない範囲** (同じカテゴリ内の相互参照など) を重点的に見る
-  - **設計 doc**: 手順 2 で読んだ設計 doc には、`principle-design-conformance` の 2 つの検査 (conformance と design drift) を当てる。issue が足す失敗時の振る舞いにも当てる — 作業項目の 1 行に見えても、実装の後に見つかると人の決定を待つことになる。同 leaf の「2 つの検査と区分」の表が人へ返すとする指定は、修正案を書かずに深掘り対話へ回し、conformance の側を「設計 doc の変更が要る」、design drift の側を「design drift」と呼ぶ。issue の検査では、設計 doc が既定 branch でまだ直っていなければ、issue 自身が設計 doc の書き換えを範囲に含めていても design drift に当てる — 構造を変える issue を `ready-for-agent` にすると、人が設計 doc を決める前に worker が実装を動かす
+  - **設計 doc**: 手順 2 で読んだ設計 doc には、`principle-design-conformance` の 2 つの検査 (conformance と design drift) を当てる。issue が足す失敗時の振る舞いにも当てる — 作業項目の 1 行に見えても、実装の後に見つかると人の決定を待つことになる。同 leaf の「2 つの検査と区分」の表が人へ返すとする指定は、修正案を書かずに深掘り対話へ回し、conformance の側を「設計 doc の変更が要る」、design drift の側を「design drift」と呼ぶ。issue が設計 doc の書き換えを範囲に含めるときは、手順 4 の雛形の「設計 doc の書き換えを範囲に含む issue」の段落で区分と照らす版を決める。設計 doc が既定 branch で既に直っていれば (`git show <既定 branch>:<path>` で読む)、design drift の候補にしない
 - **② 本文の要素の未閉鎖**: 解く課題が読み取れないか、受け入れ条件が完了を閉じていないもの。解けたと判断できる観測可能な条件が無い、撤去・置換の上限が無い、「必要に応じて」「適宜」のように worker の自律判断で作業が広がる語がある、などが該当する。worker が作業を広げうる具体的な箇所を引用して指摘する
 - **③ 規範同士の衝突**: issue の要求を満たすと、手順 2 で読んだ 2 つの規範のどちらかに必ず反するもの。優先順位で決まる衝突は裁定し、決まらない衝突と AFK 境界の外の衝突は裁定せずに深掘り対話へ回す。
   - **優先順位**: 手順 2 で読んだ `principle-norm-precedence` で裁き、優先順位で決まるかどうかも同 leaf で判定する
@@ -87,20 +87,42 @@ prompt は下の雛形の `- 軸:` から `- 対象 repo:` までの行の `<...
 
 <issue> は指摘が出た issue の取得結果。本文の書き換え案 (未反映) があれば、それが本文を丸ごと置き換える。反映後の本文は書き換え案だけなので、issue 本文の引用は書き換え案から引き、旧本文からは引かない。
 
+設計 doc の書き換えを範囲に含む issue: 本文から、人が決めた設計 doc の決定 (どの保証・設計規則・境界・状態を足す・変える・外すか) と、人の言葉の出どころ (コメントか issue の link) の両方が読めれば、design drift に当てず、conformance は本文が引いた決定を反映した後の設計 doc に照らす。worker が実装と同じ変更で設計 doc を直す — 人が発端で方針を決めた変更で、設計 doc の文面は人が変更を受け入れるかを決めるときに読む。出どころまで求めるのは、本文を書いたのが人とは限らないため。どちらかが読めない issue (設計 doc も直す、とだけ書いたものなど) は design drift に当てる — 構造を変える issue を `ready-for-agent` にすると、人が設計 doc を決める前に worker が実装を動かす。
+
 この軸で具体物として認めるもの。
-- 軸 ①: 指定が規範 (設計 doc を含む) に適合していることを示す規範本文の file:line (規範の適用範囲外であることを示す箇所と、設計 doc がその構造を既に記述している箇所を含む)、または issue 本文の別の節がその指定を規範どおりに限定している箇所の引用。設計 doc の区分を付けた候補では、付けた区分の代わりに `principle-design-conformance` の別の区分の行が当たることを示す file:line も、区分への反証として認める
+- 軸 ①: 指定が規範 (設計 doc を含む) に適合していることを示す規範本文の file:line (規範の適用範囲外であることを示す箇所と、設計 doc がその構造を既に記述している箇所を含む)、または issue 本文の別の節がその指定を規範どおりに限定している箇所の引用。設計 doc の区分を付けた候補では、付けた区分の代わりに `principle-design-conformance` の別の区分の行が当たることを示す file:line も、区分への反証として認める。design drift の区分を付けた候補では、本文が上の段落の決定と出どころを引いている箇所の引用も、適合の具体物として認める
 - 軸 ②: 要素を閉じている issue 本文の節の引用
 - 軸 ③: 2 つの規範が両立する読み方を示す、いずれかの規範本文の file:line。裁定したときは、裁定に当てた基準 (`principle-norm-precedence` の行) が逆を指すことを示す file:line、または裁定が AFK 境界の外に当たることを示す箇所の引用も認める
 
-返す項目 (軸 ③ と、設計 doc の区分を付けた軸 ① の候補だけ): `refuted` / 具体物 / 反証の種類 / 説明 の順。反証の種類は、`refuted: true` のとき、具体物が示したものを、軸 ③ では「両立する読み方」「裁定の根拠」「AFK 境界」、軸 ① では「適合」「区分」のどれか 1 つで書く。`refuted: false` なら「なし」と書く。
+返す項目: `refuted` / 具体物 / 反証の種類 (軸 ③ と、設計 doc の区分を付けた軸 ① の候補だけ) / 説明 の順。反証の種類は、`refuted: true` のとき、具体物が示したものを、軸 ③ では「両立する読み方」「裁定の根拠」「AFK 境界」、軸 ① では「適合」「区分」のどれか 1 つで書く。`refuted: false` なら「なし」と書く。
+
+返答は項目ごとに次の形の行で始め、`<...>` を値に替える。項目名と値に見出しの `#` や番号を付けず、`refuted` と `反証の種類` の行には値だけを置き、理由は `説明` に書く — 返答は script が行の形で読み、形の崩れた返答は反証の結果に数えない。反証の種類を返さない候補では `反証の種類` の行を書かない。
+
+refuted: <true / false>
+具体物: <反証の根拠になった実物。無ければ なし>
+反証の種類: <上の値のどれか 1 つ。refuted: false なら なし>
+説明: <1〜3 行>
 ```
 
-全候補の返答がそろったら、返答を候補ごとに逐語で作業ツリーの外の file に保存する (subagent が error を返した候補は保存せず、`reply` を null にする)。入力の issue 番号の全件と全 issue の候補の一覧を作業ツリーの外の manifest に書いて `${CLAUDE_SKILL_DIR}/scripts/sort-refutations.py <manifest>` に通す (候補が 0 件でも通す)。manifest の形と振り分けの規則は `sort-refutations.py --help` (docstring) で確かめる。出力の `disposition` ごとに次へ置く (`swat-skills:refuter` が解決できないときは通さず、次の段落の停止に従う)。
+返答は、親が打ち直さずに mailbox の行へ写す — 打ち直すと逐語でなくなり、script が読めない形の返答を読める形に直した保存物が反証の結果に混ざる。写し方は次のとおり。
+
+1. 手順 4 の始めに (候補が 0 件でも)、この invoke 用の mailbox を、`mktemp -d` で作業ツリーの外に作ったディレクトリの中に作る (`${CLAUDE_SKILL_DIR}/../mailbox/scripts/mailbox.py create <mailbox> --writer reviewer --writer refuter`)。invoke を終えても消さない — 行を読んだかを後から mailbox で確かめられるようにする
+2. refuter が返るたびに、Skill tool で `swat-skills:transcript-query` を invoke し、named query `last-reply` を問う。条件 `agent_id` には Agent tool の結果が返した agent id を、`--consumer` には `ready-for-agent-review` を渡す
+3. 返った成果物の path を `${CLAUDE_SKILL_DIR}/scripts/post-refuter-reply.py <mailbox> --artifact <成果物の path> --candidate <候補の id>` に通し、stdout の 1 行 (`refuter:<番号>`) をそのまま manifest のその候補の `reply` にする
+4. 次のどれかに当たった候補は、行を写さずに `reply` を null にし、`reply_error` に括弧の中の理由を書く — 返答の代わりを作らない
+   - subagent が error を返した (error)
+   - named query が `agent_transcript_unavailable` か `reply_unfinished` で止まった (`stopped` と、あれば `cause`)
+   - named query か script が `stopped` の JSON なしに 0 以外で終えた (stderr)
+   - named query がほかの `stopped` で止まり、transcript-query の返り値の読み方に従って直して問い直しても答えが無い (`stopped`)
+
+全候補の返答がそろったら、mailbox の path と、入力の issue 番号の全件と、全 issue の候補の一覧を作業ツリーの外の manifest に書いて `${CLAUDE_SKILL_DIR}/scripts/sort-refutations.py <manifest>` に通す (候補が 0 件でも通す)。manifest の形と振り分けの規則は `sort-refutations.py --help` (docstring) で確かめる。出力の `disposition` ごとに次へ置く (`swat-skills:refuter` が解決できないときは通さず、手順 4 の末尾の段落の停止に従う)。
 
 - `落とす`: 反証の具体物とともに `### 落とした候補` — 承認する人が、どの候補をどの具体物で落としたかを確かめられる
 - `未反証`: `reason` を理由に、その issue のブロックの「未反証 — 承認材料にしない」の節 — 反証を経ない指摘が反証済みの指摘と並ぶと、承認する人がどれを確かめ直すべきか見分けられない
 - `残す`: `### 指摘`。`裁定しない形へ替える` は深掘り対話へ回す形に、`区分を替える` は反証が示した区分の形に替えて `### 指摘`
-- `軸 ① へ替える`: その読み方に照らした軸 ① の候補に替え、手順 4 の雛形で軸 ① として refuter を新しく立てて反証を当て直す。返答を新しい file に保存し、manifest のその候補の行を `axis: "1"`・`ruled` と `from_norm_disagreement` は false・`design_division` は設計 doc に照らす候補なら true・新しい返答の path に書き替えて、全候補をもう一度通す — 衝突が消えても、指定がその読み方に反するかの問いは残る
+- `軸 ① へ替える`: その読み方に照らした軸 ① の候補に替え、手順 4 の雛形で軸 ① として refuter を新しく立てて反証を当て直す。返答を同じ手順で新しい行に写し、manifest のその候補の行を `axis: "1"`・`ruled` と `from_norm_disagreement` は false・`design_division` は設計 doc に照らす候補なら true・新しい `reply` の値 (写せなかったときは上の 4 のとおり null と `reply_error`) に書き替えて、全候補をもう一度通す。書き替える前の `reply` の値は、acknowledgement の対象として控える — 衝突が消えても、指定がその読み方に反するかの問いは残る
+
+振り分けを終えたら、返答の行に acknowledgement を書く (`${CLAUDE_SKILL_DIR}/../mailbox/scripts/mailbox.py ack <mailbox> --reader reviewer <行の番号>...`)。対象は manifest の null でない `reply` と、当て直す前に控えた値で、同じ値は 1 回だけ渡す。対象が 1 つも無ければ書かない。
 
 `swat-skills:refuter` が解決できないときは、どの issue にも提案を返さずに停止する。issue ごとに手順 5 の停止の形で、停止理由 (error が挙げた available agents)、その issue の候補一覧 (「未反証 — 承認材料にしない」と見出しに明記する)、次の手順 (swat-skills plugin の agent が読み込まれる状態にしてから再実行する) の 3 つを返す。`general-purpose` で代わりにすると、反証が指名した agent 定義の読み方を通らないまま、通ったように見える。
 

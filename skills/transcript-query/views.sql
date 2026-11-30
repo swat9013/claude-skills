@@ -4,6 +4,7 @@
 --   table lake_entry (path, rel, readable, size_bytes): lake の file の一覧 (rel は lake からの相対 path)
 --   variable population: 読む transcript_kind の一覧
 --   variable named_session: 問いが transcript を名指すとき、lake からの相対 path から .jsonl を外した値。無ければ NULL
+--   variable named_agent: 問いが subagent を agent id で名指すとき、その id。無ければ NULL
 --   variable lake_root_length: lake の絶対 path の長さ (path から rel を切り出す)
 --   variable record_structure: json_transform に渡す列の宣言 (schema snapshot から作る)
 --
@@ -68,10 +69,18 @@ CREATE MACRO lake_in_named_session(rel) AS
     OR starts_with(rel || '/', getvariable('named_session') || '/');
 
 -- 読めない dir が母集団に関わるか。main の transcript は project dir の直下にだけ置かれる。
+-- agent id で名指す問いでも dir は名指しで絞らない。読めない dir の下に名指した transcript がありうる。
 CREATE MACRO lake_dir_in_population(rel) AS
     lake_in_named_session(rel) AND (list_contains(getvariable('population'), 'subagent') OR NOT contains(rel, '/'));
 
 CREATE MACRO lake_agent_id_of(rel) AS regexp_extract(rel, 'agent-([^/]+)\.jsonl$', 1);
+
+-- 問いが subagent を agent id で名指すと、読む範囲はその id の transcript と meta だけになる。
+-- 何が subagent の transcript かは lake_file_kind_of が決め、ここは file 名の id だけを見る。
+CREATE MACRO lake_in_named_scope(rel) AS
+    lake_in_named_session(rel)
+    AND (getvariable('named_agent') IS NULL
+         OR lake_agent_id_of(regexp_replace(rel, '\.meta\.json$', '.jsonl')) = getvariable('named_agent'));
 CREATE MACRO lake_workflow_run_of(rel) AS regexp_extract(rel, '/workflows/([^/]+)/', 1);
 
 CREATE VIEW lake_file AS
@@ -81,7 +90,7 @@ SELECT path, rel, readable, size_bytes, file_kind,
        CASE WHEN file_kind IN ('subagent', 'workflow_journal') THEN lake_workflow_run_of(rel) END AS workflow_run_id,
        regexp_extract(rel, '^([^/]+/[^/]+)/', 1) AS session_dir
 FROM (SELECT *, lake_file_kind_of(rel) AS file_kind FROM lake_entry
-      WHERE regexp_full_match(rel, '[^/]+/.+\.jsonl') AND lake_in_named_session(rel));
+      WHERE regexp_full_match(rel, '[^/]+/.+\.jsonl') AND lake_in_named_scope(rel));
 
 SET VARIABLE population_paths = (
     SELECT coalesce(list(path ORDER BY path), [])
@@ -91,7 +100,7 @@ SET VARIABLE population_paths = (
 SET VARIABLE subagent_meta_paths = (
     SELECT coalesce(list(path ORDER BY path), [])
     FROM lake_entry
-    WHERE readable AND suffix(rel, '.meta.json') AND lake_in_named_session(rel)
+    WHERE readable AND suffix(rel, '.meta.json') AND lake_in_named_scope(rel)
       AND lake_file_kind_of(regexp_replace(rel, '\.meta\.json$', '.jsonl')) = 'subagent'
 );
 
@@ -670,7 +679,7 @@ WITH bodies AS (
     FROM (SELECT regexp_replace(path, '\.meta\.json$', '.jsonl') AS path,
                  regexp_replace(rel, '\.meta\.json$', '.jsonl') AS rel
           FROM lake_entry
-          WHERE suffix(rel, '.meta.json') AND lake_in_named_session(rel))
+          WHERE suffix(rel, '.meta.json') AND lake_in_named_scope(rel))
     WHERE lake_file_kind_of(rel) = 'subagent' AND path NOT IN (SELECT path FROM lake_file)
 )
 SELECT f.path, f.session_dir, f.agent_id, nullif(f.workflow_run_id, '') AS workflow_run_id, f.has_transcript,
@@ -685,6 +694,82 @@ LEFT JOIN (SELECT path, meta_text,
 LEFT JOIN lake_workflow_run w
        ON w.workflow_run_id = f.workflow_run_id AND f.workflow_run_id <> ''
       AND regexp_replace(w.path, '\.jsonl$', '') = regexp_replace(f.path, '/subagents/.*$', '');
+
+-- subagent の最後の返答。最後の assistant の message (同じ message id を持つ record の並び。id が無ければ最後の 1 record) の
+-- block だけから決める。返す tool (SubagentHandback) の tool_use がちょうど 1 つで、入力の本文が文字列なら、その本文を
+-- 返答にする (form 'handback')。tool_use が無く text の block があれば、text を record と block の順に区切りなしで
+-- 連結して返答にする (form 'text')。思考の block は返答に数えない。どちらにも当たらない message (ほかの tool の結果を
+-- 待つ・未知の block を持つ・client が書く合成の record・本文が空) と、message の後に tool の結果でも注入の印 (isMeta) を
+-- 持つものでもない user record がある (返答の後に続きを頼まれ、まだ返していない) ときは reply_form と reply を NULL にする。
+-- 本文が空白だけの返答は reply_form を 'empty' にする。ほかに返答なしの条件が無く、最後の message の返す tool の
+-- 呼出しの入力に本文の文字列が無ければ、missing_path にその path を返す (形式の変化の印)。返す tool は subagent の
+-- transcript にしか現れず、main だけを読む snapshot の照合では確かめられないので、ここで見分ける。
+-- 返答の本文は解かずにそのまま返す。
+CREATE MACRO lake_last_reply(agent_path) AS TABLE
+WITH assistant AS (
+    SELECT line_seq, message_content,
+           json_extract_string(message_doc, '$.id') AS message_id,
+           coalesce(json_extract_string(message_doc, '$.model'), '') = '<synthetic>' AS is_synthetic
+    FROM lake_record
+    WHERE path = agent_path AND record_type = 'assistant'
+),
+last_record AS (
+    SELECT line_seq, message_id FROM assistant ORDER BY line_seq DESC LIMIT 1
+),
+later_requests AS (
+    SELECT count(*) AS requests
+    FROM lake_record r, last_record l
+    WHERE r.path = agent_path AND r.record_type = 'user' AND r.line_seq > l.line_seq AND NOT r.is_meta
+      AND NOT coalesce(json_type(r.message_content) = 'ARRAY'
+                       AND len(list_filter(json_transform(r.message_content, '["JSON"]'),
+                                           lambda b: json_extract_string(b, '$.type') = 'tool_result')) > 0, false)
+),
+message_records AS (
+    SELECT a.line_seq, a.is_synthetic,
+           CASE WHEN json_type(a.message_content) = 'ARRAY' THEN json_transform(a.message_content, '["JSON"]')
+                ELSE [NULL::JSON] END AS blocks
+    FROM assistant a, last_record l
+    WHERE a.line_seq = l.line_seq OR a.message_id = l.message_id
+),
+blocks AS (
+    SELECT line_seq, is_synthetic, unnest(blocks) AS block, generate_subscripts(blocks, 1) AS block_no
+    FROM message_records
+),
+kinds AS (
+    SELECT line_seq, block_no, is_synthetic,
+           coalesce(json_extract_string(block, '$.type'), '') AS block_type,
+           coalesce(json_extract_string(block, '$.name'), '') AS tool,
+           CASE WHEN json_type(block, '$.text') = 'VARCHAR' THEN json_extract_string(block, '$.text') END AS text,
+           CASE WHEN json_type(block, '$.input.message') = 'VARCHAR' THEN json_extract_string(block, '$.input.message') END
+               AS handback
+    FROM blocks
+),
+summary AS (
+    SELECT (SELECT requests FROM later_requests) AS later_requests,
+           count(*) FILTER (WHERE is_synthetic) AS synthetic_blocks,
+           count(*) FILTER (WHERE block_type = 'tool_use' AND tool = 'SubagentHandback') AS handbacks,
+           count(*) FILTER (WHERE block_type = 'tool_use' AND tool <> 'SubagentHandback') AS other_tool_uses,
+           count(*) FILTER (WHERE block_type = 'text') AS texts,
+           count(*) FILTER (WHERE (block_type = 'text' AND text IS NULL)
+                              OR block_type NOT IN ('text', 'tool_use', 'thinking', 'redacted_thinking')) AS unknown_blocks,
+           max(handback) FILTER (WHERE block_type = 'tool_use' AND tool = 'SubagentHandback') AS handback,
+           string_agg(text, '' ORDER BY line_seq, block_no) FILTER (WHERE block_type = 'text') AS text_reply
+    FROM kinds
+)
+SELECT form AS reply_form, CASE form WHEN 'handback' THEN handback WHEN 'text' THEN text_reply END AS reply,
+       CASE WHEN NOT stopped AND handbacks > 0 AND handback IS NULL THEN 'message.content[].input.message' END
+           AS missing_path
+FROM (
+    SELECT *,
+           CASE WHEN stopped THEN NULL
+                WHEN handbacks = 1 AND regexp_full_match(handback, '\s*') THEN 'empty'
+                WHEN handbacks = 1 AND handback IS NOT NULL THEN 'handback'
+                WHEN handbacks = 0 AND texts > 0 AND regexp_full_match(text_reply, '\s*') THEN 'empty'
+                WHEN handbacks = 0 AND texts > 0 THEN 'text'
+           END AS form
+    FROM (SELECT *, later_requests > 0 OR synthetic_blocks > 0 OR unknown_blocks > 0 OR other_tool_uses > 0 AS stopped
+          FROM summary)
+);
 
 -- 決定的ルールの器。mart の unit 1 行を受け取り、候補・導出過程・未判定の条件までを出す純関数で、
 -- bucket を確定しない。条件の入力が NULL なら満たしていないと読む (判定できない unit を発火させない)。

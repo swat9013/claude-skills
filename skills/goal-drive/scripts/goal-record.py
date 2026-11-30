@@ -35,7 +35,8 @@ goal を進めるセッション (`driver`):
 - `driver wait-ack <db> <依頼の行の番号> --timeout <秒>`: 依頼の行に対話用のセッションの acknowledgement が付けば exit 0、
   付かないまま時間が切れたら exit 3
 - `driver show <db>`: 行から組み立てた記録の全体を JSON で出す
-- `driver list <置き場の root>`: root の下の記録を 1 件 1 行の JSON で出す (`path`・`state`、読めない file は `unreadable` に理由)
+- `driver list <置き場の root>`: root の下の database file (`.db`) の記録を 1 件 1 行の JSON で出す (`path`・`state`、読めない file は
+  `unreadable` に理由)
 
 対話用のセッション (`dialog`):
 
@@ -53,9 +54,9 @@ invariant:
 2. 合意前でない goal の契約は書かない (合意の後は契約を書き換えない)
 3. 状態の遷移は TRANSITIONS の表にあるものだけで、人が決める遷移は人の言葉が無ければ書かない
 4. acknowledgement は読み手に宛てた行にだけ、1 つの行に 1 つまで書く
-5. dashboard の答えは、ある問いにだけ、答え (dashboard の答えか、問いの番号を付けた知らせ) の無い問いに 1 つまで書く。確かめと
-   書き込みは 1 つの transaction で行う (並行する書き手が両方とも「答えが無い」と読んで書くことを防ぐ)。問いの番号を付けた知らせは、
-   ある問いにだけ書く (対話の中で答えを決め直すことがあるので、1 つの問いに複数を許す)
+5. dashboard の答えと問いの番号を付けた知らせは、ある問いにだけ書く。答えの付いた問いにも書き、その問いの 2 つ目の答えの行になる
+   (人が答え直すことと、別の経路で付いた答えの後に人が送ることがあるので、1 つの問いに複数を許す)。「推奨で答える」の答えの行は、
+   記録にある推奨の文の逐語にし、推奨の無い問いには書かない
 6. `unread` と `watch` が挙げるのは goal を進めるセッションに宛てた行 (答えと知らせ) だけで、acknowledgement の付いた行は `unread` に出さない。
    `watch` は起動したときに acknowledgement の無い行も出す (張り直す前後に書かれた行を落とさない)
 7. 既にある file に `create` しない (前の goal の記録を消さない)。作りかけの file を置き場に残さない
@@ -241,24 +242,39 @@ def add_question(conn: sqlite3.Connection, question: object) -> str:
     return qid
 
 
-def _require_open_question(conn: sqlite3.Connection, qid: str) -> None:
-    if qid not in {q["qid"] for q in rows(conn, "question")}:
-        raise RecordError(f"問い {qid} が無い")
-    if qid in answered_questions(conn):
-        raise RecordError(f"問い {qid} には既に答えがある")
-
-
 def answer(conn: sqlite3.Connection, qid: str, text: str) -> int:
-    """dashboard が人の答えを書く。"""
+    """dashboard が人の答えを書く。答えの付いた問いへの答えは、その問いの 2 つ目の答えの行になる。"""
     if not text.strip():
         raise RecordError("答えが空")
     with _write(conn):
-        _require_open_question(conn, qid)
-        return mailbox.post(conn, "dashboard", "driver", "reply", text, {"qid": qid})
+        _question(conn, qid)
+        return _post_answer(conn, qid, text)
 
 
-def answered_questions(conn: sqlite3.Connection) -> set[str]:
-    return {r["qid"] for r in addressed_to_driver(conn) if r.get("qid")}
+def answer_with_recommendation(conn: sqlite3.Connection, qid: str) -> int:
+    """dashboard が、人が「推奨で答える」を押した問いに、推奨の文を逐語で答えの行として書く。"""
+    with _write(conn):
+        question = _question(conn, qid)
+        if not has_recommendation(question):
+            raise RecordError(f"問い {qid} には推奨が無い")
+        return _post_answer(conn, qid, question["recommendation"])
+
+
+def has_recommendation(question: dict) -> bool:
+    """問いが「推奨で答える」で答えられるか (推奨が空白でない文字列か)。dashboard の画面もこの判定でボタンを出す。"""
+    recommendation = question.get("recommendation")
+    return isinstance(recommendation, str) and bool(recommendation.strip())
+
+
+def _post_answer(conn: sqlite3.Connection, qid: str, text: str) -> int:
+    return mailbox.post(conn, "dashboard", "driver", "reply", text, {"qid": qid})
+
+
+def _question(conn: sqlite3.Connection, qid: str) -> dict:
+    found = [q for q in rows(conn, "question") if q["qid"] == qid]
+    if not found:
+        raise RecordError(f"問い {qid} が無い")
+    return found[0]
 
 
 def addressed_to_driver(conn: sqlite3.Connection) -> list[dict]:
@@ -301,8 +317,7 @@ def notice(conn: sqlite3.Connection, rid: int, qid: str | None, text: str) -> in
     with _write(conn):
         readable_request(conn, rid)
         if qid:
-            if qid not in {q["qid"] for q in rows(conn, "question")}:
-                raise RecordError(f"問い {qid} が無い")
+            _question(conn, qid)
             header["qid"] = qid
         return mailbox.post(conn, "dialog", "driver", "notice", text, header)
 
@@ -348,10 +363,7 @@ def summarize(conn: sqlite3.Connection) -> dict:
 
 def list_records(root: Path) -> list[dict]:
     out = []
-    for path in sorted(p for p in root.glob("*/*") if p.suffix in (".db", ".md")):
-        if path.suffix == ".md":
-            out.append({"path": str(path), "unreadable": "文書の file の記録 (記録の形の版を持たない)"})
-            continue
+    for path in sorted(root.glob("*/*.db")):
         try:
             conn = connect(path)
         except RecordError as e:

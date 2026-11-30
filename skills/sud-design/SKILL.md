@@ -57,7 +57,7 @@ system.md / usecases.md / domain.puml の 3 成果物は既定で全部作る。
 
 ## 3. 書く・検証する・描く
 
-1. [references/artifacts.md](references/artifacts.md) を Read し、確定した内容を各成果物へ書く
+1. 書き始める前に、[verification.md](references/verification.md) 段 4 手順 1 の「書き始める前の版」を控える (`uv run ${CLAUDE_SKILL_DIR}/scripts/changed-lines.py base`)。続けて [references/artifacts.md](references/artifacts.md) を Read し、確定した内容を各成果物へ書く
 2. [references/verification.md](references/verification.md) を Read し、検証する:
    - 遷移列シナリオ 2〜3 本 (必須)。表現できない点が出たらモデル側を直す
    - 状態機械を持つ設計は `uv run ${CLAUDE_SKILL_DIR}/scripts/check-statechart.py <置き場>/statechart.puml` が exit 0 になるまで、[verification.md](references/verification.md) 段 2 (状態×イベント組合せの網羅検査) の直し方で直す
@@ -69,20 +69,21 @@ system.md / usecases.md / domain.puml の 3 成果物は既定で全部作る。
    ```
 
    `.svg` は `.puml` と必ず対で更新する (source だけ直すと README が古い図を貼り続ける)
-4. 決定の根拠と退けた案を `rationale.md` に、根拠に要る日付つきの観測を `observations/` に書く。決定のうち記録として残す価値があるものは `decision/NNNN-<slug>.md` に記録する (基準と様式は artifacts.md)。rationale.md・observations/・decision/ の文面はユーザーに問わずに書く — ユーザーは変更を受け入れるかを決めるときに手順 6 の一覧で文面を読むので、書く前に問うと同じ文面を 2 度読ませる。問うのは、どの観測を根拠に採るかのように、調べても決まらずユーザーの判断を仰ぐものだけにする
-5. 書き終えた設計 doc を、[verification.md](references/verification.md) 段 4 (書いた経緯を知らない読み手に読ませる) に通す
-6. 手順 4 で書いた文面 (段 4 で直した後のもの) を、段 4 の一覧と 1 つにまとめて、人が判断する箇所として 1 件ずつユーザーへ挙げる。書いた文面には file と見出し・変更前後の文面 (新しい file は変更前が空)・そう決めた根拠・退けた案を添える
+4. 決定の根拠と退けた案を `rationale.md` に、根拠に要る日付つきの観測を `observations/` に書く。決定のうち記録として残す価値があるものは `decision/NNNN-<slug>.md` に記録する (基準と様式は artifacts.md)。rationale.md・observations/・decision/ の文面はユーザーに問わずに書く — ユーザーは変更を受け入れるかを決めるときに手順 6 の件と差分で文面を読むので、書く前に問うと同じ文面を 2 度読ませる。問うのは、どの観測を根拠に採るかのように、調べても決まらずユーザーの判断を仰ぐものだけにする
+5. 書き終えた設計 doc を、[verification.md](references/verification.md) 段 4 (書いた経緯を知らない読み手に読ませる) に通す。段 4 は形で決まる基準を `uv run ${CLAUDE_SKILL_DIR}/scripts/check-form.py <置き場>` で判定し、変えた行を手順 1 で控えた版と `changed-lines.py` で決める (起動の形は段 4 手順 1)
+6. 手順 4 で書いた文面 (段 4 で直した後のもの) が足した・変えた決定 (目的・ユースケースの保証・設計規則・境界・状態) を、人が判断する件として 1 件ずつユーザーへ挙げる。件には変わる前後の考え方・振る舞いが変わる担い手・退けた案を書いて file と見出しを末尾に添え、変更前後の文面は載せない (文面は差分で読める)。人の選択が要る件 (選択肢と推奨を付ける) を先に置く。ユーザーの決定か規範から導いた文面の変更は件に挙げず、導いた元を添えて別に並べる。段 4 の一覧 (読みやすさの確かめの結果) は件に混ぜず、別に示す (理由は段 4 の手順 3)
 
 ## 4. 既存設計を更新する
 
 設計済みの対象に構造変更 (目的・境界・ユースケース・entity・多重度・状態機械の変更) が入るときは、**設計ドキュメントを先に直してから実装する**。実装が先に着地すると、設計 doc は実装の後追い要約に落ちて正本でなくなる。
 
+- どの file を直すよりも前に、[verification.md](references/verification.md) 段 4 手順 1 の「書き始める前の版」を控える (「3.」の手順 1 と同じ)
 - どの変更がどの file の正本かは README の索引表で引く。同じ内容を複数 file へ書き足さず、正本 1 つに書いて他からは参照する — `principle-artifact-register`
 - `domain.puml` / `statechart.puml` を直したら再描画と組合せ検査を回す (手順は「3.」と同じ)。状態機械を持つ設計で、状態機械かそれに関わる文章を変えたら、段 2 を通してから、変えた箇所と、それに触れる規則に [verification.md](references/verification.md) 段 3 を当てる
 - 過去の決定を覆すときは decision/ の旧 file を書き換えず、新しい決定 file を起こして旧 file を Superseded にする
 - 更新で入る決定にも、[references/artifacts.md](references/artifacts.md) の「決定の見直し条件」が定めるものを添え、ユーザーに決めてもらう
 - 文章を直す前に [references/artifacts.md](references/artifacts.md) の「読みやすさの基準」を Read し、直し終えたら、直した設計 doc を [verification.md](references/verification.md) 段 4 に通す
-- rationale.md・observations/・decision/ の文面の書き方と、書いた文面を人が判断する箇所として挙げることは、「3.」の手順 4・6 と同じ
+- rationale.md・observations/・decision/ の文面の書き方と、書いた文面が足した・変えた決定を人が判断する件として挙げることは、「3.」の手順 4・6 と同じ
 
 ## 何をしない skill か
 

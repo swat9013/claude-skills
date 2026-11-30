@@ -47,7 +47,7 @@ user が下した判断と、user が issue-triage の反映を覆した判断�
 
 ## 反映と報告
 
-外側の判断と、open CL で書き込まなかった判断は、承認された操作だけを反映し、コメントと本文の書き換えは承認された文面のまま反映する — 人に返した判断を agent が黙って確定させない。規範は承認された方針で文面を書き、文面は codify の節の終わりの報告 (人が判断する箇所の一覧) で user に渡す。文面は `mktemp` で作業ツリーの外に作った file に書き、`--body-file` で渡す。
+外側の判断と、open CL で書き込まなかった判断は、承認された操作だけを反映し、コメントと本文の書き換えは承認された文面のまま反映する — 人に返した判断を agent が黙って確定させない。規範は承認された方針で文面を書き、文面は codify の節の終わりの報告 (人が判断する件の一覧) で user に渡す。文面は `mktemp` で作業ツリーの外に作った file に書き、`--body-file` で渡す。
 
 - label: `${CLAUDE_SKILL_DIR}/../issue-tracker-operations/references/state-label.md` を Read し、その付け替え方で付け替える (外す label は付いている状態の label、止めたときの宛先は user)。書き込まず (open CL) で CL を close してから反映すると承認された issue のうち、判定が区分 1・3 のものはこの箇条で label を付けず、書き換え案があれば下の「本文の書き換え」の箇条で書き戻してから、無ければそのまま、CL の close の後に `swat-skills:issue-triage` へ渡し直す — `ready-for-agent` を付けるのは検査を通す issue-triage だけ。行き先は、覆した判断なら「承認のラウンド」の覆した判断の段が決める label、区分 2 を待たせるなら `ready-for-human`、区分 4 (判断) は `needs-grilling`、区分 4 (人手) は `ready-for-human`、`needs-info` は `needs-info`
 - コメント: `gh issue comment <N> -R <issue 置き場> --body-file <file>`。`needs-grilling` にする issue には、論点のコメントとは別のコメントとして、承認された手順コメントも投稿する (`needs-grilling` に当たる label が無い repo では投稿せず、最後の報告に逐語で書く)。区分 4 (人手) の issue には、返った人手の作業のコメントを逐語で投稿する。区分 2 を待たせるコメントは、issue-triage が返した `規範の文案: <path>` の行を 1 行目に置く (次の triage が同じ文案を待つ issue を探す目印)。覆した判断の issue には、承認された `覆した判断:` のコメントを、戻す操作より先に投稿する — 戻す操作の途中で止まっても、覆したことは issue に残る
@@ -56,4 +56,4 @@ user が下した判断と、user が issue-triage の反映を覆した判断�
 - 規範の codify: 上で Read した codify の節の反映の手順で、その規範を引く issue の本文の書き換えより先に反映する。区分 2 の規範も同じ手順で、issue-triage が返した文案を土台に文面を書く
 - 本文の書き換え: 承認された書き換え案は、issue-triage に渡し直さず、`${CLAUDE_SKILL_DIR}/../issue-tracker-operations/references/body-rewrite.md` を Read してその「書き戻し」の順で自分で書き戻す。基準は issue-triage が返した基準の file。ただし覆した判断の書き戻しでは、issue-triage が書き戻した後の本文が今の本文なので、同書の「基準の保存」で今の本文を保存し直して基準にする。付け替える label は、覆した判断の書き戻しなら「承認のラウンド」の覆した判断の段が決める label、それ以外は同書の「書き換えた後の状態」が決める label。止めたら (「open CL の確かめ」を含む)、その issue の以降の操作をせず、同書の「停止の扱い」が渡すとしたものを user へ報告する。覆した判断の書き戻しを除き、`needs-triage` で書き戻した issue はまとめて `swat-skills:issue-triage` に渡し、書き戻した本文の検査と `ready-for-agent` の付与を任せる (返ったものは次のラウンドの Q にする)。`ready-for-human` で書き戻した issue は渡さない — 本文が引く規範が既定 branch に無く、issue-triage は渡されても止まる
 
-最後に次を報告する: issue-triage が反映した操作 (issue ごと)・user が承認して反映した操作・起票された follow-up issue と発端の issue の対応・承認されず据え置いた issue・`needs-grilling` (今回付けた issue の一覧と既存の残数)・codify の節が終わりに伝えるとしたもの (規範と issue の対応・人が判断する箇所の一覧)・user に残る作業。
+最後に次を報告する: issue-triage が反映した操作 (issue ごと)・user が承認して反映した操作・起票された follow-up issue と発端の issue の対応・承認されず据え置いた issue・`needs-grilling` (今回付けた issue の一覧と既存の残数)・codify の節が終わりに伝えるとしたもの (規範と issue の対応・人が判断する件の一覧)・user に残る作業。

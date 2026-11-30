@@ -31,7 +31,7 @@ install 済みの skill / MCP を **transcript の tool_use 実績**と突合し
 
 返り値は invoke した本文の「返り値の読み方」に従って読み、呼び直しても答えが無ければ理由を報告して終了する。窓に record が無くて止まったときは、既定の窓なら報告して終了し、手順 2 で狭めた窓ならその coverage を判定不能と併記して続ける。
 
-返り値の `path` の成果物を Read する (**mart 本体は返らない**)。mart は `rows` の 1 行で、以下の節の名前はその行の列を指す。同じ本文が観測の劣化と定める件数 (手順 2〜4 で使う) と `absent_optional_paths` (手順 3・4 で使う) は返り値に載るので控えておく。
+返り値の `path` の成果物を Read する (**mart 本体は返らない**)。mart は `rows` の 1 行で、以下の節の名前はその行の列を指す。同じ本文が観測の劣化と定める件数 (手順 2〜4 で使う) と `absent_optional_paths` (手順 4 で使う)・`absent_counted_paths` (手順 3・4 で使う) は返り値に載るので控えておく。
 
 mart の `meta.total_invocations` が 0 なら「観測不能」を報告して終了。
 
@@ -82,7 +82,7 @@ bucket 確定後、以下をすべて満たす unit だけを高確度候補と�
 1. `rule_fired` に `unused_skill` / `unused_mcp_server` / `unused_plugin` のいずれかが入っている (機械判定可能な条件は観測が確認済み)
 2. `open_predicates` の全条件を**決定的観測だけで**満たすと判断できた (`推測:` prefix を要しない)
 3. 適用手順が手順 4 の単位別分岐表の 1 行だけで完結する。cwd の repo の skill の行に当たる unit は、AskUserQuestion より前に `git ls-files --error-unmatch <SKILL.md の path>` で追跡を確かめ、exit 非 0 なら高確度候補から外して、実 path を添えて手順 4 のレポートへ回す — 承認を得てから適用できないと分かると、人間に無駄な判断をさせる
-4. 手順 1 で控えた観測の劣化の件数がすべて 0 で、`absent_optional_paths` が空 (0 件の unit を不使用の証拠に使えるのは、観測が劣化しておらず、形式の変化と不使用を区別できるときだけ。並んだ path がどの unit の数え方に効くかは呼び出し元からは決まらないので、1 つでも並べば外す)
+4. 手順 1 で控えた観測の劣化の件数がすべて 0 で、`absent_counted_paths` が返り値にあって空 (0 件の unit を不使用の証拠に使えるのは、観測が劣化しておらず、数え方が読む path の形式を窓で確かめられたときだけ)
 
 高確度候補は候補ごとに証拠 1-2 行 (`rule_inputs` の count / sessions_presented / 分母 source) + 適用手順 (手順 4 の単位別分岐表) を添えて **AskUserQuestion で選択肢を提示する** (例:「obsidian plugin は 30 日 0 invocation (skill 3/3 未使用・同梱 MCP も 0)。uninstall しますか?」。選択肢は「適用する / 見送る (レポート記載のみ) / 保留」相当)。答えが選択肢の外の自由記述なら、提示の打ち切りを告げる記述は下の打ち切りとして扱い、それ以外は記述を逐語で手順 4 の summary 表の結果に付記し、同じ問を選択肢から選ぶ形でもう一度示す (問い直し) — 自由記述を選択肢へ読み替えると、採否の裁定が LLM へ移る。問い直しにも選択肢で答えが出なければ `undecided` とする。
 
@@ -94,7 +94,7 @@ bucket 確定後、以下をすべて満たす unit だけを高確度候補と�
 
 `/tmp/inventory-skill-mcp/report-<timestamp>.md` に mart と並置で書く。以下の**固定 schema**:
 
-1. **ヘッダ**: 観測窓 / 総 invocation 数 / distinct sessions / 判定可能性 (`sufficient_for_relative_judgment`) / 手順 1 で控えた観測の劣化の件数のうち 0 でないもの (あれば 0 件の unit を不使用の証拠に使わず、その unit を `insufficient-data` にする) / `absent_optional_paths`。総 invocation が閾値未満のとき (新規 install / 長期休止後の初回等) は全 unit を `insufficient-data` としてヘッダで宣言し、informational 提示に留める (`relative_judgment_available` が外れて rule も発火しない)
+1. **ヘッダ**: 観測窓 / 総 invocation 数 / distinct sessions / 判定可能性 (`sufficient_for_relative_judgment`) / 手順 1 で控えた観測の劣化の件数のうち 0 でないもの (あれば 0 件の unit を不使用の証拠に使わず、その unit を `insufficient-data` にする) / `absent_optional_paths` / `absent_counted_paths`。総 invocation が閾値未満のとき (新規 install / 長期休止後の初回等) は全 unit を `insufficient-data` としてヘッダで宣言し、informational 提示に留める (`relative_judgment_available` が外れて rule も発火しない)
 2. **候補 section** (bucket 別に列挙):
     - 対象 (unit id) / 単位 (skill / MCP server / plugin)
     - count / share / rank / percentile

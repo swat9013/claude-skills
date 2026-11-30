@@ -81,6 +81,14 @@ ref が無いとき、およびどの ref の本文も取得できなかった�
 
 設計の観点を走らせる巡 (「段階」の表) では、原則の索引 `${CLAUDE_SKILL_DIR}/../principle-index/SKILL.md` を Read し、索引が示す path から `principle-design-conformance` を Read する。差分の file に当たる設計 doc は `principle-design-conformance` の「設計 doc の置き場の引き方」で決める (差分が置き場の中の file を書き換えている行も、当たる行に数える)。当たる設計 doc が無ければ `--design-doc` の代わりに `--design-skip '<理由>'` (節が無い / 節が設計 doc を案内しない / 差分の file に当たる行が無い) を渡す (script は設計の prompt を作らず、`設計 skip:` を `notes` に返す) — 置き場の宣言は repo ごとに無いことが正常なので、止めずにこの観点だけを走らせない巡にする。
 
+`--design-doc` を渡す巡では、prompts の前に、差分が変えた設計規則の番号を引く行の一覧を script で作る。`--design-doc` には、対象 repo の `docs/agents/domain.md` の節「設計 doc の置き場」の表の全行の置き場を渡す (差分に当たらない行も渡す — ほかの設計 doc の中で、その設計 doc 自身の番号を引く行を一覧から外すのに使う)。
+
+```bash
+${CLAUDE_SKILL_DIR}/scripts/prepare-inputs.py rule-refs --dir <collect の dir> --base <base> --head <head> --design-doc '<置き場>' ...
+```
+
+stdout の JSON の `refs` が一覧の file の path で、差分が設計規則の行を変えていなければ null。`notes` の行は設計の節の注記へそのまま積む。拾う行の規則は script の docstring が持つ。script が exit 非 0 で JSON を返さなかったときは、`--rule-refs` を渡さずに進め、設計の節の注記へ `番号を引く行の一覧を作れず: <stderr の 1 行目>` を積む — 一覧が無くても設計の観点は差分と設計 doc で走れる。
+
 ```bash
 ${CLAUDE_SKILL_DIR}/scripts/prepare-inputs.py prompts --dir <collect の dir> --stage <docs|軽量|標準> --round <resolve-range の round> \
   [--issue '[github:|gitlab:]<置き場>#<番号>' | --issue-file '<ref>=<本文の file>' | --issue-missing '<ref>=<理由>'] ... \
@@ -91,6 +99,7 @@ ${CLAUDE_SKILL_DIR}/scripts/prepare-inputs.py prompts --dir <collect の dir> --
 - `--issue` / `--issue-file` / `--issue-missing` の渡し分けは [spec-fetch.md](spec-fetch.md) に従い、ref ごとに 1 回渡す。Spec を走らせない再レビューの巡でも、攻撃役の出どころになるので ref があれば渡す
 - `--critical-areas` は標準段階で重要領域に触れた巡だけ渡す (再レビューの巡は resolve-range の `prev_critical_areas`)。重要領域は主張の源ではなく攻める順と深さの指定で、script は主張の出どころの file に混ぜない
 - `--pr-body` は args に `pr-body=` があるときだけ、その file を渡す
+- `--rule-refs` は、上の rule-refs が返した `refs` が null でないときだけ、その file を渡す
 
 stdout は次の key を持つ JSON 1 つ。script が exit 非 0 で JSON を返さなかったときは、`prompts:` 行の reviewer の観点と `adversarial` を なし にし、それぞれの節の注記へ `入力を読めず: prepare-inputs が失敗: <stderr の 1 行目>` と書く (入力の要らない欠陥探しは止めない)。「段階」の表でこの巡に走らせない観点の節には、script の代わりに `走らせず: <理由>` (理由は段階と初回か再レビューか) を積む。
 
@@ -100,7 +109,7 @@ stdout は次の key を持つ JSON 1 つ。script が exit 非 0 で JSON を�
 | `prompts` | 観点 (`principle` / `spec` / `design` / `adversarial`) → 組み立てた prompt の file の path。この巡で走らせない観点と、Spec の本文が 1 件も無い巡の `spec` と、`--design-skip` の巡の `design` は持たない |
 | `spec` | issue の body の file の path。無ければ `null` |
 | `claim_sources` | 攻撃役の主張の出どころの file の path。攻撃役を走らせない巡は `null` |
-| `notes` | 観点 (上の 4 つと欠陥探しの `defect`) → その節の注記へそのまま積む行 (`走らせず:` / `設計 skip:` / `paths を読めず:` / `宣言を読めず:` / `宣言の file 不在:` / `Spec skip:` / `Spec 源欠落:` / `出どころ欠落:`) |
+| `notes` | 観点 (上の 4 つと欠陥探しの `defect`) → その節の注記へそのまま積む行 (`走らせず:` / `設計 skip:` / `設計規則の番号を引く行を照らす:` / `paths を読めず:` / `宣言を読めず:` / `宣言の file 不在:` / `Spec skip:` / `Spec 源欠落:` / `出どころ欠落:`) |
 
 規約 (repo root と差分の file の祖先 dir の `CLAUDE.md`、`paths` が差分の file に当たるか `paths` を持たない `.claude/rules/`、対象 repo の `docs/agents/domain.md` の節「規約の置き場」が宣言した file) は script が集め、原則の prompt だけに載せる。
 

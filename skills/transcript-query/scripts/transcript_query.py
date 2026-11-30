@@ -151,12 +151,39 @@ def _named_session(lake: Path, transcript: str) -> str:
     return str(path.relative_to(lake).with_suffix(""))
 
 
-def open_lake(lake: Path, population: tuple[str, ...],
-              transcript: str | None = None) -> tuple[duckdb.DuckDBPyConnection, list[dict], int]:
-    """読み取り専用で固めた接続に view を載せる。母集団は接続ごとに決め、`transcript` はそれを 1 session に絞る。"""
+def _check_named_agent(con: duckdb.DuckDBPyConnection, unreadable_dirs: int) -> None:
+    """名指しした agent id の subagent の transcript が lake にちょうど 1 つあり、読めることを確かめる。
+
+    lake_file は view が名指しの id に絞ってある。`cause` は呼び出し元が取り出せなかった理由を数え分けるための区分で、
+    渡した id の誤りと置き場の重なりと権限を分ける。読めない dir があれば、その下にあるかを確かめられないので
+    無いとは言わない。
+    """
+    readable = [row[0] for row in con.execute(
+        "SELECT readable FROM lake_file WHERE transcript_kind = 'subagent'").fetchall()]
+    if not readable and unreadable_dirs:
+        raise Stopped("agent_transcript_unavailable", "agent id に当たる subagent の transcript が見つからず、lake に"
+                      "読めない dir があるので、その下にあるかを確かめられません", cause="transcript_unreadable",
+                      unreadable_dirs=unreadable_dirs)
+    if not readable:
+        raise Stopped("agent_transcript_unavailable", "agent id に当たる subagent の transcript が lake にありません。"
+                      "Agent tool の結果が返した agentId をそのまま渡したか確かめてください", cause="transcript_missing")
+    if len(readable) > 1:
+        raise Stopped("agent_transcript_unavailable", "同じ agent id の subagent の transcript が複数あり、どれの返答か"
+                      "決められません", cause="transcript_ambiguous", transcripts=len(readable))
+    if not readable[0]:
+        raise Stopped("agent_transcript_unavailable", "agent id に当たる subagent の transcript を読めません"
+                      " (権限が無いか symlink)", cause="transcript_unreadable")
+
+
+def open_lake(lake: Path, population: tuple[str, ...], transcript: str | None = None,
+              agent: str | None = None) -> tuple[duckdb.DuckDBPyConnection, list[dict], int]:
+    """読み取り専用で固めた接続に view を載せる。母集団は接続ごとに決め、`transcript` はそれを 1 session に、
+    `agent` は 1 つの subagent の transcript に絞る。"""
     lake = lake.resolve()
     if not lake.is_dir():
         raise Stopped("lake_missing", f"{lake} に lake がありません。Claude Code を使った環境で呼んでください")
+    if agent is not None and not re.fullmatch(r"[^/\s]+", agent):
+        raise Stopped("bad_argument", "agent id は Agent tool の結果が返した agentId を空白と / を含めずに渡してください")
     named_session = None if transcript is None else _named_session(lake, transcript)
     entries, dirs = _walk_lake(lake)
     con = duckdb.connect(config={"memory_limit": MEMORY_LIMIT, "threads": str(THREADS)})
@@ -168,6 +195,7 @@ def open_lake(lake: Path, population: tuple[str, ...],
          [e["readable"] for e in entries], [e["size_bytes"] for e in entries]])
     con.execute("SET VARIABLE population = ?", [list(population)])
     con.execute("SET VARIABLE named_session = ?::VARCHAR", [named_session])
+    con.execute("SET VARIABLE named_agent = ?::VARCHAR", [agent])
     con.execute("SET VARIABLE lake_root_length = ?", [len(str(lake))])
     con.execute("SET VARIABLE record_structure = ?", [record_structure(_load_snapshot()["record"])])
     try:
@@ -180,7 +208,7 @@ def open_lake(lake: Path, population: tuple[str, ...],
     except duckdb.InvalidInputException as error:
         if "lake_empty" not in str(error):
             raise
-        if named_session is None:
+        if named_session is None and agent is None:
             raise Stopped("lake_empty", f"{lake} に母集団 {list(population)} の読める transcript がありません") from error
     if named_session is not None and con.execute(
             "SELECT 1 FROM lake_file WHERE readable AND transcript_kind = 'main' AND rel = ?",
@@ -188,6 +216,8 @@ def open_lake(lake: Path, population: tuple[str, ...],
         raise Stopped("bad_argument", f"{transcript} は lake の読める main の transcript ではありません")
     unreadable_dirs = con.execute("SELECT count(*) FROM unnest(?::VARCHAR[]) AS d(rel) WHERE lake_dir_in_population(rel)",
                                   [dirs]).fetchone()[0]
+    if agent is not None:
+        _check_named_agent(con, unreadable_dirs)
     return con, entries, unreadable_dirs
 
 
@@ -285,8 +315,13 @@ def _meta_path_appears(con: duckdb.DuckDBPyConnection, entry: dict) -> bool:
         f"THEN json_exists(meta_text, {_sql_string(_json_path(entry['path']))}) ELSE false END LIMIT 1").fetchone() is not None
 
 
-def check_snapshot(con: duckdb.DuckDBPyConnection, entries: list[dict], window: Window) -> list[str]:
-    """schema snapshot の照合。返すのは窓で確かめられなかった path。
+def check_snapshot(con: duckdb.DuckDBPyConnection, entries: list[dict], window: Window,
+                   query: str | None) -> tuple[list[str], list[str] | None]:
+    """schema snapshot の照合。返すのは窓で確かめられなかった path と、そのうち `query` の数え方が読む path。
+
+    数え方が読む path は、snapshot の entry の `counted_by` が `query` を名指す path。どの entry も名指さない問い
+    (ad-hoc の問いは None を渡す) には None を返す。呼び出し元は path がどの問いの件数に効くかを判定できないので、
+    突き合わせは観測の側が持つ。
 
     同じ path を、view がそれを読む親の record ごとに宣言してよい。親ごとに確かめる。
 
@@ -304,8 +339,8 @@ def check_snapshot(con: duckdb.DuckDBPyConnection, entries: list[dict], window: 
         raise Stopped("empty_window", "観測窓に record がありません。窓を広げて呼び直してください")
     snapshot = _load_snapshot()
     missing: list[str] = []
-    unchecked_meta = [entry["path"] for entry in snapshot["subagent_meta"] if not _meta_path_appears(con, entry)]
-    unchecked: list[str] = []
+    unchecked_meta = [entry for entry in snapshot["subagent_meta"] if not _meta_path_appears(con, entry)]
+    unchecked: list[dict] = []
     confirmed: set[str] = set()
     parent_present: dict[str, bool] = {}
     for entry in snapshot["record"]:
@@ -313,13 +348,13 @@ def check_snapshot(con: duckdb.DuckDBPyConnection, entries: list[dict], window: 
         leaf = entry["path"].replace("[]", "").rsplit(".", 1)[-1]
         if parent is None:
             if not _lines_match(con, [leaf], _record_condition({}, entry), window):
-                unchecked.append(entry["path"])
+                unchecked.append(entry)
             continue
         key = json.dumps(parent, sort_keys=True)
         if key not in parent_present:
             parent_present[key] = _lines_match(con, _parent_words(parent), _record_condition(parent, None), window)
         if not parent_present[key]:
-            unchecked.append(entry["path"])
+            unchecked.append(entry)
         elif _lines_match(con, [leaf, *_parent_words(parent)], _record_condition(parent, entry), window):
             confirmed.add(entry["path"])
         else:
@@ -327,11 +362,14 @@ def check_snapshot(con: duckdb.DuckDBPyConnection, entries: list[dict], window: 
     # 同じ path を親ごとに宣言しうるので、path ごとに 1 度だけ返す。どれかの親で欠けた path は止める側に、
     # どれかの親で確かめた path は確かめた側に寄せる
     missing = list(dict.fromkeys(missing))
-    unchecked = list(dict.fromkeys(
-        unchecked_meta + [path for path in unchecked if path not in missing and path not in confirmed]))
+    absent_optional = list(dict.fromkeys(
+        [entry["path"] for entry in unchecked_meta]
+        + [entry["path"] for entry in unchecked if entry["path"] not in missing and entry["path"] not in confirmed]))
     if missing:
-        raise Stopped("schema_mismatch", RECOVERY, missing_paths=missing, absent_optional_paths=unchecked)
-    return unchecked
+        raise Stopped("schema_mismatch", RECOVERY, missing_paths=missing, absent_optional_paths=absent_optional)
+    counted = {entry["path"] for section in snapshot.values() for entry in section
+               if query is not None and query in entry.get("counted_by", ())}
+    return absent_optional, ([absent for absent in absent_optional if absent in counted] if counted else None)
 
 
 def _output_file(consumer: str, kind: str) -> Path:
@@ -459,7 +497,7 @@ def _require_single_select(sql: str) -> None:
 def _snapshot_meta(con: duckdb.DuckDBPyConnection, entries: list[dict], window: Window) -> dict:
     """ad-hoc の問いの照合の結果。止めずに meta へ載せる — 形式の変化を黙った 0 件にしない。"""
     try:
-        return {"missing_paths": [], "absent_optional_paths": check_snapshot(con, entries, window)}
+        return {"missing_paths": [], "absent_optional_paths": check_snapshot(con, entries, window, None)[0]}
     except Stopped as stopped:
         if stopped.kind == "schema_mismatch":
             return stopped.detail
@@ -531,15 +569,17 @@ def run_named_query(lake: Path, name: str, window: Window, consumer: str,
         raise Stopped("unknown_query", f"named query の一覧にありません: {sorted(NAMED_QUERIES)}")
     params = _resolve_params(name, query, given or {})
     transcript = params[query.named_transcript] if query.named_transcript else None
-    return _retry_on_lake_change(lambda: _run_named_query_once(lake, name, query, params, transcript, window, consumer))
+    agent = params[query.named_agent] if query.named_agent else None
+    return _retry_on_lake_change(
+        lambda: _run_named_query_once(lake, name, query, params, transcript, agent, window, consumer))
 
 
 def _run_named_query_once(lake: Path, name: str, query: NamedQuery, params: dict[str, str], transcript: str | None,
-                          window: Window, consumer: str) -> dict:
-    con, entries, unreadable_dirs = open_lake(lake, query.population(params), transcript)
+                          agent: str | None, window: Window, consumer: str) -> dict:
+    con, entries, unreadable_dirs = open_lake(lake, query.population(params), transcript, agent)
     meta: dict[str, Any] = {}
     try:
-        absent_optional = check_snapshot(con, entries, window)
+        absent_optional, absent_counted = check_snapshot(con, entries, window, name)
         if query.build is None:
             columns, rows = _run_sql(con, query.sql, window, params, {})
         else:
@@ -551,7 +591,8 @@ def _run_named_query_once(lake: Path, name: str, query: NamedQuery, params: dict
         # 成果物は最後に書く。後の工程が止まると、path を返せない file が残る
         degradation = _degradation(con, unreadable_dirs)
         path = _write_result(consumer, name, columns, rows, query.contract, meta)
-        return {"path": str(path), "rows": len(rows), "absent_optional_paths": absent_optional,
+        counted = {} if absent_counted is None else {"absent_counted_paths": absent_counted}
+        return {"path": str(path), "rows": len(rows), "absent_optional_paths": absent_optional, **counted,
                 "degradation": degradation, **({"meta": meta} if meta else {})}
     except duckdb.Error as error:
         raise _lake_change(error, con) or _stop_on_named_query_failure(error) from error

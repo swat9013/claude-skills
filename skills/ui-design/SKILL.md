@@ -97,7 +97,7 @@ README / screens.md / navigation.puml / components.md / tokens.md の 5 成果�
 
 ## 3. 書く・検証する・描く
 
-1. [references/artifacts.md](references/artifacts.md) を Read し、確定した内容を各成果物へ書く
+1. 書き始める前に、`${CLAUDE_SKILL_DIR}/../sud-design/references/verification.md` 段 4 手順 1 の「書き始める前の版」を控える (`uv run ${CLAUDE_SKILL_DIR}/../sud-design/scripts/changed-lines.py base`)。続けて [references/artifacts.md](references/artifacts.md) を Read し、確定した内容を各成果物へ書く
 2. [references/verification.md](references/verification.md) を Read し、検証する:
    - 操作シナリオ 2〜3 本 (必須)。表現できない点が出たらモデル側を直す
    - 成果物間の相互参照を検査する:
@@ -133,6 +133,7 @@ README / screens.md / navigation.puml / components.md / tokens.md の 5 成果�
 
 設計済みの対象に構造変更 (情報の構造の確定項目・画面の増減・遷移・component・state・トークンの変更) が入るときは、**設計ドキュメントを先に直してから実装する**。実装が先に着地すると、設計 doc は実装の後追い要約に落ちて正本でなくなる。
 
+- どの file を直すよりも前に、`${CLAUDE_SKILL_DIR}/../sud-design/references/verification.md` 段 4 手順 1 の「書き始める前の版」を控える (「3.」の手順 1 と同じ)
 - どの変更がどの file の正本かは README の索引表で引く。同じ内容を複数 file へ書き足さず、正本 1 つに書いて他からは参照する — `principle-artifact-register`
 - `navigation.puml` を直したら再描画と網羅検査を回す (手順は「3.」と同じ)
 - 過去の決定を覆すときは decision/ の旧 file を書き換えず、新しい決定 file を起こして旧 file を Superseded にする

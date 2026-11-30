@@ -11,14 +11,14 @@ install 済み plugin の `hooks/hooks.json`)。swat-skills 固有の hook 資�
 
 1. sandbox の `excludedCommands` は `sandbox` と `permissions.sandbox` の両位置から読む
    (片方だけでは黙って 0 件になる)
-2. worktree の project 層は親 clone の `settings.local.json` も分母に含める
+2. worktree の project 層は main checkout の `settings.local.json` も分母に含める。main checkout の root は
+   呼び出し側が `named_query.main_checkout_root` で引いて渡す (root の引き方を mart ごとに持たない)
 """
 
 from __future__ import annotations
 
 import dataclasses
 import json
-import os
 import re
 from pathlib import Path
 
@@ -173,34 +173,7 @@ def read_permission_entries(settings_path: Path, scope: str) -> list[PermissionE
     return entries
 
 
-def _main_clone_root(repo_root: Path) -> Path | None:
-    """repo_root が git worktree なら親 clone の root、そうでなければ None。
-
-    worktree の `.git` は `gitdir: <main clone>/.git/worktrees/<name>` の 1 行 file
-    (通常の clone では directory)。**subprocess を呼ばずに file 読みだけで解く** —
-    mart は決定的に組み、実行環境の git に依存させない。
-    """
-    marker = repo_root / ".git"
-    if not marker.is_file():
-        return None
-    try:
-        content = marker.read_text(encoding="utf-8").strip()
-    except (OSError, UnicodeDecodeError):
-        return None
-    if not content.startswith("gitdir:"):
-        return None
-    gitdir = Path(content.split(":", 1)[1].strip())
-    if not gitdir.is_absolute():
-        # `git worktree add --relative-paths` は worktree からの相対 path を書く。
-        # `..` は字面で畳む (resolve() だと symlink まで解決してしまい、path と
-        # resolved_path を別列で出す意味が消える)
-        gitdir = Path(os.path.normpath(marker.parent / gitdir))
-    if gitdir.parent.name != "worktrees":
-        return None
-    return gitdir.parents[2]
-
-
-def _settings_candidates(repo_root: Path, global_settings: Path) -> list[dict]:
+def _settings_candidates(repo_root: Path, global_settings: Path, main_checkout: Path | None) -> list[dict]:
     """settings 層の候補表 (`sections` はその層を**分母として**読む section)。
 
     `is_layer: False` の行は分母に入れない。user scope の file 名は常に
@@ -222,13 +195,12 @@ def _settings_candidates(repo_root: Path, global_settings: Path) -> list[dict]:
         {"path": repo_root / ".claude" / "settings.local.json",
          "scope": "project_local", "sections": ("project", "all"), "is_layer": True},
     ]
-    main_clone = _main_clone_root(repo_root)
-    if main_clone is not None:
-        # worktree セッションでは親 clone 側の settings.local.json も読まれる
-        # (実測: probe されるのは親の local だけで settings.json は読まれない)。
-        # gitignore される file なので worktree には無く、親側にしか実体が無い
+    if main_checkout is not None:
+        # worktree セッションでは main checkout 側の settings.local.json も読まれる
+        # (実測: probe されるのは main checkout の local だけで settings.json は読まれない)。
+        # gitignore される file なので worktree には無く、main checkout 側にしか実体が無い
         candidates.append(
-            {"path": main_clone / ".claude" / "settings.local.json",
+            {"path": main_checkout / ".claude" / "settings.local.json",
              "scope": "project_local_main_clone",
              "sections": ("project", "all"), "is_layer": True})
     candidates += [
@@ -252,10 +224,10 @@ def _settings_candidates(repo_root: Path, global_settings: Path) -> list[dict]:
 
 
 def enumerate_settings_sources(section: str, repo_root: Path,
-                               global_settings: Path) -> list[dict]:
+                               global_settings: Path, main_checkout: Path | None) -> list[dict]:
     """section 別に読む settings.json の一覧。"""
     return [{"path": candidate["path"], "scope": candidate["scope"]}
-            for candidate in _settings_candidates(repo_root, global_settings)
+            for candidate in _settings_candidates(repo_root, global_settings, main_checkout)
             if candidate["is_layer"] and section in candidate["sections"]]
 
 
@@ -295,7 +267,7 @@ def _describe_candidate(candidate: dict, section: str) -> dict:
 
 
 def describe_settings_paths(section: str, repo_root: Path,
-                            global_settings: Path) -> list[dict]:
+                            global_settings: Path, main_checkout: Path | None) -> list[dict]:
     """分母の観測可能性: 読んだ path と、存在するのに読まなかった path を列挙する。
 
     **読めた entry から逆算すると、読まなかった層は痕跡すら残らない**。
@@ -305,13 +277,13 @@ def describe_settings_paths(section: str, repo_root: Path,
     `resolved_path` (解決後) の両方を出す。
     """
     return [_describe_candidate(candidate, section)
-            for candidate in _settings_candidates(repo_root, global_settings)]
+            for candidate in _settings_candidates(repo_root, global_settings, main_checkout)]
 
 
 def collect_permission_entries(section: str, repo_root: Path,
-                               global_settings: Path) -> list[PermissionEntry]:
+                               global_settings: Path, main_checkout: Path | None) -> list[PermissionEntry]:
     entries: list[PermissionEntry] = []
-    for source in enumerate_settings_sources(section, repo_root, global_settings):
+    for source in enumerate_settings_sources(section, repo_root, global_settings, main_checkout):
         entries.extend(read_permission_entries(source["path"], source["scope"]))
     return entries
 
@@ -423,7 +395,7 @@ def enumerate_hook_sources(repo_root: Path, global_settings: Path,
 
 
 def describe_unreadable_declared_state(section: str, repo_root: Path, global_settings: Path,
-                                      config_dir: Path) -> list[dict]:
+                                      config_dir: Path, main_checkout: Path | None) -> list[dict]:
     """在るのに読めず、分母から外れた declared state の file と理由の一覧。
 
     `_read_json` は読めない file を空に落とすので、読む側の列挙をなぞって在る file を
@@ -431,7 +403,7 @@ def describe_unreadable_declared_state(section: str, repo_root: Path, global_set
     分母から消えたことが返り値のどこにも残らない。対象は section の permission の層
     (global 層は突合のため常に読む)・hook の source・`installed_plugins.json`。
     """
-    paths = [source["path"] for source in enumerate_settings_sources(section, repo_root, global_settings)]
+    paths = [source["path"] for source in enumerate_settings_sources(section, repo_root, global_settings, main_checkout)]
     # global 層は section project でも突合のために読む
     paths += [global_settings, _installed_plugins_path(config_dir)]
     paths += [source["path"] for source in enumerate_hook_sources(repo_root, global_settings, config_dir)]

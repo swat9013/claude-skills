@@ -289,11 +289,14 @@ META_NOTES = (
     "並ぶ file の entry と hook は分母から外れており、installed_plugins.json なら install 済み plugin の "
     "hooks.json がまとめて抜ける。空でないうちは、その file が担う entry・hook の 0 件を「使われていない」の"
     "証拠に使わない。",
-    "project 層は repo_root が git worktree のとき 3 本 (worktree の settings.json / "
-    "settings.local.json + 親 clone の settings.local.json = scope "
+    "project 層は repo_root が main checkout の root でないとき (worktree とその下の dir・main checkout の下の dir) 3 本 (repo_root の settings.json / "
+    "settings.local.json + main checkout の settings.local.json = scope "
     "project_local_main_clone)。project の settings.json は cwd 起点、local は "
-    "canonical git root 起点で解決されるため、worktree では親 clone 側の local も"
+    "canonical git root 起点で解決されるため、worktree では main checkout 側の local も"
     "読まれる。entry の scope / source_path でどちらの層から来たかを見分ける。",
+    "meta.main_checkout_root は repo_root の repo の main checkout の root (git の common dir の親)。"
+    "section が project / all で null なら、repo は main checkout を持たない (bare の repo に並べた worktree など) ので、"
+    "project_local_main_clone の層は分母に入っていない。section global では引かないので常に null。",
     "`<config dir>/settings.local.json` は Claude Code の settings 層ではない "
     "(v2.1.234 実測: user scope の file 名は常に settings.json で、.local.json を"
     "作るのは project の local scope だけ)。置かれていても分母には入らず、"

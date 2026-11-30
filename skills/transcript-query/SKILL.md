@@ -25,6 +25,7 @@ stdout は 1 個の JSON で、exit 0 は答えた、exit 1 は止まった。`s
 | `scan-prompts` | 観測窓の中で人間が手入力した prompt は何か (全 project 横断の mart) |
 | `select-prompt-candidates` | 手入力 prompt のうち読むべき候補はどれか (長さ・repo・正規形で絞った slice。`repo` の既定は実行中の dir の repo で、`all` で全 repo) |
 | `overhead` | cwd の repo の session に載った静的コンテキストの量と、memory file が注入された session 数と、compaction で捨てた token |
+| `last-reply` | 名指しした subagent の最後の返答の本文は何か (条件: `agent_id` — Agent tool の結果が返した agent id。本文は行の `reply` が整形せずに持つ) |
 | `read-sessions` | 名指しした repo 内の文書ごとに、cwd の repo の session のうち窓の中でその文書を Read した session はいくつか (条件: `paths` — repo root からの相対 path のカンマ区切り) |
 
 ```bash
@@ -57,9 +58,15 @@ ${CLAUDE_SKILL_DIR}/scripts/transcript_query.py ad-hoc --limit <行数の上限>
 - 劣化の件数は窓で絞らない。named query では成果物の母集団全体の値で、`unrecognized_nested_files` は母集団を問わない。ad-hoc では SQL の絞り込みに連動しない
 - `undecodable_files` は読めない行を含む file の数で、その file の行の番号は読めない行の分だけずれる
 - `absent_optional_paths` は窓で形式を確かめられなかった path を並べる。並ぶのは、現れるはずの record (親) が窓に無かったので確かめなかった path と、その機能を使ったときだけ現れ、無いのが正常な path のうち窓に現れなかったものである。問いが読む path がここにあれば、その 0 件は機能の不使用と形式の変化を区別できない。subagent の meta の path は窓を問わず全 meta で見るので、窓の外の meta が持てばここに並ばない
+- `absent_counted_paths` は、窓で形式を確かめられなかった path のうち、その問いの数え方が読むものを並べる。数え方を宣言した問いの返り値にだけあり、どの件数を覆うかは成果物の `contract` が持つ。この key を返す問いでは、空なら `absent_optional_paths` の path はその件数を変えないので、path がどの問いに効くかを呼び出し元で突き合わせず、この値で読む
 - `meta` は行に載らない値で、持つ問いの返り値にだけある。成果物にも同じ値が載り、読み方は成果物の `contract` が持つ
 - `snapshot_not_checked` があれば ad-hoc の問いは形式を照合しておらず、`missing_paths` の key も無い。値は照合を止めた種類で、その問いの 0 件は形式の変化と区別できないので、値を添えて呼び出し元へ返す
 - `stopped` があれば答えは無い
   - `schema_mismatch`・`lake_missing`・`lake_empty`・`config_unreadable` は答えなしで止まり、返り値をそのまま呼び出し元へ返す。`schema_mismatch` を 0 件へ読み替えない。`config_unreadable` の `next_action` は読めない利用者の設定 file を名指す案内で、直すのは利用者なので、file を書き換えずに返す
   - `permission`・`syntax`・`memory`・`query_failed`・`bad_argument`・`output_rejected` は渡した値の失敗で、`next_action` に従って SQL や引数を直して呼び直す。`next_action` が保守者への報告なら、`error_type` ごと呼び出し元へ返す
   - `empty_window`・`unknown_query` は問いの選び直しで、窓を広げるか一覧の名前で呼び直す。窓を決める手順がある呼び出し元は、その手順へ返す
+  - `agent_transcript_unavailable`・`reply_unfinished`・`reply_empty` は、名指しした subagent の返答を取り出せなかった。どれも返答の代わりを作らず、返り値をそのまま呼び出し元へ返す。前の返答や手で写した本文で代えると、逐語でない本文が返答として使われる。返答の形は、subagent が返答を渡す tool (返す tool) の呼出しの入力か、tool を呼ばない text の 2 つ
+    - `agent_transcript_unavailable` は `cause` が理由を分ける。`transcript_missing` は当たる transcript が無く、渡した id を確かめる。`transcript_ambiguous` は当たる transcript が `transcripts` 個ある。`transcript_unreadable` に `unreadable_dirs` (止まった返り値の key で、`degradation` のものとは別) が付けば、読めない dir の下にあるかを確かめられなかった。付かなければ、当たる transcript を読めない (権限か symlink)
+    - `reply_unfinished` は、最後の message が返答の形でない。subagent がまだ返していない (tool の結果を待つ・返答の後に続きを頼まれた) なら、返し終えた後に呼び直せば取れる。返し終えたはずなのに呼び直しても同じなら、形式の変化として返り値ごと返す
+    - `reply_empty` は返答の本文が空白だけで、呼び直しても変わらない。subagent に頼み直すかは呼び出し元が決める
+    - 返す tool の呼出しの入力の形が変わったときは、`schema_mismatch` で止まる

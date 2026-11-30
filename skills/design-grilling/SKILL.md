@@ -1,7 +1,7 @@
 ---
 name: design-grilling
-description: 計画・設計を、人が変更を受け入れるときに判断する単位の設問だけで問い詰め、そこから導ける判断は agent が閉じて示し、決定を文書に書き残す。
-disable-model-invocation: true
+user-invocable: true
+description: 計画・設計を、人が変更を受け入れるときに判断する単位の設問だけで問い詰め、そこから導ける判断は agent が閉じて示し、決定を文書に書き残す。Use when「導ける判断は問わずに進めて設計を詰める」「設問を人が判断する件に絞って issue を深掘りする」.
 ---
 
 # design-grilling

@@ -7,14 +7,16 @@
 
 入力は manifest の JSON file 1 本 (引数で path を渡す):
 
-    {"issues": [<N>, ...],
+    {"mailbox": "<返答を行にした mailbox の file の path>",
+     "issues": [<N>, ...],
      "candidates": [{"id": "<候補の識別子>", "issue": <N>, "axis": "1" | "2" | "3",
                      "design_division": <bool。軸 ① で設計 doc の区分を付けた候補だけ true>,
                      "ruled": <bool。軸 ③ を裁定した候補だけ true>,
                      "from_norm_disagreement": <bool。規範どうしの食い違いから軸 ③ に回した候補だけ true>,
-                     "reply": "<refuter の返答を逐語で保存した file の path>" | null}]}
+                     "reply": "<返答の行の番号 (refuter:<番号>)>" | null}]}
 
 `issues` は入力の issue 番号 (整数) の全件で、必須。候補の無い issue も件数 0 で出力に載る。候補の `issue` は `issues` のどれか。
+返答は mailbox の行の本文を逐語で読む。行の header の `candidate` は候補の `id` と一致しなければならない。
 `reply` が null の候補は、反証の結果を得られなかったものとして扱う。理由は任意の `reply_error` (文字列) に書き、
 無ければ「subagent が error を返した」と読む。
 省いた bool は false と読む。
@@ -30,7 +32,7 @@
 
 規則は上から順に当てる:
 
-1. 返答の形が崩れている (file が無い・読めない・`refuted` が true / false で無い・具体物の項が無いか空・
+1. 返答の形が崩れている (行が無い・header の `candidate` が候補と違う・`refuted` が true / false で無い・具体物の項が無いか空・
    反証の種類を返す候補 (軸 ③ と設計 doc の区分を付けた軸 ①) の `refuted: true` で反証の種類が雛形の値でない) → 未反証
 2. `refuted: false`、または具体物が「なし」(「なし」の直後が句読点・空白・括弧 (閉じ括弧を含む) で続く値を含む) → 残す
 3. 軸 ③:
@@ -51,15 +53,17 @@ invariant:
 1. 返答の形が崩れた候補は落とさず、未反証にする
 2. 具体物が「なし」の `refuted: true` は落とさない
 3. 種類は返答の値だけで決め、説明の文から推さない
-4. manifest が読めない・形が違う (必須の鍵が無い・axis が 1 / 2 / 3 でない・bool の鍵が bool でない・issue 番号が整数でないか `issues` に無い・
-   `reply` が文字列か null でない・`reply_error` が文字列か null でない) ときは exit 1 で何も出さない
+4. manifest が読めない・形が違う (必須の鍵が無い・mailbox が読めない・axis が 1 / 2 / 3 でない・bool の鍵が bool でない・issue 番号が整数でないか `issues` に無い・
+   `reply` が `refuter:<番号>` か null でない・`reply_error` が文字列か null でない) ときは exit 1 で何も出さない
 """
 
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import re
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -84,6 +88,29 @@ NO_EVIDENCE = re.compile(r"なし(?:[。、.,:：\s(（」）)]|$)")
 BOOL_KEYS = ("design_division", "ruled", "from_norm_disagreement")
 
 
+def _load_mailbox():
+    path = (Path(__file__).resolve().parent / "../../mailbox/scripts/mailbox.py").resolve()
+    spec = importlib.util.spec_from_file_location("swat_mailbox", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+mailbox = _load_mailbox()
+REPLY_WRITER = "refuter"
+
+
+def _is_reply_ref(value: object) -> bool:
+    """refuter の返答の行の番号 (`refuter:<番号>`) か。番号の形は mailbox の読み方に揃える。"""
+    if not isinstance(value, str):
+        return False
+    try:
+        writer, n = mailbox.message_ref(value)
+    except argparse.ArgumentTypeError:
+        return False
+    return writer == REPLY_WRITER and n >= 1 and value == f"{writer}:{n}"
+
+
 class ManifestError(Exception):
     pass
 
@@ -106,14 +133,16 @@ def _needs_kind(c: dict) -> bool:
     return c["axis"] == "3" or (c["axis"] == "1" and c["design_division"])
 
 
-def sort_candidate(c: dict) -> tuple[str, str]:
-    """(振り分け, 理由)。"""
+def sort_candidate(c: dict, replies_by_ref: dict[str, dict]) -> tuple[str, str]:
+    """(振り分け, 理由)。`replies_by_ref` は返答の行の番号から行への写像。"""
     if c["reply"] is None:
         return UNREFUTED, f"反証の結果が無い ({c.get('reply_error') or 'subagent が error を返した'})"
-    try:
-        reply = parse_reply(Path(c["reply"]).read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError) as e:
-        return UNREFUTED, f"返答の file を読めない ({e})"
+    row = replies_by_ref.get(c["reply"])
+    if row is None:
+        return UNREFUTED, f"返答の行 {c['reply']} が mailbox に無い"
+    if row["header"].get("candidate") != c["id"]:
+        return UNREFUTED, f"返答の行 {c['reply']} の header の candidate が候補 {c['id']} と違う"
+    reply = parse_reply(row["body"])
     refuted = reply.get("refuted", "").lower()
     if refuted not in ("true", "false"):
         return UNREFUTED, "refuted が true / false で返らなかった"
@@ -142,13 +171,15 @@ def sort_candidate(c: dict) -> tuple[str, str]:
     return DROP, "具体物で反証された"
 
 
-def load_manifest(path: Path) -> tuple[list, list[dict]]:
+def load_manifest(path: Path) -> tuple[list, list[dict], dict[str, dict]]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
         raise ManifestError(f"manifest を読めない ({path}: {e})") from e
     if not isinstance(data, dict) or not isinstance(data.get("candidates"), list):
         raise ManifestError("manifest に candidates の配列が無い")
+    if not isinstance(data.get("mailbox"), str):
+        raise ManifestError("manifest に mailbox の path が無い")
     issues = data.get("issues")
     if not isinstance(issues, list) or not all(type(n) is int for n in issues):
         raise ManifestError("manifest の issues が issue 番号 (整数) の配列でない")
@@ -161,18 +192,32 @@ def load_manifest(path: Path) -> tuple[list, list[dict]]:
         for flag in BOOL_KEYS:
             if not isinstance(c.get(flag, False), bool):
                 raise ManifestError(f"candidates[{i}] の {flag} {c[flag]!r} が bool でない")
-        if not (c["reply"] is None or isinstance(c["reply"], str)) or not isinstance(c.get("reply_error") or "", str):
-            raise ManifestError(f"candidates[{i}] の reply が path の文字列か null でないか、reply_error が文字列でない")
+        if not (c["reply"] is None or _is_reply_ref(c["reply"])) or not isinstance(c.get("reply_error") or "", str):
+            raise ManifestError(f"candidates[{i}] の reply が {REPLY_WRITER}:<番号> か null でないか、reply_error が文字列でない")
         if c["issue"] not in issues or type(c["issue"]) is not int:
             raise ManifestError(f"candidates[{i}] の issue {c['issue']!r} が issues に無い")
         out.append(dict.fromkeys(BOOL_KEYS, False) | c)
-    return issues, out
+    return issues, out, read_rows(Path(data["mailbox"]))
 
 
-def sort_all(issues: list, candidates: list[dict]) -> dict:
+def read_rows(db: Path) -> dict[str, dict]:
+    """mailbox の message を行の番号 (`<書き手>:<番号>`) で引ける形にする。"""
+    try:
+        conn = mailbox.connect_standalone(db)
+    except mailbox.MailboxError as e:
+        raise ManifestError(f"mailbox を読めない ({e})") from e
+    try:
+        return {f"{m['writer']}:{m['id']}": m for m in mailbox.messages(conn)}
+    except sqlite3.Error as e:
+        raise ManifestError(f"mailbox を読めない ({db}: {e})") from e
+    finally:
+        conn.close()
+
+
+def sort_all(issues: list, candidates: list[dict], replies_by_ref: dict[str, dict]) -> dict:
     by_issue: dict[object, list[dict]] = {issue: [] for issue in issues}
     for c in candidates:
-        disposition, reason = sort_candidate(c)
+        disposition, reason = sort_candidate(c, replies_by_ref)
         by_issue.setdefault(c["issue"], []).append({"id": c["id"], "disposition": disposition, "reason": reason})
     out = []
     for issue, rows in by_issue.items():
@@ -197,11 +242,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("manifest", type=Path)
     args = p.parse_args(argv)
     try:
-        issues, candidates = load_manifest(args.manifest)
+        issues, candidates, replies_by_ref = load_manifest(args.manifest)
     except ManifestError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
-    print(json.dumps(sort_all(issues, candidates), ensure_ascii=False, indent=2))
+    print(json.dumps(sort_all(issues, candidates, replies_by_ref), ensure_ascii=False, indent=2))
     return 0
 
 
