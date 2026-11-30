@@ -6,8 +6,12 @@
 """goal の記録 (goal 1 つにつき 1 つの SQLite の file) を読み書きする。
 
 goal を進めるセッション・対話用のセッション・dashboard (goal-dashboard.py が module として読む) が同じこの script を通す。
-記録の中の書き込み先は書き手ごとに分ける: `driver_rows` は goal を進めるセッション、`dialog_rows` は対話用のセッション、
-`dashboard_rows` は dashboard だけが書く。subcommand の群 (`driver` / `dialog`) が書く表を決め、群の外の表へは書かない。
+goal の状態の行 (契約・状態・issue・問い・証拠・起きたこと) は `driver_rows` に、goal を進めるセッションだけが書く。
+依頼・知らせ・人の答えと acknowledgement は、同じ file の中の goal の mailbox に書く (読み書きは knowledge の mailbox の
+`mailbox.py` を module として読んで行う)。mailbox の書き込み先は書き手ごとに分かれ、`driver` は goal を進めるセッション、
+`dialog` は対話用のセッション、`dashboard` は dashboard だけが書く。subcommand の群 (`driver` / `dialog`) が書き手を決める。
+依頼は種類が request、知らせは notice、dashboard が書く人の答えは reply の message にする。本文は文面だけで、goal が要る欄
+(依頼の宛先の名前・問いの番号・依頼の行の番号) は message の header に置く。
 どの行も追記だけで、書き換えも消しもしない。今の状態 (goal の状態・goal が引く issue・答えの無い判断待ち) は行から組み立てる。
 
 `<db>` は記録の file の path。記録の形の版 (`meta` の `version`) が VERSION と違う file は、どの subcommand も読まない。
@@ -60,25 +64,31 @@ invariant:
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
-import os
 import re
 import sqlite3
 import sys
-import time
-from collections.abc import Iterator
-from contextlib import contextmanager
-from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "1"
-WRITER_TABLES = {"driver": "driver_rows", "dialog": "dialog_rows", "dashboard": "dashboard_rows"}
+HERE = Path(__file__).resolve().parent
+
+
+def _load(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+mailbox = _load("swat_mailbox", (HERE / "../../mailbox/scripts/mailbox.py").resolve())
+
+VERSION = "2"
+# goal の mailbox の書き手 (書き込み先は書き手ごと)
+WRITERS = ("driver", "dialog", "dashboard")
 SCHEMA = [
     "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
-    *(
-        f"CREATE TABLE {t} (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL)"
-        for t in WRITER_TABLES.values()
-    ),
+    "CREATE TABLE driver_rows (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL)",
 ]
 STATES = ("合意前", "進行中", "受け入れ待ち", "受け入れ済み", "取り下げ")
 # (今の状態, 次の状態) → 遷移の名前と、人の言葉が要るか
@@ -95,18 +105,16 @@ TRACKERS = ("gh", "glab", "other")
 CONTRACT_KEYS = ("result", "acceptance", "invariants", "out_of_scope")
 QUESTION_KEYS = ("question", "options", "recommendation", "raised_by")
 EVIDENCE_KEYS = ("condition", "target", "checked_at", "fact")
-# goal を進めるセッションに宛てた行: (表の書き手, 行の kind)
-ADDRESSED_TO_DRIVER = {("dashboard", "answer"), ("dialog", "notice")}
+# mailbox の message の種類 → この script の出力での行の kind (dashboard が書く人の答えは返答の message)
+ROW_KIND = {"reply": "answer"}
 ISSUE_REF_RE = re.compile(r"[^\s#]+#[0-9]+")
 QUESTION_ID_RE = re.compile(r"Q([0-9]+)")
 
 
-class RecordError(Exception):
-    """記録の規則に反する操作か、読めない記録。message が理由。"""
-
-
-def now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+# 記録の規則に反する操作か、読めない記録。message が理由。mailbox の拒否も同じ型で受ける
+RecordError = mailbox.MailboxError
+now = mailbox.now
+_write = mailbox.transaction
 
 
 def connect(db: Path) -> sqlite3.Connection:
@@ -117,8 +125,10 @@ def connect(db: Path) -> sqlite3.Connection:
     try:
         row = conn.execute("SELECT value FROM meta WHERE key = 'version'").fetchone()
         if row is not None and row[0] == VERSION:
-            for t in WRITER_TABLES.values():
-                conn.execute(f"SELECT 1 FROM {t} LIMIT 1")
+            conn.execute("SELECT 1 FROM driver_rows LIMIT 1")
+            missing = set(WRITERS) - set(mailbox.writers(conn))
+            if missing:
+                raise sqlite3.DatabaseError(f"mailbox の書き込み先が無い: {', '.join(sorted(missing))}")
     except sqlite3.Error as e:
         conn.close()
         raise RecordError(f"goal の記録として読めない ({db}: {e})") from e
@@ -129,74 +139,56 @@ def connect(db: Path) -> sqlite3.Connection:
 
 
 def create(db: Path, issue_repo: str, cl_repo: str, tracker: str) -> None:
-    """一時 file に作り終えてから、既に無いときだけ db の名前を付ける (作りかけの file を置き場に残さない)。"""
-    if db.exists():
-        raise RecordError(f"記録の file が既にある: {db}")
-    db.parent.mkdir(parents=True, exist_ok=True)
-    tmp = db.with_name(f".{db.name}.{os.getpid()}.tmp")
-    try:
-        conn = sqlite3.connect(tmp, isolation_level=None)
-        try:
-            with _write(conn):
-                for stmt in SCHEMA:
-                    conn.execute(stmt)
-                conn.executemany(
-                    "INSERT INTO meta (key, value) VALUES (?, ?)",
-                    [("version", VERSION), ("issue_repo", issue_repo), ("cl_repo", cl_repo), ("tracker", tracker)],
-                )
-                _append(conn, "driver", "state", {"state": "合意前"})
-            conn.execute("PRAGMA journal_mode=WAL")
-        finally:
-            conn.close()
-        try:
-            os.link(tmp, db)
-        except FileExistsError as e:
-            raise RecordError(f"記録の file が既にある: {db}") from e
-        except OSError as e:
-            raise RecordError(f"記録の file を置けない ({db}: {e})") from e
-    finally:
-        tmp.unlink(missing_ok=True)
+    """goal の mailbox と goal の状態の表を、1 つの file に作る (作りかけの file を置き場に残さないのは mailbox の create が持つ)。"""
+    def goal_tables(conn: sqlite3.Connection) -> None:
+        for stmt in SCHEMA:
+            conn.execute(stmt)
+        conn.executemany(
+            "INSERT INTO meta (key, value) VALUES (?, ?)",
+            [("version", VERSION), ("issue_repo", issue_repo), ("cl_repo", cl_repo), ("tracker", tracker)],
+        )
+        _append(conn, "state", {"state": "合意前"})
+
+    mailbox.create(db, WRITERS, extra=goal_tables)
 
 
-@contextmanager
-def _write(conn: sqlite3.Connection) -> Iterator[None]:
-    """確かめと書き込みを 1 つの書き込みの transaction にまとめる (並行する書き手は順に待つ)。"""
-    conn.execute("BEGIN IMMEDIATE")
-    try:
-        yield
-    except BaseException:
-        conn.execute("ROLLBACK")
-        raise
-    conn.execute("COMMIT")
-
-
-def _append(conn: sqlite3.Connection, writer: str, kind: str, body: dict) -> int:
+def _append(conn: sqlite3.Connection, kind: str, body: dict) -> int:
     cur = conn.execute(
-        f"INSERT INTO {WRITER_TABLES[writer]} (at, kind, body) VALUES (?, ?, ?)",
-        (now(), kind, json.dumps(body, ensure_ascii=False)),
+        "INSERT INTO driver_rows (at, kind, body) VALUES (?, ?, ?)", (now(), kind, json.dumps(body, ensure_ascii=False))
     )
     return cur.lastrowid
 
 
-def append(conn: sqlite3.Connection, writer: str, kind: str, body: dict) -> int:
+def append(conn: sqlite3.Connection, kind: str, body: dict) -> int:
+    """goal の状態の行を書く (goal を進めるセッションだけ)。"""
     with _write(conn):
-        return _append(conn, writer, kind, body)
+        return _append(conn, kind, body)
 
 
-def rows(conn: sqlite3.Connection, writer: str, kind: str | None = None, after: int = 0) -> list[dict]:
-    sql = f"SELECT id, at, kind, body FROM {WRITER_TABLES[writer]} WHERE id > ?"
-    args: list = [after]
+def rows(conn: sqlite3.Connection, kind: str | None = None) -> list[dict]:
+    sql = "SELECT id, at, kind, body FROM driver_rows"
+    args: list = []
     if kind is not None:
-        sql += " AND kind = ?"
+        sql += " WHERE kind = ?"
         args.append(kind)
-    return [
-        {"table": writer, "id": i, "at": at, "kind": k, **json.loads(b)}
-        for i, at, k, b in conn.execute(sql + " ORDER BY id", args)
-    ]
+    return [{"id": i, "at": at, "kind": k, **json.loads(b)} for i, at, k, b in conn.execute(sql + " ORDER BY id", args)]
+
+
+def _row(m: dict) -> dict:
+    """mailbox の message を、この script が出す行の形 (書き手・番号・header の欄・文面の `text`) にする。
+
+    header の `qid`・`to` が文字列でない行は、header を捨てて `malformed` に理由を付けて返す (行は残り、読み手が扱いを決める)。"""
+    header = m["header"]
+    if not all(isinstance(header.get(k, ""), str) for k in ("qid", "to")):
+        header = {"malformed": "header が goal の記録の形でない"}
+    return {
+        **header, "text": m["body"],
+        "table": m["writer"], "id": m["id"], "at": m["at"], "kind": ROW_KIND.get(m["kind"], m["kind"]),
+    }
 
 
 def current_state(conn: sqlite3.Connection) -> str:
-    return rows(conn, "driver", "state")[-1]["state"]
+    return rows(conn, "state")[-1]["state"]
 
 
 def _require_keys(body: object, keys: tuple[str, ...], what: str) -> dict:
@@ -211,7 +203,7 @@ def set_contract(conn: sqlite3.Connection, contract: object) -> None:
         state = current_state(conn)
         if state != "合意前":
             raise RecordError(f"goal 契約は合意前の間だけ書ける (今の状態: {state})。欄を変えるなら取り下げて新しい goal にする")
-        _append(conn, "driver", "contract", body)
+        _append(conn, "contract", body)
 
 
 def set_state(conn: sqlite3.Connection, new: str, words: str | None, reason: str | None) -> None:
@@ -231,26 +223,26 @@ def _set_state(conn: sqlite3.Connection, new: str, words: str | None, reason: st
         raise RecordError(f"{name} には人の言葉 (--words-file) が要る")
     if name == "差し戻し" and not reason:
         raise RecordError("差し戻しには理由 (--reason) が要る")
-    if name == "合意" and not rows(conn, "driver", "contract"):
+    if name == "合意" and not rows(conn, "contract"):
         raise RecordError("goal 契約の案が無いまま合意にできない")
     body: dict = {"state": new, "transition": name}
     if words:
         body["words"] = words
     if reason:
         body["reason"] = reason
-    _append(conn, "driver", "state", body)
+    _append(conn, "state", body)
 
 
 def add_question(conn: sqlite3.Connection, question: object) -> str:
     body = _require_keys(question, QUESTION_KEYS, "問い")
     with _write(conn):
-        qid = f"Q{len(rows(conn, 'driver', 'question')) + 1}"
-        _append(conn, "driver", "question", {"qid": qid, **body})
+        qid = f"Q{len(rows(conn, 'question')) + 1}"
+        _append(conn, "question", {"qid": qid, **body})
     return qid
 
 
 def _require_open_question(conn: sqlite3.Connection, qid: str) -> None:
-    if qid not in {q["qid"] for q in rows(conn, "driver", "question")}:
+    if qid not in {q["qid"] for q in rows(conn, "question")}:
         raise RecordError(f"問い {qid} が無い")
     if qid in answered_questions(conn):
         raise RecordError(f"問い {qid} には既に答えがある")
@@ -262,80 +254,64 @@ def answer(conn: sqlite3.Connection, qid: str, text: str) -> int:
         raise RecordError("答えが空")
     with _write(conn):
         _require_open_question(conn, qid)
-        return _append(conn, "dashboard", "answer", {"qid": qid, "text": text})
+        return mailbox.post(conn, "dashboard", "driver", "reply", text, {"qid": qid})
 
 
 def answered_questions(conn: sqlite3.Connection) -> set[str]:
-    return {r["qid"] for r in rows(conn, "dashboard", "answer")} | {
-        r["qid"] for r in rows(conn, "dialog", "notice") if r.get("qid")
-    }
+    return {r["qid"] for r in addressed_to_driver(conn) if r.get("qid")}
 
 
-def acks(conn: sqlite3.Connection, reader: str) -> set[tuple[str, int]]:
-    return {(r["of_table"], r["of_id"]) for r in rows(conn, reader, "ack")}
-
-
-def addressed_to_driver(conn: sqlite3.Connection, after: dict[str, int] | None = None) -> list[dict]:
-    after = after or {}
-    out = []
-    for writer in ("dashboard", "dialog"):
-        out += [r for r in rows(conn, writer, after=after.get(writer, 0)) if (writer, r["kind"]) in ADDRESSED_TO_DRIVER]
-    return out
+def addressed_to_driver(conn: sqlite3.Connection) -> list[dict]:
+    return [_row(m) for m in mailbox.messages(conn, recipient="driver")]
 
 
 def unread(conn: sqlite3.Connection) -> list[dict]:
-    done = acks(conn, "driver")
-    return [r for r in addressed_to_driver(conn) if (r["table"], r["id"]) not in done]
+    return [_row(m) for m in mailbox.unread(conn, "driver")]
 
 
 def driver_ack(conn: sqlite3.Connection, targets: list[tuple[str, int]]) -> None:
-    if len(set(targets)) != len(targets):
-        raise RecordError("同じ行が 2 度挙がっている")
-    with _write(conn):
-        addressed = {(r["table"], r["id"]) for r in addressed_to_driver(conn)}
-        done = acks(conn, "driver")
-        for t in targets:
-            if t not in addressed:
-                raise RecordError(f"{t[0]}:{t[1]} は goal を進めるセッションに宛てた行でない")
-            if t in done:
-                raise RecordError(f"{t[0]}:{t[1]} には acknowledgement が既にある")
-        for table, rid in targets:
-            _append(conn, "driver", "ack", {"of_table": table, "of_id": rid})
+    mailbox.ack(conn, "driver", targets)
 
 
 def request_row(conn: sqlite3.Connection, rid: int) -> dict:
-    found = [r for r in rows(conn, "driver", "request") if r["id"] == rid]
+    found = [m for m in mailbox.messages(conn, writer="driver") if m["id"] == rid]
     if not found:
         raise RecordError(f"依頼の行 {rid} が無い")
-    return found[0]
+    return _row(found[0])
+
+
+def readable_request(conn: sqlite3.Connection, rid: int) -> dict:
+    """対話用のセッションが受け取れる依頼の行。header の形が違う依頼は RecordError (読んだことにも、応えたことにもしない)。"""
+    r = request_row(conn, rid)
+    if "malformed" in r:
+        raise RecordError(f"依頼の行 {rid} は受け取れない ({r['malformed']})")
+    return r
 
 
 def dialog_ack(conn: sqlite3.Connection, rid: int) -> None:
     with _write(conn):
-        request_row(conn, rid)
-        if ("driver", rid) in acks(conn, "dialog"):
-            raise RecordError(f"依頼の行 {rid} には acknowledgement が既にある")
-        _append(conn, "dialog", "ack", {"of_table": "driver", "of_id": rid})
+        readable_request(conn, rid)
+        mailbox.ack(conn, "dialog", [("driver", rid)])
 
 
 def notice(conn: sqlite3.Connection, rid: int, qid: str | None, text: str) -> int:
     if not text.strip():
         raise RecordError("知らせが空")
-    body: dict = {"request": rid, "text": text}
+    header: dict = {"request": rid}
     with _write(conn):
-        request_row(conn, rid)
+        readable_request(conn, rid)
         if qid:
-            if qid not in {q["qid"] for q in rows(conn, "driver", "question")}:
+            if qid not in {q["qid"] for q in rows(conn, "question")}:
                 raise RecordError(f"問い {qid} が無い")
-            body["qid"] = qid
-        return _append(conn, "dialog", "notice", body)
+            header["qid"] = qid
+        return mailbox.post(conn, "dialog", "driver", "notice", text, header)
 
 
 def summarize(conn: sqlite3.Connection) -> dict:
     """行から記録の今の姿を組み立てる (dashboard と `driver show` が使う)。"""
     meta = dict(conn.execute("SELECT key, value FROM meta"))
-    driver_acks = acks(conn, "driver")
-    dialog_acks = acks(conn, "dialog")
+    driver_acks = mailbox.acknowledged(conn, "driver")
+    dialog_acks = mailbox.acknowledged(conn, "dialog")
     answers: dict[str, list[dict]] = {}
     for r in addressed_to_driver(conn):
         if r.get("qid"):
@@ -344,10 +320,10 @@ def summarize(conn: sqlite3.Connection) -> dict:
                 "acknowledged": (r["table"], r["id"]) in driver_acks,
             })
     issues: dict[str, bool] = {}
-    for r in rows(conn, "driver", "issue"):
+    for r in rows(conn, "issue"):
         issues[r["ref"]] = r["op"] == "add"
-    states = rows(conn, "driver", "state")
-    contracts = rows(conn, "driver", "contract")
+    states = rows(conn, "state")
+    contracts = rows(conn, "contract")
     return {
         "version": meta["version"],
         "issue_repo": meta["issue_repo"],
@@ -357,16 +333,16 @@ def summarize(conn: sqlite3.Connection) -> dict:
         "state_history": states,
         "contract": contracts[-1] if contracts else None,
         "issues": [ref for ref, on in issues.items() if on],
-        "issue_changes": rows(conn, "driver", "issue"),
-        "questions": [{**q, "answers": answers.get(q["qid"], [])} for q in rows(conn, "driver", "question")],
+        "issue_changes": rows(conn, "issue"),
+        "questions": [{**q, "answers": answers.get(q["qid"], [])} for q in rows(conn, "question")],
         "requests": [
-            {**r, "acknowledged": ("driver", r["id"]) in dialog_acks} for r in rows(conn, "driver", "request")
+            {**_row(m), "acknowledged": ("driver", m["id"]) in dialog_acks} for m in mailbox.messages(conn, writer="driver")
         ],
         "notices": [
-            {**r, "acknowledged": ("dialog", r["id"]) in driver_acks} for r in rows(conn, "dialog", "notice")
+            {**_row(m), "acknowledged": ("dialog", m["id"]) in driver_acks} for m in mailbox.messages(conn, writer="dialog")
         ],
-        "evidence": rows(conn, "driver", "evidence"),
-        "events": rows(conn, "driver", "event"),
+        "evidence": rows(conn, "evidence"),
+        "events": rows(conn, "event"),
     }
 
 
@@ -390,45 +366,17 @@ def list_records(root: Path) -> list[dict]:
     return out
 
 
-def _signal(r: dict, label: str) -> None:
-    what = f"{r['qid']} への答え" if r.get("qid") else "知らせ"
-    print(f"{label} {r['table']}:{r['id']} ({what})", flush=True)
+def _signal_text(m: dict) -> str:
+    qid = _row(m).get("qid")
+    return f"{qid} への答え" if qid else "知らせ"
 
 
 def watch(db: Path, interval: float) -> int:
-    conn = connect(db)
-    conn.execute("BEGIN")  # 未読と cursor を同じ時点の記録から取る
-    pending = unread(conn)
-    cursor = {w: max([r["id"] for r in rows(conn, w)], default=0) for w in ("dashboard", "dialog")}
-    conn.execute("COMMIT")
-    conn.close()
-    print(f"見張りを始めた: {db}", flush=True)
-    for r in pending:
-        _signal(r, "未読の行")
-    while True:
-        time.sleep(interval)
-        try:
-            conn = connect(db)
-            new = addressed_to_driver(conn, cursor)
-            conn.close()
-        except (RecordError, sqlite3.Error) as e:
-            print(f"見張りを止めた (記録が読めない): {e}", flush=True)
-            return 1
-        for r in new:
-            cursor[r["table"]] = max(cursor[r["table"]], r["id"])
-            _signal(r, "新しい行")
+    return mailbox.watch(db, "driver", interval, connect=connect, describe=_signal_text)
 
 
 def wait_ack(db: Path, rid: int, timeout: float, interval: float = 1.0) -> bool:
-    deadline = time.monotonic() + timeout
-    while True:
-        conn = connect(db)
-        request_row(conn, rid)
-        got = ("driver", rid) in acks(conn, "dialog")
-        conn.close()
-        if got or time.monotonic() >= deadline:
-            return got
-        time.sleep(interval)
+    return mailbox.wait_ack(db, "driver", rid, timeout, interval, connect=connect)
 
 
 def _read_json(path: str) -> object:
@@ -542,8 +490,8 @@ def run(a: argparse.Namespace) -> int:
     try:
         if a.role == "dialog":
             if a.cmd == "read":
-                r = request_row(conn, a.request)
-                _print_json({"to": r["to"], "text": r["text"]})
+                r = readable_request(conn, a.request)
+                _print_json({"to": r.get("to"), "text": r["text"]})
             elif a.cmd == "ack":
                 dialog_ack(conn, a.request)
             else:
@@ -555,15 +503,15 @@ def run(a: argparse.Namespace) -> int:
             words = _read_text(a.words_file) if a.words_file else None
             set_state(conn, a.state, words, a.reason)
         elif a.cmd == "issue":
-            append(conn, "driver", "issue", {"op": a.op, "ref": a.ref, "reason": a.reason})
+            append(conn, "issue", {"op": a.op, "ref": a.ref, "reason": a.reason})
         elif a.cmd == "question":
             print(add_question(conn, _read_json(a.file)))
         elif a.cmd == "request":
-            print(append(conn, "driver", "request", {"to": a.to, "text": _read_text(a.file)}))
+            print(mailbox.post(conn, "driver", "dialog", "request", _read_text(a.file), {"to": a.to}))
         elif a.cmd == "evidence":
-            append(conn, "driver", "evidence", _require_keys(_read_json(a.file), EVIDENCE_KEYS, "証拠"))
+            append(conn, "evidence", _require_keys(_read_json(a.file), EVIDENCE_KEYS, "証拠"))
         elif a.cmd == "event":
-            append(conn, "driver", "event", {"text": a.text})
+            append(conn, "event", {"text": a.text})
         elif a.cmd == "unread":
             _print_json(unread(conn))
         elif a.cmd == "ack":

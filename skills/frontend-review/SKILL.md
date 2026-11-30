@@ -56,6 +56,6 @@ Green Light: <M>/51 (<pct>%)
 
 ## 何をしない skill か
 
-- **設計しない**: 画面・遷移・component・トークンの決定は `ui-design` skill の対象。本 skill は実装物だけを見る
+- **設計しない**: 情報の構造・画面・遷移・component・トークンの決定は `ui-design` skill の対象。本 skill は実装物だけを見る
 - **描画を検証しない**: HTML/CSS の syntax verify や browser 表示検証は呼び出し元のフローに委ねる (本 skill が見るのは source の静的検査と rubric 判定だけ)
 - **修正しない**: 指摘までが終点。直すかどうかと直し方は呼び出し元が決める

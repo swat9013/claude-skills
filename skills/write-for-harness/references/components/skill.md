@@ -81,6 +81,7 @@ skill を新設・編集する前に確認する。
 - [ ] `description` の書式が invocation と整合しているか — model-invoked は「能力の断定文. Use when <互いに素な trigger 列挙>.」(先頭語が trigger の仕事をする。skill 名の自己言及・同義語の重複列挙はしない)。user-invoked (`disable-model-invocation: true`) は trigger 列挙を剥がした人間向け 1 行要約 (model は description を読まないため trigger は発火に寄与しない)
 - [ ] model-invoked の `description` が過剰トリガーになっていないか (汎用語のみだと無関係な場面で起動する)
 - [ ] proactive / evaluative どちらの用途か明確で、`disable-model-invocation` の有無と整合しているか
+- [ ] evaluative な skill か、sensor を起動して結果で先へ進むかを決める skill なら、本文を [writing](../writing.md) の「事後に評価させる指示 (I/Sensor)」に照らしたか
 - [ ] **周期実行される skill (`/loop` / cron の prompt に置く skill) に `disable-model-invocation: true` を立てていないか** — 立てると 2 周目以降 skill 本文がロードされない
 - [ ] `model:` がタスク負荷と整合か → [models](../models.md) の表で照合
 - [ ] 本文の prompt スタイルが対象モデルに最適か ([writing](../writing.md) が文面規則の正本。対象モデルの差分まで見る — 対象モデルの決め方は [models](../models.md) の「文面の基準モデル」)。haiku は同 skill に reference がなく [models](../models.md) の Haiku 節が正本

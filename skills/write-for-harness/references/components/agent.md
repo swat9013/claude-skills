@@ -96,6 +96,7 @@ agent 定義を新設・編集する前、または skill に subagent の起動
 - [ ] 本文に、一部の呼び出し元しか使わない手順を入れていないか
 - [ ] 同じ大きな入力を Read を持つ複数の subagent へ渡すなら、file の path で渡しているか (新しく作るなら作業ツリーの外)
 - [ ] 呼び出し元の prompt が、定義の本文と同じ手順を書き写していないか
+- [ ] 対象を評価させる役割 (reviewer など) なら、定義の本文・呼び出し元の依頼文・呼び出し元の skill の本文を [writing](../writing.md) の「事後に評価させる指示 (I/Sensor)」に照らしたか
 - [ ] skill の本文が、agent 定義の指名に `model` / `effort` 引数を渡させていないか (呼び出しの検査は PreToolUse hook が持つ)
 - [ ] 報告を最終メッセージで受け取る形か (prompt で SendMessage による報告を求めていないか)
 

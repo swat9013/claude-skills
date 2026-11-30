@@ -20,13 +20,13 @@ Slot は 2 軸の組み合わせ:
 |              | **Guide (事前)**                                                                       | **Sensor (事後)**                                                                  |
 |--------------|---------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------|
 | **Computational** | `settings.permissions.allow` / `hook` (SessionStart / UserPromptSubmit inject) / `agent` の `tools` | `settings.permissions.deny` / `hook` (PreToolUse deny / PostToolUse linter check) |
-| **Inferential**   | `skill` (proactive 用途) / `CLAUDE.md` / `rules` / `agent` の本文と `description`        | `skill` (evaluative 用途。例: review-code skill / security-review skill)              |
+| **Inferential**   | `skill` (proactive 用途) / `CLAUDE.md` / `rules` / `agent` の本文と `description`        | `skill` (evaluative 用途。例: review-code skill / security-review skill) / 評価させる役割の `agent` の本文と依頼文 |
 
 注記:
 
 - **skill は dual-use**。proactive (事前に手順をロード) なら I/Guide、evaluative (事後に semantic 判断を返す) なら I/Sensor。同じ skill ファイルでも呼ばれ方で slot が変わる。
 - **I/Sensor の auto-trigger** は `hook` (Stop / PostToolUse 等) + `skill` の組み合わせで実装する。手動呼び出しの review skill は単独で I/Sensor。
-- **agent 定義は混成**。本文と `description` は subagent の役割と指名の条件を事前に与える I/Guide、`tools` は使える tool を決定論的に絞る C/Guide。両方を 1 file に持つので、`tools` が役割に要るものだけかも本文と一緒に [agent](./components/agent.md) のチェックリストで見る (settings / hook のレビューには回さない)。
+- **agent 定義は混成**。本文と `description` は subagent の役割と指名の条件を事前に与える I/Guide、`tools` は使える tool を決定論的に絞る C/Guide。評価させる役割 (reviewer など) の本文は、行動後に semantic 判断を返す I/Sensor になる。その依頼文は、agent 定義ではなく呼び出し元の skill の本文に書く。両方を 1 file に持つので、`tools` が役割に要るものだけかも本文と一緒に [agent](./components/agent.md) のチェックリストで見る (settings / hook のレビューには回さない)。
 - **settings は機構ではなく configuration**。permissions パターンは C/Guide / C/Sensor を、`hooks` セクションは hook 機構の発火点を定義する。
 
 ## Slot 選択フロー
@@ -42,7 +42,8 @@ Slot は 2 軸の組み合わせ:
    │     │       │      候補: skill (proactive) / CLAUDE.md / rules / agent (本文と description)
    │     │       │
    │     │       └─ 行動後に評価したい → I/Sensor
-   │     │              候補: skill (evaluative)
+   │     │              候補: skill (evaluative) / 評価させる役割の agent の本文と依頼文
+   │     │              書き方: writing.md の「事後に評価させる指示 (I/Sensor)」
    │     │              自動発火: hook + skill
    │     │
    │     └─ NO (パターンマッチ / 構文で足りる) → Computational

@@ -9,7 +9,7 @@
 ```
 <置き場>/
 ├── README.md          # 索引 + 画面遷移図の貼付 + 操作シナリオ + 省略の宣言
-├── screens.md         # 画面インベントリ (画面一覧表 + 画面ごとの領域構成)
+├── screens.md         # 情報の構造 + 画面インベントリ (画面一覧表 + 画面ごとの領域構成)
 ├── navigation.puml    # 画面遷移図の正本 (状態遷移図の記法)
 ├── navigation.svg     # 描画結果 (生成物。navigation.puml と必ず対で更新する)
 ├── components.md      # component 一覧 (出現画面・state) + 画面との対応
@@ -31,8 +31,8 @@
 
 設計ディレクトリの入口。次の節を持つ:
 
-1. **導入**: 何の UI 設計か 1〜2 段落。設計手法 (画面インベントリ → 画面遷移 → 領域 → component → トークン の順で作る) は名乗るだけでよい — 手法の説明は書かない
-2. **索引**: file / 中身 の 2 列表。**この表が更新時の正本対応表を兼ねる** — 「何を変えるときどの file を先に直すか」が読めるよう、各行の「中身」に扱う構造 (画面 / 遷移 / component・state / トークン) を書く
+1. **導入**: 何の UI 設計か 1〜2 段落。設計手法 (情報の構造 → 画面インベントリ → 画面遷移 → 領域 → component → トークン の順で作る) は名乗るだけでよい — 手法の説明は書かない
+2. **索引**: file / 中身 の 2 列表。**この表が更新時の正本対応表を兼ねる** — 「何を変えるときどの file を先に直すか」が読めるよう、各行の「中身」に扱う構造 (情報の構造 / 画面 / 遷移 / component・state / トークン) を書く
 3. **画面遷移図の貼付**: `[![<alt>](navigation.svg)](navigation.svg)` でクリック時に等倍で開く形。正本は `.puml` 側で `.svg` は生成物であること、直すのは source 側であることを 1 行添える
 4. **操作シナリオ**: [verification.md](verification.md) の様式
 5. **省略の宣言** (成果物を省いた場合のみ): 下記の逐語の形で 1 行ずつ。**`check-ui-design.py` がこの行を探す** — 無い file について宣言が無ければ違反:
@@ -41,31 +41,59 @@
    - 省略: components.md — 単一画面で再利用する部品が無いため
    ```
 
-## screens.md — 画面インベントリ
+## screens.md — 情報の構造と画面インベントリ
 
-**画面一覧**の表と、画面ごとの領域構成を持つ。
+**情報の構造**の節と、**画面一覧**の表と、画面ごとの領域構成を、この順に持つ。
+
+情報の構造の節は、object の表と開示の段の表と、括り方・label の語彙・折りたたみの深さ・確かめ方の箇条を持つ:
+
+```markdown
+## 情報の構造
+
+| object | 見せる属性 | 人の操作 | 関係 |
+|---|---|---|---|
+| 注文 | 注文番号 / 状態 / 合計金額 / 注文日 | 取り消す | 明細と支払いを持つ |
+| 明細 | 商品名 / 数量 / 小計 | 無い | 注文に属する |
+| 支払い | 方法 / 状態 / 支払日 | やり直す | 注文に属する |
+
+| 開示の段 | 出すもの | 開く操作 |
+|---|---|---|
+| 概観 | 状態ごとの注文の数 | 0 回 |
+| 一覧 | 注文ごとの注文番号・状態・合計金額 | 0 回 |
+| 詳細 | 1 件の注文の明細と支払い | 1 回 |
+
+- 括り方: 注文を探して読みに来るので、注文 (object) で括る
+- label の語彙: 用語集の語を使う。「注文」を「オーダー」と呼ばない
+- 折りたたみ: 入れ子は 2 階層まで
+- 確かめ方: 設計 doc の承認で確かめる。利用者は設計を承認する人と同じ
+```
+
+- **人の操作が無い object は「無い」と書く** — 空欄は書き忘れと区別できない
+- `domain.puml` の entity を object にしなかったら、理由を箇条に「却下: 〜」で 1 行残す
+- label の語彙は用語の正本の語にする。正本の置き場と、正本が無いときの扱いは [sud-design の artifacts.md](../../sud-design/references/artifacts.md#用語集) の「用語集」に従う
 
 ```markdown
 ## 画面一覧
 
 | ID | 画面名 | 目的 | 主な情報要素 |
 |---|---|---|---|
-| Home | トップ | 未ログイン者が何のサービスか判断する | 価値提案 / CTA / 料金 |
-| Detail | 詳細 | 対象 1 件の内容を読む | 本文 / 関連 / 操作 |
+| OrderList | 注文一覧 | 購入者が過去の注文を探し、状態を確かめる | 注文 (注文番号 / 状態 / 合計金額 / 注文日) |
+| OrderDetail | 注文の詳細 | 購入者が 1 件の注文の明細と支払いを確かめ、取り消す | 注文 / 明細 / 支払い |
 ```
 
 - **目的は「誰が何をしに来るか」**で書く。画面名の言い換え (「詳細を見る画面」) は目的ではない
 - `usecases.md` があるなら、目的列にユースケース名を織り込んで対応を読めるようにする
+- **主な情報要素**は、情報の構造の表の object と属性の語で書く。どの画面の主な情報要素にも出ない object は、情報の構造の表から落とす
 
 画面ごとに節を 1 つ持ち、領域構成と breakpoint の畳み方を書く:
 
 ```markdown
-### Home
+### OrderList
 
 | 領域 | 中身 | 640px 未満 |
 |---|---|---|
 | header | logo / nav | nav を drawer へ畳む |
-| main | hero / 特徴 3 列 | 1 列に積む |
+| main | 状態ごとの注文の数 / 注文の表 | 表を 1 件 1 card の縦積みに替える |
 ```
 
 - 領域は役割名 (header / nav / main / aside / footer) で書く。ピクセル値のレイアウトは書かない — それは実装の判断
@@ -82,17 +110,17 @@
 ' 記述規約: 状態 = 画面 ID (screens.md の ID 一覧と一致させる)
 '           遷移ラベル = 操作名。[guard] で条件、/ action で副作用
 '           未定義にする 画面×操作 は ' uncovered: <画面> x <操作> — <理由> を書く
-[*] --> Home
-Home --> Detail : 項目を選ぶ
-Detail --> Home : 戻る
-Detail --> [*] : 離脱
-' uncovered: Home x 戻る — 入口画面なので戻り先が無い
-' uncovered: Home x 離脱 — 離脱は詳細を見終えた後の操作で、入口画面には置かない
-' uncovered: Detail x 項目を選ぶ — 詳細画面は項目の一覧を持たない
+[*] --> OrderList
+OrderList --> OrderDetail : 注文を選ぶ
+OrderDetail --> OrderList : 戻る
+OrderDetail --> [*] : 離脱
+' uncovered: OrderList x 戻る — 入口画面なので戻り先が無い
+' uncovered: OrderList x 離脱 — 離脱は詳細を見終えた後の操作で、入口画面には置かない
+' uncovered: OrderDetail x 注文を選ぶ — 詳細画面は注文の一覧を持たない
 @enduml
 ```
 
-- **状態名は画面 ID そのもの**。表示名を出したいときは `state "詳細" as Detail` を使う
+- **状態名は画面 ID そのもの**。表示名を出したいときは `state "注文の詳細" as OrderDetail` を使う
 - modal / drawer を状態として持つか component 側に置くかは、遷移の宛先になるかで決める (artifacts の「画面 ID の書式」)
 
 ## components.md — component 分解
@@ -104,9 +132,9 @@ Detail --> [*] : 離脱
 
 | component | 種別 | 出現画面 | state |
 |---|---|---|---|
-| PrimaryButton | Button | Home, Detail | default, hover, focus-visible, active, disabled, loading |
-| SearchInput | Input | Home | default, hover, focus, error, disabled, read-only |
-| Breadcrumb | - | Detail | default |
+| PrimaryButton | Button | OrderList, OrderDetail | default, hover, focus-visible, active, disabled, loading |
+| SearchInput | Input | OrderList | default, hover, focus, error, disabled, read-only |
+| Breadcrumb | - | OrderDetail | default |
 ```
 
 - **種別**は必須 state 表 (SKILL.md) の名前 (`Button` / `Input` / `Link` / `Checkbox` / `Radio` / `Modal` / `Alert`) か、当てはまらなければ `-`。種別を名乗った component は**その必須 state を全部列挙する** (`check-ui-design.py` が検査する)

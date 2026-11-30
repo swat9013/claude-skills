@@ -45,7 +45,7 @@ args はどれも省略でき、順序は問わない。
 | `base=<branch>` | 起点 branch。省略時は既定ブランチ (現在 branch の upstream が local branch なら、その local branch。その local branch に upstream があれば、その upstream)。再レビューでも初回と同じ値を渡す (前巡の出力 file は起点 branch を持たない) |
 | `stage=docs\|軽量\|標準` | 段階を指定して判定を飛ばす (重要領域の判定と再レビューでの扱いは [references/runner.md](references/runner.md)「段階」) |
 | `issue=<ref>[,<ref>…]` | Spec 源の issue。CL が複数の issue を閉じるなら `,` 区切りで全部。再レビューでも初回と同じ値を渡す (増分の commit message には issue の参照が無いことが多い) |
-| `prev=<file>` | 前巡の出力を保存した file。再レビューの `<prev>` をここから読む |
+| `prev=<file>` | 前巡の出力を保存した file。再レビューの `<prev>` をここから読む。`merge の前の確かめの判定:` で始まる行は読まない — 呼び出し元が CL を ready にするときに書き足す行で、本 skill の出力ではない |
 | `pr-body=<file>` | 既にある PR・MR の本文を置いた file。Spec 源と攻撃役の出どころになる |
 | `runner` | 自分が進行役である印 (節「進行の置き場」)。進行役の起動の prompt だけが付け、本 skill を呼ぶ側は書かない |
 
