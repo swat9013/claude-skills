@@ -8,6 +8,8 @@
     post-refuter-reply.py <mailbox> --artifact <last-reply の成果物の file> --candidate <候補の id>
 
 refuter は読み取り専用で mailbox に書けないので、親が打ち直さずに済むよう、この script が返答の本文を行にする。
+成果物の `reply` は、観測が成果物に写すほかの列と同じ伏せ方で、既知の秘密の形に当たる文字列 (形は last-reply の data contract) を `***` に伏せた本文で、
+行の逐語はその伏せ字のうえでの逐語になる (伏せ字を戻さず、手を加えない)。
 行は書き手 `refuter` から宛先 `reviewer` への `reply` で、header は `{"candidate": <候補の id>, "agent_id": <agent id>}`。
 mailbox は書き手 `reviewer` と `refuter` を持つ (呼び出し元が先に作る)。出力は `refuter:<番号>` の 1 行。
 

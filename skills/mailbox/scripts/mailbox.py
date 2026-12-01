@@ -11,16 +11,25 @@ mailbox は書き手ごとに書き込み先 (表 `mailbox_<書き手>`) を持�
 別の script が module として読み、自分の記録の file の中に mailbox を置いてもよい (`create` の `extra`)。
 
 - `create <db> --writer <書き手>...`: mailbox を作る。書き手の名前は英小文字で始まる英小文字・数字・`_`。file が既にあれば exit 1
-- `post <db> --from <書き手> --to <宛先> --kind <request|notice|reply> --file <本文の file> [--header-file <JSON の file>]`:
-  message を書き、番号を出す。本文は file の中身を逐語で行にする。`request` は依頼、`notice` は知らせ、`reply` は返答。
-  header は呼び出し元が決める欄で、この script は欄の意味を読まない。JSON の object (NaN・Infinity を含まない) で
-  なければ exit 1
+- `add-writer <db> --writer <書き手>...`: 作った後の mailbox に書き手を足す (作業の途中で加わる送り手・受け手)。どれかが既に
+  書き込み先を持てば、どれも足さずに exit 1
+- `post <db> --from <書き手> --to <宛先> --kind <request|notice|reply> --file <本文の file> [--header-file <JSON の file>]
+  [--reply-to <書き手>:<番号>]`: message を書き、番号を出す。本文は file の中身を逐語で行にする。`request` は依頼、`notice` は知らせ、
+  `reply` は返答。header は呼び出し元が決める欄で、この script は欄の意味を読まない。JSON の object (NaN・Infinity を含まない) で
+  なければ exit 1。`--reply-to` は応える先の message で、header ではなく message の属性に置く。応える先が無い・宛先が応える先の
+  書き手でなければ exit 1
 - `unread <db> --reader <受け手>`: 受け手に宛てた message のうち、acknowledgement の無いものを JSON の配列で出す
-  (`writer`・`id`・`at`・`kind`・`to`・`body`・`header`)
+  (`writer`・`id`・`at`・`kind`・`to`・`body`・`header`・`reply_to` (応える先の `<書き手>:<番号>` か null)・`replied`
+  (その message に応える行が既にあるか))
+- `open-requests <db> --to <宛先>`: 宛先に宛てた依頼 (`request`) のうち、応える行の無いものを、acknowledgement の有無によらず
+  `unread` から `replied` を除いた形で出す (起動し直した受け手が、前の実行で読んだまま果たしていない依頼を読む)
+- `unhandled <db> --to <宛先>`: 宛先に宛てた message のうち、acknowledgement も応える行も無いものと、応える行の無い依頼を
+  `unread` から `replied` を除いた形で出す (宛先が退いた行を、扱い手が acknowledgement を書かずに読む)
 - `ack <db> --reader <受け手> <書き手>:<番号>...`: 読んだ message に acknowledgement を書く。受け手に宛てた行でない・
   既に付いている行は exit 1
-- `wait-ack <db> <書き手>:<番号> --timeout <秒>`: message に宛先の acknowledgement が付けば exit 0、付かないまま時間が
-  切れたら exit 3 (`--timeout 0` は今の有無を確かめる)
+- `wait-ack <db> <書き手>:<番号> --timeout <秒>`: message に宛先の acknowledgement か、その message に応える行が付けば exit 0、
+  どちらも付かないまま時間が切れたら exit 3 (`--timeout 0` は今の有無を確かめる)。exit 0 は合図を送り直さなくてよいことを表し、
+  宛先が読んだかは acknowledgement だけで決まる (応える行は、宛先が退いたときに扱い手も書く)
 - `watch <db> --reader <受け手> [--interval <秒>]`: 起動したときに acknowledgement の無い宛てた message を 1 行ずつ出し、
   その後は宛てた message が書かれるたびに 1 行出し続ける。mailbox が読めなくなったら理由を 1 行出して exit 1
 
@@ -35,9 +44,10 @@ invariant:
 4. message は送り手の書き込み先に、acknowledgement は読んだ受け手の書き込み先に書く (1 つの書き込み先に書く役は 1 つ)
 5. 書いた行は書き換えも消しもできない (file の中の trigger が拒む)
 6. acknowledgement は読み手に宛てた message にだけ、1 つの message に 1 つまで書く
-7. `unread` は acknowledgement の付いた message を出さない。`watch` は起動したときに acknowledgement の無い message も出す
+7. `post` で書く応える行は、ある message に応え、その message の書き手に宛てる
+8. `unread` は acknowledgement の付いた message を出さない。`watch` は起動したときに acknowledgement の無い message も出す
    (張り直す前後に書かれた message を落とさない)
-8. mailbox のほかの表を持つ file (別の script が自分の記録の中に置いた mailbox) は、この script の subcommand では読みも書きもしない
+9. mailbox のほかの表を持つ file (別の script が自分の記録の中に置いた mailbox) は、この script の subcommand では読みも書きもしない
    (その script の規則を通らない書き込みを入れない)
 """
 
@@ -93,6 +103,14 @@ def transaction(conn: sqlite3.Connection) -> Iterator[None]:
     conn.execute("COMMIT")
 
 
+def _check_writers(writers: list[str] | tuple[str, ...]) -> None:
+    """並びだけを検査する (1 つ以上・重ならない・名前の形)。mailbox を読まないので、既にある書き手との重なりは呼び出し元が transaction の中で確かめる。"""
+    if not writers or len(set(writers)) != len(writers):
+        raise MailboxError("書き手を 1 つ以上、重ねずに挙げる")
+    for writer in writers:
+        _table(writer)
+
+
 def install(conn: sqlite3.Connection, writers: list[str] | tuple[str, ...]) -> None:
     """書き手ごとの書き込み先を、開いている database の中に作る。"""
     for writer in writers:
@@ -109,10 +127,7 @@ def create(db: Path, writers: list[str] | tuple[str, ...], extra: Callable[[sqli
     """一時 file に作り終えてから、既に無いときだけ db の名前を付ける (作りかけの file を置き場に残さない)。
 
     `extra` は、mailbox を自分の記録の file の中に置く呼び出し元が、同じ transaction で自分の表を足すのに使う。"""
-    if not writers or len(set(writers)) != len(writers):
-        raise MailboxError("書き手を 1 つ以上、重ねずに挙げる")
-    for writer in writers:
-        _table(writer)
+    _check_writers(writers)
     if db.exists():
         raise MailboxError(f"file が既にある: {db}")
     db.parent.mkdir(parents=True, exist_ok=True)
@@ -135,6 +150,17 @@ def create(db: Path, writers: list[str] | tuple[str, ...], extra: Callable[[sqli
             raise MailboxError(f"file を置けない ({db}: {e})") from e
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def add_writers(conn: sqlite3.Connection, new: list[str] | tuple[str, ...]) -> None:
+    """作った後の mailbox に書き手を足す。既に書き込み先を持つ書き手があれば、どれも足さない。"""
+    _check_writers(new)
+    with transaction(conn):
+        present = set(writers(conn))
+        for writer in new:
+            if writer in present:
+                raise MailboxError(f"書き手 {writer} の書き込み先が既にある")
+        install(conn, new)
 
 
 def writers(conn: sqlite3.Connection) -> list[str]:
@@ -176,8 +202,11 @@ def _require_slot(conn: sqlite3.Connection, name: str, role: str) -> None:
         raise MailboxError(f"{role} {name} の書き込み先が mailbox に無い")
 
 
-def post(conn: sqlite3.Connection, writer: str, recipient: str, kind: str, body: str, header: dict | None = None) -> int:
-    """`header` は呼び出し元が決める欄。本文には文面だけを渡す。"""
+def post(
+    conn: sqlite3.Connection, writer: str, recipient: str, kind: str, body: str, header: dict | None = None,
+    reply_to: tuple[str, int] | None = None,
+) -> int:
+    """`header` は呼び出し元が決める欄。本文には文面だけを渡す。`reply_to` は応える先の message (message の属性に置く)。"""
     if kind not in KINDS:
         raise MailboxError(f"message の種類は {' / '.join(KINDS)} のどれかにする: {kind}")
     if header is None:
@@ -192,9 +221,14 @@ def post(conn: sqlite3.Connection, writer: str, recipient: str, kind: str, body:
     with transaction(conn):
         _require_slot(conn, writer, "書き手")
         _require_slot(conn, recipient, "宛先")
+        if reply_to is not None:
+            _message(conn, *reply_to)
+            if recipient != reply_to[0]:
+                raise MailboxError(f"応える行は、応える先 {reply_to[0]}:{reply_to[1]} の書き手 {reply_to[0]} に宛てる")
+        of_writer, of_id = reply_to if reply_to is not None else (None, None)
         cur = conn.execute(
-            f"INSERT INTO {_table(writer)} (at, kind, recipient, body, header) VALUES (?, ?, ?, ?, ?)",
-            (now(), kind, recipient, body, encoded),
+            f"INSERT INTO {_table(writer)} (at, kind, recipient, body, header, of_writer, of_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (now(), kind, recipient, body, encoded, of_writer, of_id),
         )
         return cur.lastrowid
 
@@ -206,16 +240,53 @@ def messages(
     after = after or {}
     out = []
     for w in [writer] if writer is not None else writers(conn):
-        sql = f"SELECT id, at, kind, recipient, body, header FROM {_table(w)} WHERE kind != 'ack' AND id > ?"
+        sql = f"SELECT id, at, kind, recipient, body, header, of_writer, of_id FROM {_table(w)} WHERE kind != 'ack' AND id > ?"
         args: list = [after.get(w, 0)]
         if recipient is not None:
             sql += " AND recipient = ?"
             args.append(recipient)
         out += [
-            {"writer": w, "id": i, "at": at, "kind": kind, "to": to, "body": body, "header": json.loads(header)}
-            for i, at, kind, to, body, header in conn.execute(sql + " ORDER BY id", args)
+            {
+                "writer": w, "id": i, "at": at, "kind": kind, "to": to, "body": body, "header": json.loads(header),
+                "reply_to": f"{ow}:{oi}" if ow is not None else None,
+            }
+            for i, at, kind, to, body, header, ow, oi in conn.execute(sql + " ORDER BY id", args)
         ]
     return out
+
+
+def _message(conn: sqlite3.Connection, writer: str, message_id: int) -> dict:
+    _require_slot(conn, writer, "書き手")
+    found = [m for m in messages(conn, writer=writer) if m["id"] == message_id]
+    if not found:
+        raise MailboxError(f"{writer}:{message_id} の行が無い")
+    return found[0]
+
+
+def replied(conn: sqlite3.Connection) -> set[tuple[str, int]]:
+    """応える行を持つ message の番号。"""
+    out = set()
+    for w in writers(conn):
+        out |= set(conn.execute(f"SELECT of_writer, of_id FROM {_table(w)} WHERE kind != 'ack' AND of_writer IS NOT NULL"))
+    return out
+
+
+def open_requests(conn: sqlite3.Connection, recipient: str) -> list[dict]:
+    """宛先に宛てた依頼のうち、応える行の無いもの (acknowledgement の有無によらない)。"""
+    _require_slot(conn, recipient, "宛先")
+    answered = replied(conn)
+    return [m for m in messages(conn, recipient=recipient) if m["kind"] == "request" and (m["writer"], m["id"]) not in answered]
+
+
+def unhandled(conn: sqlite3.Connection, recipient: str) -> list[dict]:
+    """宛先に宛てた message のうち、acknowledgement も応える行も無いものと、応える行の無い依頼。"""
+    _require_slot(conn, recipient, "宛先")
+    answered = replied(conn)
+    done = acknowledged(conn, recipient)
+    return [
+        m for m in messages(conn, recipient=recipient)
+        if (m["writer"], m["id"]) not in answered and (m["kind"] == "request" or (m["writer"], m["id"]) not in done)
+    ]
 
 
 def acknowledged(conn: sqlite3.Connection, reader: str) -> set[tuple[str, int]]:
@@ -224,9 +295,14 @@ def acknowledged(conn: sqlite3.Connection, reader: str) -> set[tuple[str, int]]:
 
 
 def unread(conn: sqlite3.Connection, reader: str) -> list[dict]:
+    """`replied` は、その message に応える行が既にあるか (宛先が退いた間に扱い手が扱った行を、宛先が見分ける)。"""
     _require_slot(conn, reader, "受け手")
     done = acknowledged(conn, reader)
-    return [m for m in messages(conn, recipient=reader) if (m["writer"], m["id"]) not in done]
+    answered = replied(conn)
+    return [
+        {**m, "replied": (m["writer"], m["id"]) in answered}
+        for m in messages(conn, recipient=reader) if (m["writer"], m["id"]) not in done
+    ]
 
 
 def ack(conn: sqlite3.Connection, reader: str, targets: list[tuple[str, int]]) -> None:
@@ -247,12 +323,10 @@ def ack(conn: sqlite3.Connection, reader: str, targets: list[tuple[str, int]]) -
         )
 
 
-def is_acknowledged(conn: sqlite3.Connection, writer: str, message_id: int) -> bool:
-    _require_slot(conn, writer, "書き手")
-    found = [m for m in messages(conn, writer=writer) if m["id"] == message_id]
-    if not found:
-        raise MailboxError(f"{writer}:{message_id} の行が無い")
-    return (writer, message_id) in acknowledged(conn, found[0]["to"])
+def is_settled(conn: sqlite3.Connection, writer: str, message_id: int) -> bool:
+    """宛先の acknowledgement か、応える行があるか (送り手が合図を送り直さなくてよいか)。届いたかは acknowledgement だけで決まる。"""
+    found = _message(conn, writer, message_id)
+    return (writer, message_id) in acknowledged(conn, found["to"]) | replied(conn)
 
 
 def wait_ack(
@@ -263,7 +337,7 @@ def wait_ack(
     while True:
         conn = connect(db)
         try:
-            got = is_acknowledged(conn, writer, message_id)
+            got = is_settled(conn, writer, message_id)
         finally:
             conn.close()
         if got or time.monotonic() >= deadline:
@@ -327,6 +401,9 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     s = cmds.add_parser("create")
     s.add_argument("db", type=Path)
     s.add_argument("--writer", action="append", required=True)
+    s = cmds.add_parser("add-writer")
+    s.add_argument("db", type=Path)
+    s.add_argument("--writer", action="append", required=True)
     s = cmds.add_parser("post")
     s.add_argument("db", type=Path)
     s.add_argument("--from", dest="writer", required=True)
@@ -334,9 +411,14 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     s.add_argument("--kind", required=True, choices=KINDS)
     s.add_argument("--file", required=True)
     s.add_argument("--header-file")
+    s.add_argument("--reply-to", type=message_ref)
     s = cmds.add_parser("unread")
     s.add_argument("db", type=Path)
     s.add_argument("--reader", required=True)
+    for name in ("open-requests", "unhandled"):
+        s = cmds.add_parser(name)
+        s.add_argument("db", type=Path)
+        s.add_argument("--to", required=True)
     s = cmds.add_parser("ack")
     s.add_argument("db", type=Path)
     s.add_argument("--reader", required=True)
@@ -362,7 +444,9 @@ def run(a: argparse.Namespace) -> int:
         return watch(a.db, a.reader, a.interval, connect=connect_standalone)
     conn = connect_standalone(a.db)
     try:
-        if a.cmd == "post":
+        if a.cmd == "add-writer":
+            add_writers(conn, a.writer)
+        elif a.cmd == "post":
             body = _read_text(a.file)
             header = None
             if a.header_file is not None:
@@ -372,9 +456,13 @@ def run(a: argparse.Namespace) -> int:
                     raise MailboxError(f"header の file が JSON でない ({a.header_file}: {e})") from e
                 if not isinstance(header, dict):
                     raise MailboxError(f"header は JSON の object にする ({a.header_file})")
-            print(f"{a.writer}:{post(conn, a.writer, a.to, a.kind, body, header)}")
+            print(f"{a.writer}:{post(conn, a.writer, a.to, a.kind, body, header, a.reply_to)}")
         elif a.cmd == "unread":
             print(json.dumps(unread(conn, a.reader), ensure_ascii=False, indent=2))
+        elif a.cmd == "open-requests":
+            print(json.dumps(open_requests(conn, a.to), ensure_ascii=False, indent=2))
+        elif a.cmd == "unhandled":
+            print(json.dumps(unhandled(conn, a.to), ensure_ascii=False, indent=2))
         elif a.cmd == "ack":
             ack(conn, a.reader, a.targets)
         return 0

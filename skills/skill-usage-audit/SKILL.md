@@ -52,6 +52,7 @@ Skill tool で `swat-skills:transcript-query` を invoke し、named query `find
 - `invoked_name` は、配布 skill なら `<plugin>:<skill-name>` (`<plugin>` は `<repo-root>/.claude-plugin/plugin.json` の `name`。その file が無ければ、どの名前で呼ばれているかを user に確かめる)、project-local skill なら `<skill-name>` — 渡さないと、選んだ SKILL.md の基準で別の skill の呼出しを監査することになる
 - 呼ばれ方で選んだ skill を見分け切れないとき (project-local skill を選んだ — 他の repo の project-local skill や `~/.claude/` の skill・command も同じ `<skill-name>` で呼ばれる / 手順 1 で呼ばれ方の同じ候補が並んだ) は、報告の 2 の各 transcript に「同名の skill の呼出が混ざりうる」と添え、手順 4 で逸脱を分類する前に、逸脱した呼出が選んだ skill のものかを transcript で確かめる
 - 各行の `path` が transcript の絶対 path で、`invocations` (呼出ごとの位置) が手順 3 の subagent に渡す anchor になる。各呼出の `injected_chars` はその呼出しで入った skill 本文の注入字数で、手順 4 の見直し条件の照合と報告の 2 に使う。値の読み方は成果物の `contract` に従う。`null` なら「計測不能」と `injected_chars_reason` で書く — 0 と書くと、本文の入らなかった呼出しと区別できない
+- 成果物の `meta.reinvocation_notice_unverified` が真なら、contract のその key の注記から `injected_chars` の読み方を言い換えずに写し、報告の 2 の表の全呼出しに掛かる注記として 1 回添える
 
 ### 3. 各 transcript の監査 (subagent 並列委譲)
 
@@ -110,7 +111,7 @@ git -C <repo-root> log --format='%h %ci %s' -- <skill-path>
 
 候補には消費の実測値 (所要 / subagent 数 / turn 数 / subagent の turn 数 / token 概算 / cache read / subagent の token。見直し条件から加えた候補は、その条件が観測した値も) を添える — 実測の無い候補は次の改善ループで順位を付けられない。subagent の token は token 概算と合算しない。token 概算 (`tokens`) と turn 数 (`turns`) は main 側の消費だけを数えるので、subagent を起こした工程が重いかは subagent の token と turn 数も含めて判断する — main 側の値だけで判断すると、委譲の重い工程が過小に見えて候補から漏れる。候補が出なかったときは、消費構造のどこを見てそう判断したかを書く。
 
-手順 1 で控えた見直し条件は、最適化候補の有無にかかわらず 1 件ずつ照らす。置かない理由を添えた決定は照合から外す — 測れる量が無いので、載せても計測不能が並ぶだけになる。見直し条件が観測する量を、手順 3 の工程ごとの消費か、手順 2 の呼出しごとの注入字数か、監査 subagent の報告から取って閾値と比べ、超えたかを書く。観測した量が閾値を超えた見直し条件は、それが当たる工程を最適化候補に加える。注入字数の見直し条件は工程に当たらないので、超えたら対象 skill の本文を候補に加える。どれからも取れない量は「計測不能」と理由を書く。照らすのはこの監査の値だけにする — 過去の値は持たず、改善の前後は次の監査が同じ見直し条件に照らして比べる。
+手順 1 で控えた見直し条件は、最適化候補の有無にかかわらず 1 件ずつ照らす。置かない理由を添えた決定は照合から外す — 測れる量が無いので、載せても計測不能が並ぶだけになる。見直し条件が観測する量を、手順 3 の工程ごとの消費か、手順 2 の呼出しごとの注入字数か、監査 subagent の報告から取って閾値と比べ、超えたかを書く。観測した量が閾値を超えた見直し条件は、それが当たる工程を最適化候補に加える。注入字数の見直し条件は工程に当たらないので、超えたら対象 skill の本文を候補に加える。手順 2 の `meta.reinvocation_notice_unverified` が真なら、注入字数の照合の結果と、それで加えた候補に、手順 2 で報告の 2 に写した注記を添える — 添えないと、見込みの値を実測の値と同じ確かさで閾値と比べたことになる。どれからも取れない量は「計測不能」と理由を書く。照らすのはこの監査の値だけにする — 過去の値は持たず、改善の前後は次の監査が同じ見直し条件に照らして比べる。
 
 **最適化候補は手順 5 の改善対象に入れない。** 工程の作り替えは対象 skill の再設計にあたるので、報告に載せて別ループへ送る。
 
@@ -158,7 +159,7 @@ invoke の直前に、承認された案と監査の証拠と次の制約を宣�
 以下 5 点を user に提示したら完了:
 
 1. 監査基準 (目的 / 成功条件 / 制約) の整理と、照らした設計 doc の path (無ければ「設計 doc なし」の 1 行)
-2. transcript ごとの判定サマリ表 (環境・判定・主要逸脱・消費 (所要 / subagent 数 / turn 数 / subagent の turn 数 / token 概算 / cache read / subagent の token)、呼出しごとの skill 本文の注入字数) と、transcript ごとの工程別の turn 数 (main の `turns` と subagent の `subagents.turns`。計測不能の工程は理由)。手順 4 で工程ごとの消費を突き合わせから外した transcript にはその旨
+2. transcript ごとの判定サマリ表 (環境・判定・主要逸脱・消費 (所要 / subagent 数 / turn 数 / subagent の turn 数 / token 概算 / cache read / subagent の token)、呼出しごとの skill 本文の注入字数) と、transcript ごとの工程別の turn 数 (main の `turns` と subagent の `subagents.turns`。計測不能の工程は理由)。手順 4 で工程ごとの消費を突き合わせから外した transcript にはその旨。手順 2 で `meta.reinvocation_notice_unverified` が真なら、呼び直しの通知の注記
 3. 逸脱リスト (severity・原因分類つき。(d) は設計 doc と SKILL.md の該当箇所を並べ、どちらを直すかは人が決めると添える)
 4. 適用した改善の差分と、反映しなかった案 (承認に回さなかった配置を変える案。改善なしの場合はその根拠) と、別立てで委譲先の返答 (契約の「返答を呼び出し元の報告へ運ぶ」節が載せさせるもの。5-1 が 4 に回すとしたものもここに載せる) と、却下された改善候補、`undecided` の改善候補 (件数と一覧)、承認済み・未反映の改善候補 (候補ごとに載せるものは 5-1・5-2 が決める)
 5. 最適化候補 (仕様どおりだが高コストな工程。実測値つき。候補が無ければその判断根拠) と、見直し条件ごとの照合 (観測した値・閾値・超えたか。計測不能なら理由)

@@ -12,7 +12,8 @@ install 済み plugin の `hooks/hooks.json`)。swat-skills 固有の hook 資�
 1. sandbox の `excludedCommands` は `sandbox` と `permissions.sandbox` の両位置から読む
    (片方だけでは黙って 0 件になる)
 2. worktree の project 層は main checkout の `settings.local.json` も分母に含める。main checkout の root は
-   呼び出し側が `named_query.main_checkout_root` で引いて渡す (root の引き方を mart ごとに持たない)
+   呼び出し側が `named_query.checkout_root` で引いて渡す (root の引き方を mart ごとに持たない)。git が root を
+   答えられなければ呼び出し側は止めずに None を渡し、答えられなかった理由を meta に出す
 """
 
 from __future__ import annotations
@@ -212,15 +213,22 @@ def _settings_candidates(repo_root: Path, global_settings: Path, main_checkout: 
     # **同一 path は先勝ち**で畳む。cwd が config dir の親 (通常 `$HOME`) のとき
     # `<config dir>/settings.local.json` は local scope の解決先そのものになり、
     # 実際に効く — 層として先に並ぶ project 側が残り、`not_a_settings_layer` の
-    # 行は消える。順序がこの正しさを担っているので入れ替えないこと
-    deduped: list[dict] = []
-    seen: set[str] = set()
+    # 行は消える。順序がこの正しさを担っているので入れ替えないこと。
+    # 畳んだ候補の sections は残す側へ足す — `<config dir>/settings.json` は同じとき project と
+    # global の両方の層で、落とすと global section が利用者の層を読まない
+    kept: dict[str, dict] = {}
     for candidate in candidates:
         key = str(candidate["path"])
-        if key not in seen:
-            seen.add(key)
-            deduped.append(candidate)
-    return deduped
+        if key in kept:
+            first = kept[key]
+            first["sections"] = (*first["sections"],
+                                 *(s for s in candidate["sections"] if s not in first["sections"]))
+            if candidate["scope"] == "global":
+                # 利用者の settings.json は人が直す file なので、どの section で読んでも scope を global にする
+                first["scope"] = "global"
+        else:
+            kept[key] = dict(candidate)
+    return list(kept.values())
 
 
 def enumerate_settings_sources(section: str, repo_root: Path,

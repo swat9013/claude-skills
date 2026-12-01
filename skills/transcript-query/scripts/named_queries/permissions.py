@@ -27,7 +27,7 @@ from typing import Mapping
 from named_queries import _permissions_contract as contract
 from named_queries import _permissions_matcher as matcher
 from named_queries import _permissions_settings as settings_mod
-from named_query import ALL_POPULATION, MAIN_POPULATION, NamedQuery, QueryRun, Stopped, main_checkout_root
+from named_query import ALL_POPULATION, MAIN_POPULATION, NamedQuery, QueryRun, Stopped, checkout_root
 
 SECTIONS = {"project": ("project",), "global": ("global",), "all": ("project", "global")}
 POPULATIONS = {"main": MAIN_POPULATION, "all": ALL_POPULATION}
@@ -39,9 +39,10 @@ SECTION_DENOMINATOR_REASONS = ("read", "absent", "unparsed")
 
 # result_text を読むのは拒否の判定だけ。success と unknown の本文は運ばない (全 event 分だと重い)。
 TOOL_EVENTS = """
-SELECT tool, command, target_path, target_url, input_excerpt, param_keys, session_id, transcript_kind, path,
+SELECT tool, command, redacted_command, target_path, target_url, input_excerpt, param_keys, session_id, transcript_kind, path,
        ts, ts_epoch, cwd, outcome_base, denial_kind, is_permission_denial,
-       CASE WHEN outcome_base NOT IN ('success', 'unknown') THEN result_text ELSE '' END AS result_text
+       CASE WHEN outcome_base NOT IN ('success', 'unknown') THEN result_text ELSE '' END AS result_text,
+       CASE WHEN outcome_base NOT IN ('success', 'unknown') THEN message_head ELSE '' END AS message_head
 FROM lake_tool_outcome
 WHERE ts_epoch IS NULL OR ts_epoch BETWEEN $since AND $until
 ORDER BY path, line_seq, block_no
@@ -77,7 +78,7 @@ class Event:
     outcome: str
     denial_kind: str | None
     denial_reason_label: str | None
-    # 拒否の本文の先頭行。拒否の出どころ (permission entry・guard の hook・本体の検査) は文言に出る
+    # 拒否の本文の先頭行 (秘密の形は view が伏せてある)。拒否の出どころ (permission entry・guard の hook・本体の検査) は文言に出る
     deny_message: str
     is_permission_denial: bool
 
@@ -117,7 +118,8 @@ def _events(run: QueryRun) -> list[Event]:
             seq=seq, tool=row["tool"], command=row["command"],
             # command_head は Bash 専用の集約キー。他 tool にも command を持つものがあり、
             # 区別しないと B 軸の 1 unit が引数ごとに割れる
-            command_head=matcher.command_head(row["command"]) if row["tool"] == "Bash" else "",
+            # 成果物に写るので、view が秘密の形を伏せた command から取る
+            command_head=matcher.command_head(row["redacted_command"]) if row["tool"] == "Bash" else "",
             target_path=row["target_path"], target_url=row["target_url"], input_excerpt=row["input_excerpt"],
             param_keys=tuple(row["param_keys"]), session_id=row["session_id"],
             subagent_transcript=row["path"] if row["transcript_kind"] == "subagent" else "",
@@ -125,15 +127,9 @@ def _events(run: QueryRun) -> list[Event]:
             denial_kind=_refined_denial_kind(outcome, row["denial_kind"]),
             denial_reason_label=(matcher.automode_reason_label(row["result_text"])
                                  if outcome == "deny_automode" else None),
-            deny_message=_message_head(row["result_text"]) if outcome in contract.HARD_DENY_OUTCOMES else "",
+            deny_message=row["message_head"][:contract.DENY_MESSAGE_CHARS] if outcome in contract.HARD_DENY_OUTCOMES else "",
             is_permission_denial=row["is_permission_denial"]))
     return events
-
-
-def _message_head(text: str) -> str:
-    """本文の最初の空でない行。拒否の文言を出どころで束ねる鍵にする。"""
-    line = next((line.strip() for line in (text or "").splitlines() if line.strip()), "")
-    return line[:contract.DENY_MESSAGE_CHARS]
 
 
 def _scope_roots(section: str, repo_root: Path) -> str:
@@ -777,16 +773,19 @@ def _population(params: Mapping[str, str]) -> tuple[str, ...]:
     return POPULATIONS[params["transcript_kind"]]
 
 
-def _main_checkout(repo_root: Path) -> tuple[str | None, Path | None]:
-    """repo の main checkout の root と、project の層にその settings.local.json を足す先。
+def _main_checkout(repo_root: Path) -> tuple[str | None, str | None, Path | None]:
+    """repo の main checkout の root と、git が root を答えられなかった理由と、project の層にその settings.local.json を足す先。
 
+    git が答えられなくても止めない — main checkout の層は分母に足す 1 層で、利用者の層は repo が無くても読める。
+    理由は meta に出し、層を足さなかった答えを足した答えと見分けられるようにする。
     repo_root が main checkout そのものなら足さない — symlink で別の表記になっても project_local と同じ file なので、
     足すと同じ entry を 2 度数える。比べるのは symlink を解いた path。
     """
-    root = main_checkout_root(str(repo_root))
+    checkout = checkout_root(str(repo_root))
+    root = checkout["root"]
     if root is None or Path(root).resolve() == repo_root.resolve():
-        return root, None
-    return root, Path(root)
+        return root, checkout["cause"], None
+    return root, None, Path(root)
 
 
 def build(run: QueryRun) -> list[dict]:
@@ -795,7 +794,8 @@ def build(run: QueryRun) -> list[dict]:
     section_param = run.params["section"]
     # cwd は絶対 path なので、相対の値のまま比べると project section が黙って 0 件になる
     repo_root = Path(os.path.abspath(os.path.expanduser(run.params["repo_root"] or os.getcwd())))
-    checkout_root, main_checkout = _main_checkout(repo_root) if section_param != "global" else (None, None)
+    main_root, main_unresolved, main_checkout = (_main_checkout(repo_root) if section_param != "global"
+                                                 else (None, None, None))
     midpoint = (run.window.since + run.window.until) / 2
     events = _events(run)
     firings = run.select(HOOK_FIRINGS)
@@ -822,7 +822,8 @@ def build(run: QueryRun) -> list[dict]:
             "section": section_param,
             "transcript_kind": run.params["transcript_kind"],
             "repo_root": str(repo_root.resolve()),
-            "main_checkout_root": checkout_root,
+            "main_checkout_root": main_root,
+            "main_checkout_unresolved": main_unresolved,
             "global_settings": str(GLOBAL_SETTINGS),
             "settings_denominator": settings_mod.describe_settings_paths(
                 section_param, repo_root, GLOBAL_SETTINGS, main_checkout),

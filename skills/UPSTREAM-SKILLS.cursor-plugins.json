@@ -1,6 +1,6 @@
 {
   "repo": "cursor/plugins",
-  "resolved_commit": "9580c23696ac8d7abed0c166f2f9918800afb819",
+  "resolved_commit": "4d5593ed7f5d978ab643800443aad3d8c131d289",
   "skills": [
     "add-dictation",
     "add-read-aloud",
@@ -87,6 +87,7 @@
     "ralph-loop-help",
     "recall",
     "reflect",
+    "reframe",
     "reproduce-and-fix-issues",
     "review-and-ship",
     "review-plugin-submission",

@@ -1,4 +1,4 @@
-"""名指しした subagent の最後の返答を、本文を整形せずに引く slice。
+"""名指しした subagent の最後の返答を、既知の形の秘密を伏せたうえで、本文を整形せずに引く slice。
 
 返答を写す呼び出し元は transcript の置き場を知らないので、agent id から adapter が transcript を引く。
 返答の形 (返す tool の入力か、text の block の連結か) の判定は view が持つ。ここが持つのは、取り出せないときの止め方だけ。
@@ -15,6 +15,8 @@ CONTRACT = {
         "path": "subagent の transcript の絶対 path",
         "reply_form": "返答の形。handback は返す tool の呼出しの入力の本文、text は text の block の連結",
         "reply": "最後の返答の本文。改行と記号を含めて transcript のまま (引用・要約・整形をしない)。"
+                 "成果物に写すほかの列と同じ伏せ方で、既知の秘密の形 (token の接頭辞・KEY=値 の値・JSON の key と値の組の文字列の値・"
+                 "URL に埋めた認証情報・認証の header の値) に当たる文字列は、秘密でない値も *** に伏せてある。"
                  "text の形では、最後の message の text の block を区切りなしで連結する",
     },
     "notes": [

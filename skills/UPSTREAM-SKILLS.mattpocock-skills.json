@@ -1,6 +1,6 @@
 {
   "repo": "mattpocock/skills",
-  "resolved_commit": "f3fc5632f401156837ee3872f14fe33ccf1024ea",
+  "resolved_commit": "255351f0a1d3a3a1b6fcf87200c1110f5e8c5777",
   "skills": [
     "ask-matt",
     "chief-of-staff",
@@ -27,6 +27,7 @@
     "setup-matt-pocock-skills",
     "setup-pre-commit",
     "setup-ts-deep-modules",
+    "software-factory",
     "tdd",
     "teach",
     "to-questionnaire",

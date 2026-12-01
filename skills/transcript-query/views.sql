@@ -238,6 +238,46 @@ CREATE MACRO lake_first_string(doc, path_a, path_b, path_c) AS
              CASE WHEN json_type(doc, path_c) = 'VARCHAR' THEN json_extract_string(doc, path_c) END,
              '');
 
+-- 秘密を示す名前の線。KEY=値 と JSON の key と値の組で同じ線を使う (割れると同じ名前の値が書き方で伏せられたり残ったりする)
+CREATE MACRO lake_secret_name() AS
+    '(?:[A-Z][A-Z0-9_]*|(?i:[A-Za-z0-9_-]*(?:token|secret|passw(?:or)?d|key|credential|auth(?:orization)?)[A-Za-z0-9_-]*))';
+-- 名前と token の接頭辞の手前の語の境目。抜粋は JSON の直列化を含むので、改行の escape (\n) の直後も境目にする
+CREATE MACRO lake_secret_boundary() AS '(^|[^A-Za-z0-9_]|\\[nrt])';
+-- JSON の key が秘密を示す名前で終わる組の、値の手前まで。q は引用符の escape の段 ("・\"・\\\")
+CREATE MACRO lake_json_secret_key(q) AS
+    q || '(?:[A-Za-z0-9_.: -]*[.: -])?' || lake_secret_name() || q || '\s*:\s*' || q;
+
+-- 成果物に写す抜粋から、既知の秘密の形を伏せる: URL に埋めた認証情報・Bearer / Basic の値・KEY=値 の値・JSON の key と
+-- 値の組の文字列の値・token の接頭辞。成果物に写す列はこの macro を通し、問いごとに伏せない (伏せ方が問いごとに割れる)。
+-- 照合にだけ使う列は伏せない。伏せられるのは既知の形だけで、漏らさないことまでは約束しない。字数の上限は伏せた後に切る。
+-- JSON の組は、入力そのものと、command などに埋めた JSON の escape した形 (2 段まで) を伏せる。key は名前の形の字
+-- (英数字と . : - _ 空白) の並びが秘密を示す名前で終わるものとする。escape した値は、同じ段の閉じの引用符の手前で止め、
+-- 閉じの引用符が無ければ次の引用符の字か行末まで伏せる。値の中の escape した引用符では止めない。
+-- KEY=値 の値: 引用符で囲んだ値が改行をまたぐのは、閉じの引用符の後が空白か本文の終わりのときだけにする (複数行の
+-- 鍵の値は伏せ、地の文の後の行の引用符までは伸ばさない)。escape した引用符の値も同じ。閉じない引用符の値は行末まで
+-- 伏せる (escape した引用符なら、改行の escape か JSON の文字列の終わりまで)。値の中の escape した引用符では止めない。
+-- 引用符の無い値は空白・引用符・& ; |・バッククォート・和文と全角の約物・JSON の escape の終わり (\" \n \r \t) で止め、ほかのバックスラッシュの escape は値に含める。地の文の閉じのバッククォートと約物を
+-- 残し、ASCII でない字を含む値は最後まで伏せる。句読点の無い後続の和文は値に巻き込んで伏せる側に倒し、約物を含む値は
+-- 約物の手前までしか伏せない。
+CREATE MACRO lake_redact_secrets(text) AS
+    regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(coalesce(text, ''),
+        '(' || lake_json_secret_key('"') || ')(?:[^"\\\r\n]|\\.)*'
+            || '|(' || lake_json_secret_key('\\"') || ')' || '(?:[^"\\\r\n]|\\+[^"\\\r\n]|\\{2,}")*'
+            || '|(' || lake_json_secret_key('\\\\\\"') || ')' || '(?:[^"\\\r\n]|\\+[^"\\\r\n]|\\{4,}")*',
+        '\1\2\3***', 'g'),
+        '([A-Za-z][A-Za-z0-9+.-]*://)[^/\s"''\\]*@', '\1***@', 'g'),
+        '(?i)' || lake_secret_boundary() || '(bearer\s+|authorization:\s*basic\s+)[A-Za-z0-9._~+/=-]+', '\1\2***', 'g'),
+        lake_secret_boundary() || '(' || lake_secret_name() || '=)'
+            || '(?:\\\\\\"(?:[^"\\\r\n]|\\+[^"\\\r\n]|\\{4,}")*\\\\\\"|\\"(?:[^"\\\r\n]|\\+[^"\\\r\n]|\\{2,}")*\\"|\\"[^"]*\\"(\s|$)|\\"(?:[^"\\\r\n]|\\[^"nrt])*|"(?:[^"\\\r\n]|\\.)*"|''[^''\r\n]*''|"[^"]*"(\s|$)|''[^'']*''(\s|$)|"[^"\r\n]*|''[^''\r\n]*'
+            || '|(?:[^\s\x{00A0}\x{2026}\x{3000}-\x{303F}\x{30FB}\x{FF01}-\x{FF0F}\x{FF1A}-\x{FF20}\x{FF3B}-\x{FF40}\x{FF5B}-\x{FF65}"''\\&;|`]|\\[^"nrt])+)',
+        '\1\2***\3\4\5', 'g'),
+        lake_secret_boundary() || '(gh[pousr]_|github_pat_|glpat-|xox[abprs]-|xapp-|sk-ant-|sk-|[sr]k_live_|[sr]k_test_|AKIA|AIza)[A-Za-z0-9._-]{8,}',
+        '\1\2***', 'g'),
+        -- 一般の識別子と同じ綴りで始まりうる接頭辞は、token の長さと文字種に当たるときだけ伏せる
+        lake_secret_boundary() || '(ASIA)[A-Z0-9]{16}|' || lake_secret_boundary() || '(npm_)[A-Za-z0-9]{36}|'
+            || lake_secret_boundary() || '(hf_)[A-Za-z0-9]{30,}|' || lake_secret_boundary() || '(pypi-)[A-Za-z0-9_-]{50,}',
+        '\1\2\3\4\5\6\7\8***', 'g');
+
 CREATE VIEW lake_tool_use AS
 SELECT path, transcript_kind, line_seq, block_no, raw_line, record_uuid, is_sidechain, session_id, ts, ts_epoch, cwd,
        attribution_skill,
@@ -246,9 +286,11 @@ SELECT path, transcript_kind, line_seq, block_no, raw_line, record_uuid, is_side
        coalesce(json_extract_string(block, '$.id'), '') AS body_key,
        coalesce(json_extract_string(block, '$.name'), '') AS tool,
        lake_first_string(tool_input, '$.command', '$.command', '$.command') AS command,
+       -- 成果物に写す command の元 (集約の鍵の command_head など)。照合は伏せる前の command で行う
+       lake_redact_secrets(command) AS redacted_command,
        lake_first_string(tool_input, '$.file_path', '$.path', '$.notebook_path') AS target_path,
        lake_first_string(tool_input, '$.url', '$.url', '$.url') AS target_url,
-       left(trim(coalesce(tool_input::VARCHAR, '')), 200) AS input_excerpt,
+       left(lake_redact_secrets(trim(coalesce(tool_input::VARCHAR, ''))), 200) AS input_excerpt,
        -- key の名前だけを持つ。値を持たないので prompt の本文を含まない
        coalesce(list_sort(json_keys(tool_input)), []) AS input_keys,
        -- 上の列へ持ち上げた照合の対象の key を除いたもの。permission の param rule はこの key しか名指せない
@@ -259,7 +301,7 @@ SELECT path, transcript_kind, line_seq, block_no, raw_line, record_uuid, is_side
            WHEN 'Agent' THEN trim(lake_first_string(tool_input, '$.subagent_type', '$.subagent_type', '$.subagent_type'))
            ELSE ''
        END AS unit_id,
-       coalesce(json_extract_string(tool_input, '$.args'), '') AS skill_args,
+       lake_redact_secrets(json_extract_string(tool_input, '$.args')) AS skill_args,
        CASE WHEN json_extract_string(block, '$.name') IN ('Task', 'Agent') THEN 'subagent'
             WHEN json_extract_string(block, '$.name') = 'Workflow' THEN 'workflow'
        END AS launch_kind
@@ -321,6 +363,8 @@ SELECT path, line_seq, block_no, tool_use_id,
        lake_base_outcome(is_error, full_text, structured_result, denial_kind) AS outcome_base,
        coalesce(denial_kind, '') AS denial_kind,
        left(trim(full_text), 4000) AS result_text,
+       -- 成果物に写す拒否の文言。本文の最初の行を、秘密の形を伏せてから持つ (字数は問いの側が切る)
+       lake_redact_secrets(regexp_replace(regexp_extract(full_text, '^\s*([^\r\n]*)', 1), '\s+$', '')) AS message_head,
        -- 拒否は is_error が真の結果にだけ載るので、ほかの結果の本文に正規表現を当てない。切る前の全文で見る
        CASE WHEN is_error IS TRUE THEN lake_is_permission_denial_text(full_text) ELSE false END AS is_permission_denial,
        structured_result
@@ -345,6 +389,7 @@ SELECT u.* EXCLUDE (next_seq),
        coalesce(r.outcome_base, 'unknown') AS outcome_base,
        coalesce(r.denial_kind, '') AS denial_kind,
        coalesce(r.result_text, '') AS result_text,
+       coalesce(r.message_head, '') AS message_head,
        coalesce(r.is_permission_denial, false) AS is_permission_denial,
        r.tool_use_id IS NOT NULL AS paired
 FROM uses u
@@ -397,7 +442,7 @@ SELECT path, transcript_kind, line_seq, raw_line, record_uuid, is_sidechain, ses
        command_name, command_args, record_uuid AS body_key
 FROM (
     SELECT *, lake_slash_command(json_extract_string(message_content, '$')) AS command_name,
-           regexp_extract(json_extract_string(message_content, '$'), '(?s)<command-args>(.*?)</command-args>', 1) AS command_args
+           lake_redact_secrets(regexp_extract(json_extract_string(message_content, '$'), '(?s)<command-args>(.*?)</command-args>', 1)) AS command_args
     FROM lake_record
     WHERE record_type = 'user' AND json_type(message_content) = 'VARCHAR'
 )
@@ -410,14 +455,14 @@ CREATE MACRO lake_bare_skill(name) AS trim(regexp_extract(name, '[^:]*$'));
 -- 全期間を読むので、名前を含む行に絞ってから解釈する (全行を解釈すると memory の上限を超える)。
 -- 2 つの経路を UNION で 1 本にしない。optimizer が共通の行の読み取りを積んで memory の上限を超える。
 CREATE MACRO lake_skill_tool_call(bare) AS TABLE
-SELECT path, line_seq, record_uuid, is_sidechain, ts, 'skill_tool' AS channel, unit_id AS called_name, skill_args AS args,
-       body_key
+SELECT path, line_seq, record_uuid, is_sidechain, ts, ts_epoch, 'skill_tool' AS channel, unit_id AS called_name, skill_args AS args,
+       body_key, lake_bare_skill(unit_id) AS bare_name
 FROM lake_tool_use
 WHERE contains(raw_line, bare) AND tool = 'Skill' AND lake_bare_skill(unit_id) = bare;
 
 CREATE MACRO lake_skill_slash_call(bare) AS TABLE
-SELECT path, line_seq, record_uuid, is_sidechain, ts, 'command' AS channel, command_name AS called_name, command_args AS args,
-       body_key
+SELECT path, line_seq, record_uuid, is_sidechain, ts, ts_epoch, 'command' AS channel, command_name AS called_name, command_args AS args,
+       body_key, lake_bare_skill(command_name) AS bare_name
 FROM lake_slash_invocation
 WHERE contains(raw_line, bare) AND lake_bare_skill(command_name) = bare;
 
@@ -430,35 +475,52 @@ WHERE contains(raw_line, bare) AND lake_bare_skill(command_name) = bare;
 -- 続くことがあり本文は続かないので、文字列か block ごと 0 字にする。「呼び直し」の通知はその 1 行だけを外し、続く本文を数える。
 -- 通知は別の record のことも、本文と同じ record の別の block や同じ文字列に続くこともある。
 -- resume で同じ record が写されることがあるので、uuid ごとに 1 行にする。
+CREATE MACRO lake_skill_loaded_notice(body) AS regexp_matches(body, '^\s*Skill /\S+ (is already loaded|was loaded earlier)');
+CREATE MACRO lake_skill_reinvocation_notice_line() AS '^\s*\(Re-invocation of /[^\n]*\n?';
 CREATE MACRO lake_skill_body_chars(body) AS
-    CASE WHEN regexp_matches(body, '^\s*Skill /\S+ (is already loaded|was loaded earlier)') THEN 0
-         ELSE length(regexp_replace(body, '^\s*\(Re-invocation of /[^\n]*\n?', '')) END;
+    CASE WHEN lake_skill_loaded_notice(body) THEN 0
+         ELSE length(regexp_replace(body, lake_skill_reinvocation_notice_line(), '')) END;
+-- 既知の文言の通知か。文言が変わると通知が本文に数えられるので、問いはこの件数で文言の変化を推定する
+CREATE MACRO lake_skill_is_notice(body) AS
+    lake_skill_loaded_notice(body) OR regexp_matches(body, lake_skill_reinvocation_notice_line());
 CREATE MACRO lake_skill_injection(paths) AS TABLE
 SELECT path, record_uuid, body_key,
-       CASE json_type(message_content)
-           WHEN 'VARCHAR' THEN lake_skill_body_chars(json_extract_string(message_content, '$'))
-           WHEN 'ARRAY' THEN CASE WHEN len(text_blocks) > 0
-                                   AND len(list_filter(text_blocks, lambda block:
-                                           coalesce(json_type(block, '$.text'), '') <> 'VARCHAR')) = 0
-                                  THEN list_sum(list_transform(text_blocks, lambda block, i:
-                                           CASE WHEN i = 1 THEN lake_skill_body_chars(json_extract_string(block, '$.text'))
-                                                ELSE length(json_extract_string(block, '$.text')) END)) END
-       END AS chars
+       CASE WHEN readable THEN lake_skill_body_chars(head) + rest_chars END AS chars,
+       coalesce(lake_skill_is_notice(head), false) AS is_notice
 FROM (
-    SELECT path, record_uuid, message_content,
-           CASE WHEN source_tool_use_id <> '' THEN source_tool_use_id ELSE parent_uuid END AS body_key,
-           CASE WHEN json_type(message_content) = 'ARRAY' THEN
-               list_filter(json_transform(message_content, '["JSON"]'),
-                           lambda block: json_extract_string(block, '$.type') = 'text') END AS text_blocks
-    FROM lake_record
-    WHERE contains(raw_line, '"isMeta"') AND list_contains(paths, path) AND record_type = 'user' AND is_meta
-    QUALIFY record_uuid = '' OR row_number() OVER (PARTITION BY path, record_uuid ORDER BY line_seq) = 1
+    -- head は通知が載りうる本文の先頭 (文字列か最初の text の block)。字数と通知の判定はどちらもこの列を読む
+    SELECT path, record_uuid, body_key,
+           CASE json_type(message_content)
+               WHEN 'VARCHAR' THEN json_extract_string(message_content, '$')
+               WHEN 'ARRAY' THEN json_extract_string(text_blocks[1], '$.text')
+           END AS head,
+           CASE json_type(message_content)
+               WHEN 'VARCHAR' THEN true
+               WHEN 'ARRAY' THEN len(text_blocks) > 0
+                                 AND len(list_filter(text_blocks, lambda block:
+                                         coalesce(json_type(block, '$.text'), '') <> 'VARCHAR')) = 0
+               ELSE false
+           END AS readable,
+           coalesce(list_sum(list_transform(text_blocks[2:], lambda block: length(json_extract_string(block, '$.text')))), 0)
+               AS rest_chars
+    FROM (
+        SELECT path, record_uuid, message_content,
+               CASE WHEN source_tool_use_id <> '' THEN source_tool_use_id ELSE parent_uuid END AS body_key,
+               CASE WHEN json_type(message_content) = 'ARRAY' THEN
+                   list_filter(json_transform(message_content, '["JSON"]'),
+                               lambda block: json_extract_string(block, '$.type') = 'text') END AS text_blocks
+        FROM lake_record
+        WHERE contains(raw_line, '"isMeta"') AND list_contains(paths, path) AND record_type = 'user' AND is_meta
+        QUALIFY record_uuid = '' OR row_number() OVER (PARTITION BY path, record_uuid ORDER BY line_seq) = 1
+    )
 );
 
 -- 呼出しごとの本文の字数。同じ呼出しを指す record (通知と本文が分かれた形) の和で、字数を解釈できない record が
--- 1 つでも混ざると NULL にする (0 にしない)。本文の record が無い呼出しは行を持たない。
+-- 1 つでも混ざると NULL にする (0 にしない)。本文の record が無い呼出しは行を持たない。notice_records はその呼出しを指す
+-- record のうち既知の文言の通知の数。
 CREATE MACRO lake_skill_injection_by_call(paths) AS TABLE
-SELECT path, body_key, CASE WHEN bool_or(chars IS NULL) THEN NULL ELSE sum(chars) END AS chars
+SELECT path, body_key, CASE WHEN bool_or(chars IS NULL) THEN NULL ELSE sum(chars) END AS chars,
+       count(*) FILTER (WHERE is_notice) AS notice_records
 FROM lake_skill_injection(paths)
 WHERE body_key <> ''
 GROUP BY path, body_key;
@@ -704,7 +766,7 @@ LEFT JOIN lake_workflow_run w
 -- 本文が空白だけの返答は reply_form を 'empty' にする。ほかに返答なしの条件が無く、最後の message の返す tool の
 -- 呼出しの入力に本文の文字列が無ければ、missing_path にその path を返す (形式の変化の印)。返す tool は subagent の
 -- transcript にしか現れず、main だけを読む snapshot の照合では確かめられないので、ここで見分ける。
--- 返答の本文は解かずにそのまま返す。
+-- 返答の本文は解かずに、既知の秘密の形だけを lake_redact_secrets で伏せて返す (伏せ方を抜粋と分けない)。
 CREATE MACRO lake_last_reply(agent_path) AS TABLE
 WITH assistant AS (
     SELECT line_seq, message_content,
@@ -756,7 +818,8 @@ summary AS (
            string_agg(text, '' ORDER BY line_seq, block_no) FILTER (WHERE block_type = 'text') AS text_reply
     FROM kinds
 )
-SELECT form AS reply_form, CASE form WHEN 'handback' THEN handback WHEN 'text' THEN text_reply END AS reply,
+SELECT form AS reply_form,
+       CASE form WHEN 'handback' THEN lake_redact_secrets(handback) WHEN 'text' THEN lake_redact_secrets(text_reply) END AS reply,
        CASE WHEN NOT stopped AND handbacks > 0 AND handback IS NULL THEN 'message.content[].input.message' END
            AS missing_path
 FROM (

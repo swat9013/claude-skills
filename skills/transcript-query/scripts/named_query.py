@@ -11,13 +11,66 @@ import os
 import re
 import subprocess
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Iterable, Mapping, NamedTuple
 
 RECOVERY = ("transcript の形式が変わっています。この skill の views.sql と schema-snapshot.json の修正が要るので、"
             "plugin の保守者へ missing_paths を報告してください")
 MAIN_POPULATION = ("main",)
 ALL_POPULATION = ("main", "subagent")
 GIT_TIMEOUT_SEC = 5
+
+
+# 注入字数を返す問いの contract が載せる、meta.reinvocation_notice_unverified の読み方
+REINVOCATION_NOTICE_READING = (
+    "真なら、同じ transcript で同じ skill を 2 回以上呼んだ呼出しが観測窓にあるのに、窓の呼出しを指す既知の文言の呼び直しの"
+    "通知が 1 件も無く、通知の文言が変わって本文に数えられた見込みがある。そのときは injected_chars を、呼び直しの通知の分"
+    "だけ多い見込みの値として読む。通知を伴わない呼び直しもあるので推定で、答えは止めない")
+
+
+def bare_skill_name(skill: str) -> str:
+    """plugin の接頭辞を外した skill の名前。"""
+    return skill.split(":")[-1].strip()
+
+
+def _same_skill(a: SkillCall, b: SkillCall) -> bool:
+    """接頭辞の違う同名の skill は別の skill。接頭辞の無い名前 (素の名前と同じ) は同じ素の名前のどの呼出しとも同じ skill。"""
+    if a.skill == b.skill:
+        return True
+    return a.bare == b.bare and (a.skill == a.bare or b.skill == b.bare)
+
+
+class SkillCall(NamedTuple):
+    """呼び直しの判定に渡す skill の呼出し 1 件。窓の前の呼出しは body_key を空にする (本文を数えない)。"""
+
+    path: str
+    skill: str
+    bare: str  # 接頭辞を外した名前 (view の lake_bare_skill の値)
+    body_key: str
+    in_window: bool
+
+
+def reinvocation_notice_unverified(calls: Iterable[SkillCall], bodies: Iterable[Mapping[str, Any]]) -> bool:
+    """meta.reinvocation_notice_unverified の値 (読み方は REINVOCATION_NOTICE_READING)。
+
+    `calls` は transcript の中の順の呼出し。接頭辞の違う同名の skill は別の skill とし、接頭辞の無い名前は同じ名前のどの
+    接頭辞の呼出しとも同じ skill とみる (slash で呼んだ接頭辞の無い名前と、Skill tool で呼んだ接頭辞つきの名前)。窓の前の呼出しを
+    渡せる問いは渡す — 2 回目以降かは transcript の呼出しの順で決まる。`bodies` は `lake_skill_injection_by_call` の行。
+    通知は窓の呼出しを指す行だけを数える — 窓の外の通知を数えると、文言が変わった直後の窓で旧い文言の通知が判定を
+    打ち消す。
+    """
+    seen: dict[str, dict[str, SkillCall]] = {}
+    keys: set[tuple[str, str]] = set()
+    repeated = False
+    for call in calls:
+        call = call._replace(skill=call.skill.strip())
+        earlier = seen.setdefault(call.path, {})
+        if call.in_window:
+            repeated = repeated or any(_same_skill(other, call) for other in earlier.values())
+            if call.body_key:
+                keys.add((call.path, call.body_key))
+        earlier.setdefault(call.skill, call)
+    notices = sum(row["notice_records"] for row in bodies if (row["path"], row["body_key"]) in keys)
+    return repeated and notices == 0
 
 
 class Stopped(Exception):
@@ -118,7 +171,8 @@ def checkout_root(cwd: str) -> dict[str, str | None]:
 def main_checkout_root(cwd: str) -> str | None:
     """`checkout_root` の root。repo が main checkout を持たなければ None で、git が答えられなければ止まる。
 
-    root を要る問いはどれもこれを呼び、止まり方を問いごとに分けない。root 無しで続けると、main checkout の下の
+    root で main checkout の下の file を名指す問いはどれもこれを呼び、止まり方を問いごとに分けない (root で分母に
+    層を足すだけの問いは、止めずに `checkout_root` の cause を meta に出す)。root 無しで続けると、main checkout の下の
     file を名指せなかった答えを、名指せた答えと見分けられない。
     """
     checkout = checkout_root(cwd)

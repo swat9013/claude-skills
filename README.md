@@ -140,7 +140,7 @@ worktree 環境や並列セッションの起動など、作業の進め方そ�
 | `retro` | コマンド | Conduct a retrospective on a coding session. |
 | `improve-codebase-architecture` | コマンド | Scan a codebase for deepening opportunities, present them as a visual HTML report, then grill through whichever one you pick. |
 | `codebase-design` | コマンド / 自動 | Shared vocabulary for designing deep modules. |
-| `statechart` | コマンド | Draw how any system moves between states, such as a product flow, a protocol, or a service, as a Mermaid statechart from a TLA+ model. |
+| `statechart` | コマンド | Check a TLA+ model or a Lean 4 proof and draw it as Mermaid. |
 <!-- /generated:skills -->
 
 ## 同梱している subagent

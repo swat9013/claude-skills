@@ -104,24 +104,16 @@ cwd が **swat-skills repo 本体** (plugin の配布元) なら停止する。�
 
 1. **install 形態の判定**: `cd "${CLAUDE_SKILL_DIR}/../.." && pwd` の出力 (本 skill の dir から `skills/<name>` を外した dir) を plugin root とする。`pwd -P` にしない — symlink を解くと、`--plugin-dir` に渡した symlink の path と entry の path がずれる。plugin root が `$HOME/.claude/plugins/cache/` の下なら marketplace install、それ以外なら in-place install (plugin root をそのまま読む形)。判定は skill script 群の列挙の起点 (「最小集合」節) と、in-place 形の entry を足すか (「path 解決」節) にだけ使う — entry の形の正本は本文の表だけで、install 形態は表のどの行を使うかを決める。plugin root 配下は**読むだけ**で書き換えない
 2. **書き先の決定**: 既定は `.claude/settings.local.json` のまま進む。依頼文に共有意図 (「チームで」「commit したい」「CI でも」「fresh worktree でも」) が読めるときだけ `.claude/settings.json` にするかを尋ねる。既定側は gitignored なので fresh worktree / fresh clone には存在しない — 共有意図はこの形でも現れる。共有側は個人スコープの許可を他者へ配ることになるので既定にしない
-3. **現状の読み取り**: cwd の `.claude/settings.json` / `.claude/settings.local.json` (両方無ければ最小集合の全体が「追加」= 新規作成。片方だけあるときも書き先でない側を読んで重複提案しない)。env 群は permissions の配列ではなく top-level の `env` object の `CLAUDE_CODE_ENABLE_TODO_TOOLS` で、実効値を cwd で下の 1 行の出力から読む。充足判定はこの 2 file だけで行い、global の `env` は判定に使わない。`~/.claude/settings.json` は衝突検知のためだけに読む — permission は **`deny` > `ask` > `allow`** かつ上位 scope が勝つ形で評価されるため、global の deny / ask に当たる entry は project 側の allow が一度も機能しない
-
-   ```bash
-   jq -cn --arg shared_text "$(if [ -e .claude/settings.json ]; then cat .claude/settings.json; else echo '{}'; fi)" --arg local_text "$(if [ -e .claude/settings.local.json ]; then cat .claude/settings.local.json; else echo '{}'; fi)" 'def settings($path; $text): ($text | try fromjson catch null) as $s | if ($s | type) == "object" and (($s | has("env") | not) or ($s.env | type) == "object") then $s else error("\($path) を settings として解釈できない") end; settings(".claude/settings.local.json"; $local_text) as $local | settings(".claude/settings.json"; $shared_text) as $shared | "CLAUDE_CODE_ENABLE_TODO_TOOLS" as $k | if ($local.env // {} | has($k)) then {from: "local", value: $local.env[$k]} elif ($shared.env // {} | has($k)) then {from: "shared", value: $shared.env[$k]} else {from: "none"} end'
-   ```
-
-   - 出力の `value` が `"1"` のときだけ入っているとする。`from` は実効値を決めている file (`local` / `shared`)、`{"from":"none"}` は 2 file とも key が無いことを示す。手順 4-4 で追加と書き換えのどちらを提案するか、実効値を決めている file が書き先かは、この 2 つで決める
-   - コマンドが失敗したら未充足と判定せず、env 群は手順 4-4 で尋ねずに手順 8 へ回す。失敗の原因は、jq が見つからないなら jq の不在、それ以外は error が挙げる file が settings として解釈できない (空・JSON でない・`env` が object でない) こと
-4. **群の確認と提案**: 「最小集合」節の 3 群 (skill script / deny / env) と「sandbox block」節の 1 群を現状と突き合わせ、中身がすべて入っている群を除いて、入れるかを AskUserQuestion (複数選択) で尋ねる。選択肢には群ごとに入れない場合の影響を書く:
+3. **現状の読み取り**: cwd の `.claude/settings.json` / `.claude/settings.local.json` (両方無ければ最小集合の全体が「追加」= 新規作成。片方だけあるときも書き先でない側を読んで重複提案しない)。`~/.claude/settings.json` は衝突検知のためだけに読む — permission は **`deny` > `ask` > `allow`** かつ上位 scope が勝つ形で評価されるため、global の deny / ask に当たる entry は project 側の allow が一度も機能しない
+4. **群の確認と提案**: 「最小集合」節の 2 群 (skill script / deny) と「sandbox block」節の 1 群を現状と突き合わせ、中身がすべて入っている群を除いて、入れるかを AskUserQuestion (複数選択) で尋ねる。選択肢には群ごとに入れない場合の影響を書く:
    - skill script: swat-skills の script を呼ぶたびに permission ask が出る
    - deny: 取り返しがつかない操作を permission 層で止める entry が無くなる
-   - env: 新しい model で todolist tool が出ず、playbook の step が UI の list に載らない (skip は最終返答にだけ残る)
    - sandbox: Bash が Claude Code 内蔵 sandbox の OS 境界なしで動く。入れる場合の前提も添える — macOS は追加不要、Linux / WSL2 は `bubblewrap` と `socat` が要り、無いまま入れると `failIfUnavailable: true` で起動に失敗する (前提の充足は setup が検査せず、ユーザーの判断に委ねる)
 
-   選ばれた群の entry のうち無いものを追加として提案する。確認は質問であって提案ではないので、idempotency の「提案ゼロ」とは別勘定。適用先の project 固有 entry と既存の `sandbox` block は保持する — 表に無いこと・選ばれなかったことは削除理由にならない。既存記述が本文の原則と矛盾するときは 現状 / 提案 / なぜ矛盾か の 3 点で**理由付きの変更提案**にする。env 群の key が在って実効値 (手順 4-3) が `"1"` でないときもこの形で、書き先 (手順 4-2) の key を `"1"` にする提案にする。書き換えるのは書き先の file だけで、書き先でない側は読むだけ。実効値を決めている値が書き先でない `.claude/settings.local.json` にあるときは、書き先に `"1"` を置いても実効値は変わらないので、同 file の値を直す作業をユーザーに残すと提案に書き、手順 8 では提案のみとして次アクションに載せる
+   選ばれた群の entry のうち無いものを追加として提案する。確認は質問であって提案ではないので、idempotency の「提案ゼロ」とは別勘定。適用先の project 固有 entry と既存の `sandbox` block は保持する — 表に無いこと・選ばれなかったことは削除理由にならない。既存記述が本文の原則と矛盾するときは 現状 / 提案 / なぜ矛盾か の 3 点で**理由付きの変更提案**にする。
 5. **アレンジ提案**: repo の実態 (使っている tracker / 言語 ecosystem / 開発フロー) を読み、「entry を足す / 足さない基準」節に照らして便利系 entry を提案する。sandbox 群が選ばれたら、依存ファイル (lock ファイル / manifest) から分かる registry の domain を `network.allowedDomains` へ足す提案もここで出す。**手順 4-4 の提案と区別して提示する** — アレンジ提案は見送っても skill は動く
-6. **承認と書き込み**: 提案ゼロなら「整合済み。提案なし」で終わる。承認された分だけ書く。既存の key 順・entry 順は保ち、追加は配列の末尾へ。env 群は書き先の `env` object の key を `"1"` にし (無ければ足し、`"1"` 以外なら書き換える。object が無ければ作る)、`env` 内のほかの key には触れない。書いた後に `jq . <file>` で構文確認する
-7. **事後確認**: 適用した allow entry のうち副作用のない read 系のものを 1 つ実際に走らせ、permission ask が消えたことを確かめる。消えないときは 上位 scope の deny / ask (評価順は 3) → entry の綴りと token 境界 (「entry を足す / 足さない基準」節の deny 項) → path 中 `*` の parse (「path 解決」節) の順で辿る。この順で消えなければ [references/troubleshooting.md](references/troubleshooting.md) の確かめ順へ進む。env 群はこの確認の対象外 — `env` は起動時にだけ読まれ、実行中のセッションでは確かめられない (再起動の案内は手順 8)
+6. **承認と書き込み**: 提案ゼロなら「整合済み。提案なし」で終わる。承認された分だけ書く。既存の key 順・entry 順は保ち、追加は配列の末尾へ。書いた後に `jq . <file>` で構文確認する
+7. **事後確認**: 適用した allow entry のうち副作用のない read 系のものを 1 つ実際に走らせ、permission ask が消えたことを確かめる。消えないときは 上位 scope の deny / ask (評価順は 3) → entry の綴りと token 境界 (「entry を足す / 足さない基準」節の deny 項) → path 中 `*` の parse (「path 解決」節) の順で辿る。この順で消えなければ [references/troubleshooting.md](references/troubleshooting.md) の確かめ順へ進む。
 
 setup は「plugin が動く最小を入れる」まで。以後の permission 改善 (実測で締める / 緩める) は、完了報告でユーザーに `/swat-skills:inventory-permissions` の実行を提案する。
 
@@ -163,7 +155,7 @@ swat-skills の hook は一括 stage (`git add -A` 等) を止めない。秘匿
 
 ### 8. 完了報告
 
-全項目を表で報告する: 項目 / 結果 (**充足** = 検査を素通り / **適用** = 提案が承認され書き込んだ / **提案のみ** = 承認待ちや見送り / **未完了** = 停止・保留 / **対象外** = 手順 2-2 で見送った repo-local の label と、手順 2-4 で見送った規約の置き場の候補と、手順 2-5 で設計 doc を置いていない・宣言しないとした設計 doc の置き場と、手順 2-6 で置かないとした auto-merge の宣言と、手順 3-2 で入れないと決めた worktree 規範と、手順 4-4 で見送った settings の群と、手順 7 で入れないと決めた secret 検査) / 次アクション。セッション内で実行されなかった委譲先も未完了として必ず載せる。手順 3-1 の E2E 検証が通らなかったときは、次アクションに「成果物は書かれているが未検証。worktree-setup の E2E 検証をやり直す」と書く — 成果物が 1 つでもあれば次回の手順 1 は充足と判定するので、この報告が失敗の残る唯一の場所になる。repo に取り込む前提の file (個人スコープの `CLAUDE.local.md` / `.claude/settings.local.json` は除く) に書いたら、書き込んだ file ごとに提案に添えた理由を次アクションに並べる — 後から入った人が setup 由来の記述を消してよいか判断できるようにするため (取り込み方は実行 project の運用に従う)。手順 4-3 のコマンドが失敗して判定できなかった env 群は未完了とし、次アクションに 4-3 で特定した原因の解消を書く。env 群を適用したら、次アクションに Claude Code の再起動を載せる (再起動するまで todolist tool は出ない)。書き先が `.claude/settings.local.json` なら、fresh worktree / fresh clone のセッションには届かないことも添える。
+全項目を表で報告する: 項目 / 結果 (**充足** = 検査を素通り / **適用** = 提案が承認され書き込んだ / **提案のみ** = 承認待ちや見送り / **未完了** = 停止・保留 / **対象外** = 手順 2-2 で見送った repo-local の label と、手順 2-4 で見送った規約の置き場の候補と、手順 2-5 で設計 doc を置いていない・宣言しないとした設計 doc の置き場と、手順 2-6 で置かないとした auto-merge の宣言と、手順 3-2 で入れないと決めた worktree 規範と、手順 4-4 で見送った settings の群と、手順 7 で入れないと決めた secret 検査) / 次アクション。セッション内で実行されなかった委譲先も未完了として必ず載せる。手順 3-1 の E2E 検証が通らなかったときは、次アクションに「成果物は書かれているが未検証。worktree-setup の E2E 検証をやり直す」と書く — 成果物が 1 つでもあれば次回の手順 1 は充足と判定するので、この報告が失敗の残る唯一の場所になる。repo に取り込む前提の file (個人スコープの `CLAUDE.local.md` / `.claude/settings.local.json` は除く) に書いたら、書き込んだ file ごとに提案に添えた理由を次アクションに並べる — 後から入った人が setup 由来の記述を消してよいか判断できるようにするため (取り込み方は実行 project の運用に従う)。
 
 ## 最小集合 (手順 4-4 で群ごとに入れるかを尋ねる)
 
@@ -173,7 +165,6 @@ swat-skills の hook は一括 stage (`git add -A` 等) を止めない。秘匿
 |---|---|---|
 | skill script | install 済み swat-skills の `skills/<name>/scripts/` 配下で、SKILL.md 本文から直接起動される script すべて。列挙の起点は手順 4-1 で決めた plugin root | swat-skills の skill が直接呼ぶ script の事前承認。書き方は「path 解決」節の 2 本立て。列挙は実行のたびに SKILL.md 本文から行い、固定の一覧を持たない |
 | deny | `Bash(rm -rf /)` `Bash(rm -rf /*)` `Bash(rm -rf ~)` `Bash(rm -rf ~/)` `Bash(rm -rf $HOME)` `Bash(git push --force:*)` `Bash(git push -f:*)` `Bash(git reset --hard:*)` および pipe-to-shell 4 形 `Bash(curl * \| sh)` `Bash(curl * \| bash)` `Bash(wget * \| sh)` `Bash(wget * \| bash)` | 取り返しがつかない操作 / 明確なセキュリティリスクの最後の砦 |
-| env | `"env": {"CLAUDE_CODE_ENABLE_TODO_TOOLS": "1"}` (固定。install 形態で分岐しない) | 入れないと、一部の model では todolist tool が出ず、playbook が step を写す先が無くなる |
 
 ## sandbox block (手順 4-4 で選ばれたときに提案する)
 

@@ -104,7 +104,7 @@ refuted: <true / false>
 説明: <1〜3 行>
 ```
 
-返答は、親が打ち直さずに mailbox の行へ写す — 打ち直すと逐語でなくなり、script が読めない形の返答を読める形に直した保存物が反証の結果に混ざる。写し方は次のとおり。
+返答は、親が打ち直さずに mailbox の行へ写す — 打ち直すと逐語でなくなり、script が読めない形の返答を読める形に直した保存物が反証の結果に混ざる。named query が返す返答は既知の形の秘密を `***` に伏せてあり、行の本文はその伏せ字のうえでの逐語になる。Agent tool の結果から伏せ字を戻すと打ち直しになり、invoke の後も消さない mailbox に秘密が残るので、戻さない。写し方は次のとおり。
 
 1. 手順 4 の始めに (候補が 0 件でも)、この invoke 用の mailbox を、`mktemp -d` で作業ツリーの外に作ったディレクトリの中に作る (`${CLAUDE_SKILL_DIR}/../mailbox/scripts/mailbox.py create <mailbox> --writer reviewer --writer refuter`)。invoke を終えても消さない — 行を読んだかを後から mailbox で確かめられるようにする
 2. refuter が返るたびに、Skill tool で `swat-skills:transcript-query` を invoke し、named query `last-reply` を問う。条件 `agent_id` には Agent tool の結果が返した agent id を、`--consumer` には `ready-for-agent-review` を渡す

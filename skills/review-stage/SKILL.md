@@ -51,6 +51,8 @@ args はどれも省略でき、順序は問わない。
 
 範囲・段階・Spec 源を確定する手順は [references/runner.md](references/runner.md) の「範囲」「段階」「Spec 源」が持ち、進行役と代行の枝だけが Read する。その手順が起動する script は `${CLAUDE_SKILL_DIR}/scripts/resolve-range.py`・`${CLAUDE_SKILL_DIR}/scripts/prepare-inputs.py` (`collect` / `rule-refs` / `prompts`)・`${CLAUDE_SKILL_DIR}/scripts/render-output.py` の 3 本 — 配布先の permission の提案は SKILL.md 本文から script を列挙するので、runner.md だけに置くと進行役が script を呼ぶたびに permission の確認で止まる。
 
+本 skill の手順は `${CLAUDE_SKILL_DIR}/scripts/merge-check.py` (`command` / `check`) を起動しない。起動するのは merge の前の確かめ ([references/merge-check.md](references/merge-check.md)) を Read した側で、上と同じ permission の理由でここに挙げる。
+
 ## 2. 観点ごとに並列で起動する
 
 呼び出し元は、「進行役の報告」の規則で起動する担い手の呼び出しをすべて 1 つの message に並べる — 呼び出しは完了するまで戻らない回があり、別の message に分けると、後の観点の開始がその完了まで遅れる。

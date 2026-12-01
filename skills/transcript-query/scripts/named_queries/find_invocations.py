@@ -9,7 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import os
 
-from named_query import NamedQuery, QueryRun, Stopped
+from named_query import REINVOCATION_NOTICE_READING, NamedQuery, QueryRun, SkillCall, Stopped, Window, bare_skill_name, reinvocation_notice_unverified
 
 ARGS_TEXT_LIMIT = 300
 CHANNELS = ("skill_tool", "command")
@@ -44,6 +44,8 @@ CONTRACT = {
         "other_invoked_name_calls": "invoked_name と呼ばれ方が違って外した呼出しの数",
         "unparsed_injection_calls": "rows の呼出しのうち、本文の record の字数を解釈できなかった呼出しの数。0 でなければ形式が"
                                       "変わっている",
+        "reinvocation_notice_unverified": "rows の file の呼出しで判定する (時刻の無い呼出しは観測窓の中に数える)。"
+                                          + REINVOCATION_NOTICE_READING,
     },
     "notes": [
         "invoked_name を渡さなければ、接頭辞を問わず同名の別 skill の呼出しも数える。渡すと matched_files・emitted_files・"
@@ -53,8 +55,10 @@ CONTRACT = {
 }
 
 
-def _bare_name(skill: str) -> str:
-    return skill.split(":")[-1].strip()
+def _in_window(window: Window, epoch: float | None) -> bool:
+    """時刻の無い呼出しは窓の中に数える (この問いの SQL が窓で絞るときと同じ倒し方)。"""
+    return epoch is None or ((window.since is None or epoch >= window.since)
+                             and (window.until is None or epoch <= window.until))
 
 
 def _limit(text: str) -> int:
@@ -91,10 +95,10 @@ UNPARSED_BODY = "本文の record の字数を解釈できない (形式が変�
 
 def _build(run: QueryRun) -> list[dict]:
     skill, invoked_name = run.params["skill"], run.params["invoked_name"].strip()
-    bare = _bare_name(skill)
+    bare = bare_skill_name(skill)
     if not bare:
         raise Stopped("bad_argument", "skill に skill の名前を渡してください")
-    if invoked_name and _bare_name(invoked_name) != bare:
+    if invoked_name and bare_skill_name(invoked_name) != bare:
         raise Stopped("bad_argument", f"invoked_name {invoked_name!r} の skill 名が skill {skill!r} と違います。"
                                       "同じ skill の呼ばれ方 (<plugin>:<skill> か <skill>) を渡してください")
     limit = _limit(run.params["limit"])
@@ -129,8 +133,16 @@ def _build(run: QueryRun) -> list[dict]:
     selected = _read_order(hits, limit)
     # 本文は読む file の分だけ引く。当たった file を全部読むと、呼出しの多い skill で時間と memory がかさむ
     paths = sorted(hit["path"] for hit in selected)
-    injected = {(row["path"], row["body_key"]): row["chars"]
-                for row in run.select("SELECT * FROM lake_skill_injection_by_call($paths)", paths=paths)} if paths else {}
+    bodies = run.select("SELECT * FROM lake_skill_injection_by_call($paths)", paths=paths) if paths else []
+    injected = {(row["path"], row["body_key"]): row["chars"] for row in bodies}
+    # 通知の判定は形式の照合なので、観測窓の中の呼出しで見る。2 回目以降かは、読む transcript の同じ素の名前の
+    # 呼出し (invoked_name に当たらない呼び方も含む) の順で決める
+    selected_paths = {hit["path"] for hit in selected}
+    targets = {id(call) for call in matched}
+    in_order = [SkillCall(call["path"], call["called_name"], call["bare_name"],
+                          call["body_key"] if id(call) in targets else "",
+                          id(call) in targets and _in_window(run.window, call["ts_epoch"]))
+                for call in calls if call["path"] in selected_paths]
     unparsed = 0
     for hit in selected:
         for call in hit["invocations"]:
@@ -151,6 +163,7 @@ def _build(run: QueryRun) -> list[dict]:
         excluded={reason: excluded.get(reason, 0) for reason in EXCLUSION_REASONS},
         other_invoked_name_calls=len(calls) - len(matched),
         unparsed_injection_calls=unparsed,
+        reinvocation_notice_unverified=reinvocation_notice_unverified(in_order, bodies),
     )
     return [{key: value for key, value in hit.items() if key != "scope"} for hit in selected]
 

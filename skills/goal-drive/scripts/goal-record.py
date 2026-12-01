@@ -29,6 +29,13 @@ goal を進めるセッション (`driver`):
 - `driver event <db> --text <文>`: 起きたことを追記する
 - `driver unread <db>`: goal を進めるセッションに宛てた行 (dashboard の答えと、対話用のセッションの知らせ) のうち、
   acknowledgement の無いものを JSON の配列で出す
+- `driver relay <db> <dashboard|dialog>:<行の番号> --mailbox <mailbox の file> --from <書き手> --to <宛先> --kind <notice|reply>
+  [--reply-to <書き手>:<番号>] [--header-file <JSON の file>]`: goal を進めるセッションに宛てた人の答えの行 (問いの番号を持つ行) の
+  本文を、別の mailbox (knowledge の mailbox の `mailbox.py` が作った file) の `--from` の書き込み先へ逐語で写し、写した行の番号を
+  出す (答えを運ぶ役が本文を打ち直さないため)。写した行の header には、`--header-file` の欄に加えて、答えの出典 `source`
+  (`goal` は記録の file の名前から拡張子を除いた goal の識別子・`question` は問いの番号・`row` は答えの行) を置く。人の答えの行で
+  ない・`--header-file` が `source` を持つ・写す先の mailbox の規則に反するときは、写さずに exit 1。同じ答えの行を `--from` の書き手が
+  同じ宛先・種類・応える先へ既に写していれば (同じ `source` の行がある)、書かずにその行の番号を出す (写した後に acknowledgement を書く前に止まっても、2 行にしない)
 - `driver ack <db> <dashboard|dialog>:<行の番号>...`: 読んだ行に acknowledgement を書く。宛てた行でない・既に付いている行は exit 1
 - `driver watch <db> [--interval <秒>]`: 起動したときに acknowledgement の無い宛てた行を 1 行ずつ出し、その後は宛てた行が
   書かれるたびに 1 行出し続ける (Monitor tool に渡す)。記録が読めなくなったら理由を 1 行出して exit 1
@@ -285,6 +292,31 @@ def unread(conn: sqlite3.Connection) -> list[dict]:
     return [_row(m) for m in mailbox.unread(conn, "driver")]
 
 
+def relay(
+    conn: sqlite3.Connection, goal: str, target: tuple[str, int], dest: Path, writer: str, recipient: str, kind: str,
+    reply_to: tuple[str, int] | None, header: dict,
+) -> str:
+    """人の答えの行の本文を別の mailbox へ逐語で写し、出典を header の `source` に置く。写した行の番号を返す。"""
+    found = [m for m in mailbox.messages(conn, writer=target[0], recipient="driver") if m["id"] == target[1]]
+    qid = _row(found[0]).get("qid") if found else None
+    if not qid:
+        raise RecordError(f"{target[0]}:{target[1]} は goal を進めるセッションに宛てた人の答えの行でない")
+    if "source" in header:
+        raise RecordError("header の source は、この操作が答えの出典を置く欄なので渡さない")
+    source = {"goal": goal, "question": qid, "row": f"{target[0]}:{target[1]}"}
+    reply_ref = f"{reply_to[0]}:{reply_to[1]}" if reply_to is not None else None
+    out = mailbox.connect_standalone(dest)
+    try:
+        with mailbox.transaction(out):
+            if writer in mailbox.writers(out):
+                for m in mailbox.messages(out, writer=writer):
+                    if (m["header"].get("source"), m["to"], m["kind"], m["reply_to"]) == (source, recipient, kind, reply_ref):
+                        return f"{writer}:{m['id']}"
+            return f"{writer}:{mailbox.post(out, writer, recipient, kind, found[0]['body'], {**header, 'source': source}, reply_to)}"
+    finally:
+        out.close()
+
+
 def driver_ack(conn: sqlite3.Connection, targets: list[tuple[str, int]]) -> None:
     mailbox.ack(conn, "driver", targets)
 
@@ -460,6 +492,15 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     s = d.add_parser("ack")
     s.add_argument("db", type=Path)
     s.add_argument("targets", nargs="+", type=_ack_target)
+    s = d.add_parser("relay")
+    s.add_argument("db", type=Path)
+    s.add_argument("target", type=_ack_target)
+    s.add_argument("--mailbox", required=True, type=Path)
+    s.add_argument("--from", dest="writer", required=True)
+    s.add_argument("--to", required=True)
+    s.add_argument("--kind", required=True, choices=("notice", "reply"))
+    s.add_argument("--reply-to", type=mailbox.message_ref)
+    s.add_argument("--header-file")
     s = d.add_parser("watch")
     s.add_argument("db", type=Path)
     s.add_argument("--interval", type=float, default=2.0)
@@ -528,6 +569,11 @@ def run(a: argparse.Namespace) -> int:
             _print_json(unread(conn))
         elif a.cmd == "ack":
             driver_ack(conn, a.targets)
+        elif a.cmd == "relay":
+            header = _read_json(a.header_file) if a.header_file else {}
+            if not isinstance(header, dict):
+                raise RecordError(f"header は JSON の object にする ({a.header_file})")
+            print(relay(conn, a.db.stem, a.target, a.mailbox, a.writer, a.to, a.kind, a.reply_to, header))
         elif a.cmd == "show":
             _print_json(summarize(conn))
         return 0

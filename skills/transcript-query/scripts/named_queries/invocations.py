@@ -26,7 +26,7 @@ from collections.abc import Callable, Collection
 from pathlib import Path
 
 from named_queries import _invocation_denominators as denominators
-from named_query import NamedQuery, QueryRun, Stopped
+from named_query import REINVOCATION_NOTICE_READING, NamedQuery, QueryRun, SkillCall, Stopped, reinvocation_notice_unverified
 
 # 総 invocation がこれ未満なら、個別の 0 件を「使われていない」と読める母数が無い
 SUFFICIENT_THRESHOLD = 30
@@ -51,15 +51,23 @@ USAGE_KEYS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "c
 IN_WINDOW = "(ts_epoch IS NULL OR ts_epoch BETWEEN $since AND $until)"
 TOOL_USES = f"""
 SELECT lake_project_dir(path) AS project_dir, path, line_seq, block_no, tool, body_key,
-       unit_id, target_path, input_excerpt,
+       unit_id, lake_bare_skill(unit_id) AS bare_unit_id, target_path, input_excerpt,
        outcome_base AS outcome, attribution_skill, session_id, ts, ts_epoch
 FROM lake_tool_outcome
 WHERE {IN_WINDOW} AND (tool IN ('Skill', 'Agent', 'Read') OR starts_with(tool, 'mcp__'))
 """
 SLASHES = f"""
 SELECT lake_project_dir(path) AS project_dir, path, line_seq, body_key, command_name,
-       session_id, ts, ts_epoch
+       lake_bare_skill(command_name) AS bare_command, session_id, ts, ts_epoch
 FROM lake_slash_invocation WHERE {IN_WINDOW}
+"""
+# 窓の前の呼出しは、窓の呼出しが 2 回目以降かを決めるためだけに引く (本文と通知は窓の呼出しの分だけを読む)
+PRIOR_SKILL_TOOL_CALLS = """
+SELECT path, unit_id, lake_bare_skill(unit_id) AS bare_unit_id FROM lake_tool_use
+WHERE ts_epoch < $since AND tool = 'Skill' AND list_contains($paths, path)
+"""
+PRIOR_SLASH_CALLS = """
+SELECT path, command_name, lake_bare_skill(command_name) AS bare_command FROM lake_slash_invocation WHERE ts_epoch < $since AND list_contains($paths, path)
 """
 USER_TEXTS = f"SELECT path, line_seq, text_blocks FROM lake_user_prompt WHERE {IN_WINDOW} AND len(text_blocks) > 0"
 TOOL_SESSIONS = f"""
@@ -98,6 +106,7 @@ class Invocation:
     channel: str = "skill_tool"  # skill の unit だけ意味を持つ
     path: str = dataclasses.field(kw_only=True)
     body_key: str = dataclasses.field(kw_only=True)  # 本文の record が親に持つ値。SKILL_BODY_CHANNELS の skill の呼出しだけが持つ
+    bare_id: str = dataclasses.field(kw_only=True, default="")  # 接頭辞を外した名前。SKILL_BODY_CHANNELS の skill の呼出しだけが持つ
 
 
 def _parse_mcp_name(name: str) -> tuple[str, str] | None:
@@ -219,7 +228,7 @@ def _collect_invocations(run: QueryRun, known_ids: set[str],
                 invocations.append(Invocation(
                     "skill", skill_id, row["session_id"], row["ts"], row["ts_epoch"], row["project_dir"],
                     f"/{row['command_name']}"[:EXCERPT_TEXT_LIMIT], "", "success", None, "command", path=path,
-                    body_key=row["body_key"]))
+                    body_key=row["body_key"], bare_id=row["bare_command"]))
         else:
             unit = _tool_unit(row, skill_of_read)
             if unit is not None:
@@ -227,7 +236,7 @@ def _collect_invocations(run: QueryRun, known_ids: set[str],
                 invocations.append(Invocation(
                     unit[0], unit[1], row["session_id"], row["ts"], row["ts_epoch"], row["project_dir"], last_prompt,
                     row["input_excerpt"], row["outcome"], row["attribution_skill"] or None, unit[2], path=path,
-                    body_key=body_key))
+                    body_key=body_key, bare_id=row["bare_unit_id"] if body_key else ""))
     return invocations
 
 
@@ -384,13 +393,35 @@ def _body_changed_at(text: str) -> tuple[dict[str, float], dict[str, str]] | Non
     return epochs, given
 
 
-def _add_injected_chars(run: QueryRun, skills: list[dict], invocations: list[Invocation]) -> None:
-    """skill の unit に、観測窓の呼出しで入った本文の注入字数の合計と、合計に入らなかった呼出しの数を足す。"""
-    calls = [invocation for invocation in invocations
-             if invocation.unit_type == "skill" and invocation.channel in SKILL_BODY_CHANNELS]
+def _skill_body_calls(invocations: list[Invocation]) -> list[Invocation]:
+    """本文の record を持つ経路の skill の呼出し。SKILL.md への Read は本文の record を持たない。"""
+    return [invocation for invocation in invocations
+            if invocation.unit_type == "skill" and invocation.channel in SKILL_BODY_CHANNELS]
+
+
+def _prior_skill_calls(run: QueryRun, calls: list[Invocation], known_ids: set[str]) -> list[SkillCall]:
+    """窓の呼出しがある transcript の、窓の前の skill の呼出し。窓が前に開いていれば無い。"""
     paths = sorted({call.path for call in calls})
-    injected = {(row["path"], row["body_key"]): row["chars"]
-                for row in run.select("SELECT * FROM lake_skill_injection_by_call($paths)", paths=paths)} if paths else {}
+    if run.window.since is None or not paths:
+        return []
+    prior = [SkillCall(row["path"], row["unit_id"], row["bare_unit_id"], "", False)
+             for row in run.select(PRIOR_SKILL_TOOL_CALLS, paths=paths)]
+    for row in run.select(PRIOR_SLASH_CALLS, paths=paths):
+        skill_id = _slash_skill_id(row["command_name"], known_ids)
+        if skill_id is not None:
+            prior.append(SkillCall(row["path"], skill_id, row["bare_command"], "", False))
+    return prior
+
+
+def _injection_rows(run: QueryRun, calls: list[Invocation]) -> list[dict]:
+    """呼出しのある transcript の、呼出しごとの本文の字数と通知の数 (`lake_skill_injection_by_call` の行)。"""
+    paths = sorted({call.path for call in calls})
+    return run.select("SELECT * FROM lake_skill_injection_by_call($paths)", paths=paths) if paths else []
+
+
+def _add_injected_chars(skills: list[dict], calls: list[Invocation], bodies: list[dict]) -> None:
+    """skill の unit に、観測窓の呼出しで入った本文の注入字数の合計と、合計に入らなかった呼出しの数を足す。"""
+    injected = {(row["path"], row["body_key"]): row["chars"] for row in bodies}
     chars: dict[str, list[int | None]] = collections.defaultdict(list)
     for call in calls:
         chars[call.unit_id].append(injected.get((call.path, call.body_key)) if call.body_key else None)
@@ -554,7 +585,8 @@ def _build(run: QueryRun) -> list[dict]:
     }
     plugins_of_tool = _bundled_tool_resolver(plugin_ids, denominators.enumerate_bundled_servers(plugins))
 
-    invocations = _collect_invocations(run, *_skill_resolver(skills))
+    known_ids, skill_of_read = _skill_resolver(skills)
+    invocations = _collect_invocations(run, known_ids, skill_of_read)
     tool_sessions = run.select(TOOL_SESSIONS)
     total = len(invocations)
     units = _aggregate_units(invocations, plugin_ids)
@@ -563,10 +595,15 @@ def _build(run: QueryRun) -> list[dict]:
     usage = _usage_section(run)
     sufficient = total >= SUFFICIENT_THRESHOLD
     rule_candidates = _rule_candidates(run, _rule_units(denoms, units, presented, sufficient, total, plugins_of_tool))
-    body = {}
+    body, body_meta = {}, {}
     if changed_at is not None:
         # 本文の record は最後に引く。先に引くと、後の問いが memory の上限を超える (実測)
-        _add_injected_chars(run, units["skill"], invocations)
+        calls = _skill_body_calls(invocations)
+        prior = _prior_skill_calls(run, calls, known_ids)
+        bodies = _injection_rows(run, calls)
+        _add_injected_chars(units["skill"], calls, bodies)
+        body_meta = {"reinvocation_notice_unverified": reinvocation_notice_unverified(
+            [*prior, *(SkillCall(call.path, call.unit_id, call.bare_id, call.body_key, True) for call in calls)], bodies)}
         body = {"body_changes": _body_changes(*changed_at, invocations)}
     return [{
         "meta": {
@@ -578,6 +615,7 @@ def _build(run: QueryRun) -> list[dict]:
             "config_dir": str(config_dir),
             "repo_root": str(repo_root),
             "unreadable_components": denominators.unreadable_components(plugins, repo_root),
+            **body_meta,
         },
         "distribution": {"total": total, "threshold": SUFFICIENT_THRESHOLD, "sufficient_for_relative_judgment": sufficient},
         "denominators": denoms,
@@ -640,6 +678,7 @@ CONTRACT = {
         "slash command の呼出しだけで、SKILL.md への Read は本文の record を持たないので数えない。"
         "injected_chars_unmeasured は、本文の record が無いか字数を解釈できず合計に入らなかった呼出しの数で、0 でなければ "
         "injected_chars はその分を欠いた下限。",
+        "meta.reinvocation_notice_unverified は body_changed_at を渡したときだけ付く。" + REINVOCATION_NOTICE_READING + "。",
         "body_changes は body_changed_at に渡した skill ごとに 1 行で、渡した時刻 (changed_at。渡した表記のまま) より後の"
         "呼出しの数 (count_after_change。3 channel の合算) を持ち、count_after_change の降順に並ぶ。窓の中に呼出しの無い "
         "skill も 0 で載る。時刻の無い呼出しは数えない。id は units の id と完全一致で照らすので、id の形が違えば 0 になる。",
