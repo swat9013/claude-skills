@@ -3,25 +3,75 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""merge の前の確かめ (references/merge-check.md) の項目 1〜6 に当たるかを判定し、JSON で stdout へ出す。
+"""merge 判定 (references/merge-check.md) の項目に当たるかを判定し、JSON で stdout へ出す。
 
-入力は、手順が tracker の CLI の出力をそのまま保存した CL の file と、cwd の repo の git の履歴だけ。
+入力は、手順が tracker の CLI の出力をそのまま保存した CL の file と、cwd の repo の git の履歴と、既定 branch の
+`docs/agents/issue-tracker.md` の「auto-merge」の節 (以下、宣言) と、merge する側が渡す検査し直しの exit code だけ。
 tracker を読み書きせず、merge もしない。項目 3 の人の答えの出典を記録から引き直す確かめは、記録が入力に
 無いので持たず、説明文に逐語で載るかの照合 (`listed_as_answered`) までを出す。
 
 サブコマンド:
 
 - `command --tracker gh|glab --number <N> --repo <CL の repo>`: check が読む CL の file を作る取得コマンドを 1 行で出す
-- `check --cl <file> --remote <remote> [--recorded-head <SHA>] [--pending-output <file>]...`:
+- `check --cl <file> --remote <remote> --purpose delegated|ready|auto-merge [--recorded-head <SHA>]
+  [--explicit-request] [--pending-output <file>]... [--human-label <label>] [--recheck-exit <N>]`:
   CL の file (gh の `pr view --json` の形か glab の `mr view --comments --output json` の形) と、これから投稿する
   保存したレビュー出力 (投稿の順に渡す) を読み、項目ごとの結果を出す。`--recorded-head` を渡したときだけ項目 6 を判定する
+- `lint --cl <file> --remote <remote> [--pending-output <file>]... [--human-label <label>]`: merge の判定でなく、PR へ載せる
+  記録の形を検査する。宣言を読まない。CL の file・巡・記録・Consider は check と同じ定義で読む。stdout に
+  `{"errors": [{"kind", "message", "evidence"}]}` を出し、errors が 1 件以上なら exit 1、0 件なら exit 0。`message` は直す側への指示。kind は次の 4 つ:
+  - `no-round`: 項目 2 に当たる
+  - `unrecorded-commit`: 全差分の巡があればその巡の、無ければ最後の巡の `reviewed:` の右側から head までの CL 自身の commit
+    のうち、target を取り込む merge commit でも、確かめる巡のどれかがレビューした範囲の commit でもないもの (項目 4 と同じ範囲) が、
+    記録に挙がっていない (evidence は {sha, subject})
+  - `stray-sha`: 記録の SHA (7 文字以上) が、`<remote>/<target>..<head>` のどの commit の接頭辞でもない
+  - `consider-without-human-judgment`: 確かめる巡に `listed_as_answered` が false の Consider の行があるのに、CL の説明文に
+    `## 人が判断すること` の見出し (段 2、fence の外) が無いか、CL に `--human-label` の label が無い (足りないものごとに 1 件)。
+    このとき CL の file が label の鍵を持たなければ exit 2
+
+`--purpose` ごとに当てる項目と出すもの:
+
+- `delegated` (人の依頼で代行する merge): 項目 1〜6。`verdict` と判定の行は出さない (項目 3 の人の答えの確かめと項目 11 は merge する側が持つ)
+- `ready` (ready にするときの判定): 宣言の `auto-merge を入れるか` が `観測だけ` か `入れる` のときだけ、項目 2〜5・7・8・10 を当て、
+  `verdict` (`pass` / `人へ返す`)・`hits` (当たった項目の名前)・`line` (レビュー出力に書き足す判定の行) を出す。
+  宣言が無いか `入れない` なら項目を当てず、`verdict` と `line` を null で出す
+- `auto-merge`: 宣言が `入れる` で、CL の target が既定 branch で、CL のコメントと渡した出力のうち投稿の印を持つ出力の最後の判定の行が `人へ返す` でないときだけ、項目 1〜10 を当て (`--recorded-head` 必須)、
+  `verdict`・`hits` と、merge してよいかの `merge` を出す。それ以外は項目を当てず、`merge` を false、
+  `stop` に理由を出す
+
+`ready` と `auto-merge` は `mode` (宣言の値。宣言が無ければ `入れない`) と `declaration` (宣言から読んだ値) も出す。宣言を読めない
+(既定 branch を引けない・値が読めない) ときは、stderr の 1 行目を `宣言を読めない:` で始めて exit 2 で止まる — 手順はこの頭で、
+宣言の値を知らないまま判定の行を書くかを分ける。
+`ready` と `auto-merge` の `verdict` は、当てた項目のどれにも当たらなければ `pass`。
+`auto-merge` が読む判定の行は、改名の前の綴り (`merge の前の確かめの判定: 問い直す`) も `人へ返す` として読む。
 
 CL の file の鍵 (gh / glab): draft は `isDraft` / `draft`、head は `headRefOid` / `sha`、target は
 `baseRefName` / `target_branch`、コメントは `comments[]` / `Notes[]` (glab は `system` が false のものだけ) の
-`body` と `createdAt` / `created_at`、説明文は `body` / `description`。
+`body` と `createdAt` / `created_at`、説明文は `body` / `description`、label は `labels[].name` / `labels[]`。
 
 投稿の印は、本 skill の SKILL.md の「観点が走った巡の印」の段落とその前後の template から実行のたびに読む
 (写しを持たない)。段落か template を読めなければ exit 2 で止まる。
+
+既定 branch は `refs/remotes/<remote>/HEAD` が指す branch。宣言は既定 branch の版 (`<remote>/<既定 branch>` の file) から読み、
+CL の tree からは読まない。宣言の読み方: 見出しの語が `auto-merge` の見出し (大文字小文字と階層を問わない) から、次の同じ階層
+以上の見出しの直前までを節とし、太字の見出し語で始まる箇条 (`- **<見出し語>**: <値>`) の値を読む。`auto-merge を入れるか` は
+`入れない`・`観測だけ`・`入れる` のどれか (箇条が無ければ `入れない`)。path を挙げる箇条 (`保護 path に足す path`・
+`repo の外へ出る変更の path`) の値は、その箇条の子の箇条に 1 つずつ並ぶ path (backtick を除く)。`検査し直すコマンド` の値は
+同じ行の code span の中身。読める形は次の 2 つの規則で決め、外れれば読めないとする。
+見出し語の行の規則: 節の行 (fence の外) のうち、行頭の字下げと印 (見出しの `#`・引用の `>`・表の `|`・箇条の印・強調の `*` と `_`・
+code span の backtick) を除くと見出し語が来て、次のどれかに当たる行は、見出し語の箇条 (`- **<見出し語>**: <値>`) でなければ読めない
+(見出し語の後に文が続く散文と、文の途中で見出し語に触れる行は当たらない):
+見出し語の直後 (強調・code span の印を除く) が `:`・`：`・表の `|` か、行頭に見出し・引用・表・箇条の印があるか見出し語が太字なら
+行末 (印も太字も無い行末は、散文の折り返しとして読む) / 行頭の印に太字の印 (`**`・`__`) を含み、太字の中身 (code span の印を除く) が
+見出し語で始まって見出し語そのものでない (太字の中に注記を足した行。`:` の後ろによらない) / 行頭の印に太字の印を含み、`:` か `：` で
+終わる (太字の後に注記を足した行)。
+同じ見出し語を 2 度書いても読めない。
+path の並びの規則: path を挙げる見出し語の行の次から、次の見出し語の箇条か字下げの無い促しの箇条か節の終わりまでの行
+(字下げの無い、見出し語でない太字の箇条 `- **<語>**: …` は読まずに飛ばし、範囲を切らない) は、空行のほかは、どれも字下げした箇条で code span 1 つの path を持つ行でなければ読めない
+(code span が無いか 2 つ以上あるか、path が空白を含む行・段落・見出し・fence・字下げの無い箇条・印の無い字下げ行を含む。
+字下げした促し風の箇条も path の行として読む)。path を挙げる見出し語の行に値を書いても読めない。
+path の並びの外の fence の中の行は例示として読まない。path は repo root 相対で (先頭が `/`・`./`・`../` なら読めないとする)、末尾が `/` ならその下の path 全部に、`*` を含めば `*` が `/` をまたいで何文字にも当たる
+(`*` のほかの文字は文字どおり。両方を持てば `*` を展開した先の下の全部)。それ以外は同じ path にだけ当たる。
 
 語と項目の定義 (GitHub・GitLab のほかの tracker では、手順がこの定義を CL の状態と git の履歴に手で当てる):
 
@@ -30,34 +80,48 @@ CL の file の鍵 (gh / glab): draft は `isDraft` / `draft`、head は `headRe
   確かめる巡は全差分の巡から最後の巡まで (全差分の巡が無ければ全部の巡)
 - CL 自身の commit: `<remote>/<target>` に含まれない commit。target を取り込む merge commit は、親が 2 つ以上で、
   どれかの親が `<remote>/<target>` に含まれる commit (conflict の解消の中身は読まない)
+- CL 自身の変更の path: `git diff --name-only --no-renames <remote>/<target>...<head>` の path (改名元の path も数える)
 - 記録: 最後の巡の、行頭 (見出し・箇条・引用の印を除いて読む) が「レビュー後に修正 (未レビュー)」の行
   (文言の前後の強調の印 `*`・`_` を除いて、その文言だけか、その後に `:` か `：` が続く行。文言の途中の印は除かない) から後ろと、最後の巡より後のコメントのうち同じ行を持つもののその行から後ろ。記録に挙がった commit は、記録の中の
   SHA (7 文字以上の短縮形を含む) で指したものか、記録の 1 行と件名が、どちらも箇条の印・backtick・SHA を除いて一致する (行は件名に「 — 」で説明を続けてもよい) もので、
   除いた後の件名を持つ commit が範囲の中に 1 本だけで、その行が指す件名も 1 つだけのもの
-- 項目 1: CL が draft
-- 項目 2: 巡が無いか、最後の巡の `reviewed:` 行の 2 つの SHA が commit に解決しない
-- 項目 3: 確かめる巡のどれかの `### Consider` 節 (次の `#` が 3 個以下の見出しまで。fence の中の行は見出しに数えず、fence は
+- 項目 1 (ready でない): CL が draft
+- 項目 2 (レビュー出力が無いか読めない): 巡が無いか、最後の巡の `reviewed:` 行の 2 つの SHA が commit に解決しない
+- 項目 3 (Consider がある): 確かめる巡のどれかの `### Consider` 節 (次の `#` が 3 個以下の見出しか記録の行の手前まで。fence の中の行は見出しにも記録の行にも数えず、fence は
   開いた記号と同じ記号で同じ長さ以上の行で閉じる。info string に backtick を含む backtick の行は fence を開かない) に
   「該当なし」以外の行がある。行ごとに、CL の説明文の `### 人が答えた件` 節のどれかの行 (箇条・番号の印を除く) が
-  その行 (箇条の印を除く) と同じか、その行に空白で続けたものか (`listed_as_answered`) を添える
-- 項目 4: 全差分の巡の右側から head までの CL 自身の commit のうち、確かめる巡の範囲にも入らず、target を取り込む
+  その行 (箇条の印を除く) と同じか、その行に空白で続けたものか (`listed_as_answered`) を添える。`ready` と `auto-merge` の
+  判定では `listed_as_answered` の行も当たる (答えは Consider に答えただけで、merge すると人が決めたことを示さない)
+- 項目 4 (レビューした範囲の外の commit): 全差分の巡の右側から head までの CL 自身の commit のうち、確かめる巡の範囲にも入らず、target を取り込む
   merge commit でもないものが、記録に挙がっていないか、挙がっていても変更 file に拡張子 `.md` でないものを含むか、
   `.md` の frontmatter (先頭の `---` から次の `---` まで。実行時に読まれる設定。閉じが無ければ file 全体、symlink なら
-  向き先、submodule なら指す commit。byte のまま比べる) を変える。
+  向き先、submodule なら指す commit。byte のまま比べる) を変える。`delegated` に `--explicit-request` を付けたときは、記録に挙がった commit は
+  変更 file によらず当たらない (人がその CL の merge を言葉で頼んでいる)。
   全差分の巡が無ければ判定しない (null)
-- 項目 5: 全差分の巡が無い。`reviewed:` の SHA が commit に解決しない巡は、どの項目の範囲にも数えず `unresolved_rounds` に出し、
+- 項目 5 (target との分岐点がずれている): 全差分の巡が無い。`reviewed:` の SHA が commit に解決しない巡は、どの項目の範囲にも数えず `unresolved_rounds` に出し、
   項目 5 に当たるときはその根拠にも足す
-- 項目 6: 控えた head から今の head までの CL 自身の commit に、target を取り込む merge commit でないものがある。
+- 項目 6 (依頼の後に増えた差分): 控えた head から今の head までの CL 自身の commit に、target を取り込む merge commit でないものがある。
   無ければ控えを今の head へ更新する
+- 項目 7 (保護 path に触れる): CL 自身の変更の path が、宣言の `保護 path に足す path` の path か、宣言を持つ file
+  (`docs/agents/issue-tracker.md`。宣言では外せない) に当たる
+- 項目 8 (repo の外へ出る変更を含む): CL 自身の変更の path が、宣言の `repo の外へ出る変更の path` の path に当たる
+- 項目 9 (検査し直しが通らない): 宣言の `検査し直すコマンド` が無いか `<root>` を含まないか、`--recheck-exit` が渡されないか 0 でない
+- 項目 10 (人が判断する件が残る): CL に `--human-label` (既定 `ready-for-human`) の label が付いている
 
 invariant (破ると exit 非 0 にするか、項目に当てる条件。項目の基準は上の定義が持つ):
 
 1. 投稿の印を SKILL.md から読めなければ exit 2 (記憶の書式で判定しない)
 2. CL の head か `<remote>/<target>` が cwd の repo で commit に解決しないか、記録に挙がった commit の親が commit object の
-   parent の行と違えば (shallow clone の境界・info/grafts) exit 2 (fetch の漏れを当たらないと読まない。本物の root commit は親なしと読む)
+   parent の行と違えば (shallow clone の境界・info/grafts。記録に挙がった commit の変更 file を読む、`--explicit-request` の無い `delegated` と `ready` と `auto-merge` で) exit 2 (fetch の漏れを当たらないと読まない。本物の root commit は親なしと読む)
 3. 項目 5 は上の定義の「項目 5」で当てる
-4. 項目 4 は上の定義の「項目 4」で当て、記録に挙がった commit も定義を満たさなければ当てる
+4. 項目 4 は上の定義の「項目 4」で当て、`--explicit-request` を付けた `delegated` のほかでは、記録に挙がった commit も定義を満たさなければ当てる。
+   `--explicit-request` を `delegated` のほかの `--purpose` に付けるか、`--recorded-head` なしで付けたら exit 2
+   (依頼の後に増えた commit を項目 6 が当てられないまま、記録に挙がった commit を通さない)
 5. 項目 4 と 6 は target を取り込む merge commit を数えない
+6. `ready` と `auto-merge` で、`refs/remotes/<remote>/HEAD` が無いか指す先が commit に解決しないか、宣言の file を tree から読めないか、宣言の `auto-merge を入れるか` の値が
+   3 つのどれでもないか、path の値が上の読み方で読めなければ exit 2 (読めない宣言を `入れない` と読まない)。判定を当てるときに CL の file が
+   label の鍵を持たなくても exit 2
+7. `auto-merge` で `--recorded-head` が無ければ exit 2 (控えの無い head を merge へ進めない)
 """
 
 from __future__ import annotations
@@ -85,6 +149,50 @@ LEAD_MARKS = re.compile(r"^[\s#>*+-]*")
 RECORD_LINE = re.compile(r"[*_]*\s*" + re.escape(RECORD_HEADING) + r"\s*[*_]*\s*(?:[:：]|$)")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 HEADING = re.compile(r"^(#{1,6})\s+(\S.*)$")
+
+DECLARATION_FILE = "docs/agents/issue-tracker.md"  # 宣言を持つ file。宣言では保護 path から外せない
+DECLARATION_HEADING = "auto-merge"
+KEY_MODE = "auto-merge を入れるか"
+KEY_PROTECTED = "保護 path に足す path"
+KEY_EXTERNAL = "repo の外へ出る変更の path"
+KEY_RECHECK = "検査し直すコマンド"
+DECL_KEYS = (KEY_MODE, KEY_PROTECTED, KEY_EXTERNAL, KEY_RECHECK)
+PATH_KEYS = (KEY_PROTECTED, KEY_EXTERNAL)  # 値を子の箇条に挙げる見出し語
+LIST_MARK = r"(?:[-*+]|\d+[.)])"  # 宣言の箇条の印 (記号か番号)
+PROMPT_PREFIX = "`検査し直すコマンド` が読む path"  # plugin が文面を固定する促しの箇条の頭
+MODES = ("入れない", "観測だけ", "入れる")
+DEFAULT_MODE = "入れない"
+DEFAULT_HUMAN_LABEL = "ready-for-human"
+DECLARATION_UNREADABLE = "宣言を読めない:"  # 手順が stderr の頭で読む
+ITEM_NAMES = {
+    1: "ready でない",
+    2: "レビュー出力が無いか読めない",
+    3: "Consider がある",
+    4: "レビューした範囲の外の commit",
+    5: "target との分岐点がずれている",
+    6: "依頼の後に増えた差分",
+    7: "保護 path に触れる",
+    8: "repo の外へ出る変更を含む",
+    9: "検査し直しが通らない",
+    10: "人が判断する件が残る",
+}
+VERDICT_PREFIX = "merge 判定: "
+RETURN = "人へ返す"
+# 改名の前に投稿された判定の行の綴り。改名の前に ready にした open の CL に残るので読む。
+# 改名の CL の merge より前に ready にした open の CL が無くなったら外す。
+# 外すときは references/merge-check.md の「判定の行の読み方」の旧い綴りと、本 script のテスト (scripts/tests/test_merge_check.py) の旧い綴りの場合も同じ変更で外す。
+# 同じ綴りを scripts/merge-verdict-count.py も読む (外す条件は別で、同 script のコメントが持つ)
+OLD_VERDICT_PREFIX = "merge の前の確かめの判定: "
+OLD_RETURN = "問い直す"
+READY_ITEMS = (2, 3, 4, 5, 7, 8, 10)
+AUTO_MERGE_ITEMS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+DECL_KEY_LINE = re.compile(r"^[-*+]\s+\*\*(.+?)\*\*\s*[:：]\s*(.*)$")
+DECL_CHILD_LINE = re.compile(rf"^\s+{LIST_MARK}\s+(.*)$")
+CODE_SPAN = re.compile(r"`([^`]+)`")
+DECL_LINE_MARKS = re.compile(r"^(?:[\s#>|*_`+-]|\d+[.)])+")  # 行頭の字下げと印 (見出し・引用・表・箇条・強調・code span)
+DECL_KEY_END = re.compile(r"^[\s*_`]*(?:[:：|]|$)")  # 見出し語の直後 (強調・code span の印を除く) が行末か : ： | で終わる
+DECL_KEY_SEP = re.compile(r"^[\s*_`]*[:：|]")  # 見出し語の直後 (強調・code span の印を除く) が : ： |
+DECL_BLOCK_MARK = re.compile(rf"^\s*(?:[#>|]|{LIST_MARK}\s)")  # 行頭の見出し・引用・表・箇条の印
 
 
 class Fatal(Exception):
@@ -175,6 +283,7 @@ class Cl:
     target: str
     body: str
     comments: list[str]  # 投稿の古い順
+    labels: list[str] | None = None  # CL の file が label の鍵を持たなければ None
 
 
 def read_cl(path: str) -> Cl:
@@ -188,8 +297,9 @@ def read_cl(path: str) -> Cl:
         if missing:
             raise Fatal(f"{path}: gh の形の鍵が無い: {', '.join(missing)} (command が出すコマンドで取り直す)")
         notes = sorted(data["comments"] or [], key=lambda c: c.get("createdAt") or "")
+        labels = [lb.get("name") or "" for lb in data["labels"] or []] if "labels" in data else None
         return Cl(bool(data["isDraft"]), data["headRefOid"], data["baseRefName"], data["body"] or "",
-                  [c.get("body") or "" for c in notes])
+                  [c.get("body") or "" for c in notes], labels)
     if "sha" in data and "iid" in data:
         keys = ("draft", "sha", "target_branch", "description", "Notes")
         missing = [k for k in keys if k not in data]
@@ -197,8 +307,9 @@ def read_cl(path: str) -> Cl:
             raise Fatal(f"{path}: glab の形の鍵が無い: {', '.join(missing)} (command が出すコマンドで取り直す)")
         notes = [n for n in (data["Notes"] or []) if not n.get("system")]
         notes.sort(key=lambda n: n.get("created_at") or "")
+        labels = list(data["labels"] or []) if "labels" in data else None
         return Cl(bool(data["draft"]), data["sha"], data["target_branch"], data["description"] or "",
-                  [n.get("body") or "" for n in notes])
+                  [n.get("body") or "" for n in notes], labels)
     raise Fatal(f"{path}: gh (headRefOid) の形でも glab (iid と sha) の形でもない")
 
 
@@ -337,28 +448,41 @@ class Result:
         self.items.append({"number": number, "hit": hit, "evidence": evidence, **extra})
 
 
-def _headings(text: str) -> list[tuple[int, int, str]]:
-    """(行番号, 段, 見出しの文) の list。fence の中の行は見出しに数えない。"""
-    found, fence = [], None  # 開いている fence の記号の並び (```` や ~~~~ を含む)
-    for i, line in enumerate(text.splitlines()):
-        f = FENCE.match(line)
+def _unfenced(lines: list[str]) -> list[tuple[int, str]]:
+    """fence の行と fence の中の行を除いた (行番号, 行) の list。箇条の中で深く字下げした fence も開き、
+    閉じるのは開いた fence の字下げから 3 字までの記号だけにする (CommonMark で、深い字下げの記号は外の fence を閉じない)。"""
+    kept, fence, depth = [], None, 0  # 開いている fence の記号の並び (```` や ~~~~ を含む) と、その字下げ
+    for i, line in enumerate(lines):
+        indent = len(line) - len(line.lstrip(" "))
+        f = FENCE.match(line.lstrip())
         if f:
             mark = f.group(1)
             if fence is None:
                 if mark[0] == "`" and "`" in f.group(2):
+                    kept.append((i, line))
                     continue  # info string に backtick を含む行は fence を開かない (CommonMark)
-                fence = mark
-            elif mark[0] == fence[0] and len(mark) >= len(fence) and not f.group(2).strip():
+                fence, depth = mark, indent
+                continue
+            if mark[0] == fence[0] and len(mark) >= len(fence) and not f.group(2).strip() and indent <= depth + 3:
                 fence = None
             continue
+        if fence is None:
+            kept.append((i, line))
+    return kept
+
+
+def _headings(text: str) -> list[tuple[int, int, str]]:
+    """(行番号, 段, 見出しの文) の list。fence の中の行は見出しに数えない。"""
+    found = []
+    for i, line in _unfenced(text.splitlines()):
         m = HEADING.match(line)
-        if m and fence is None:
+        if m:
             found.append((i, len(m.group(1)), m.group(2).strip()))
     return found
 
 
 def _section_lines(text: str, title: str) -> list[tuple[str | None, str]]:
-    """`### <title>` 節の行を (囲む ## 見出し, 行) で返す。節は次の `#` が 3 個以下の見出しで閉じる (`####` 以下の小見出しの下の行も節に数え、当たる側に倒す)。"""
+    """`### <title>` 節の行を (囲む ## 見出し, 行) で返す。節は次の `#` が 3 個以下の見出しか、fence の外の記録の行 (見出し・箇条・引用の印を除いて文言で始まる行) で閉じる (`####` 以下の小見出しの下の行も節に数え、当たる側に倒す)。"""
     lines = text.splitlines()
     heads = _headings(text)
     found = []
@@ -367,6 +491,7 @@ def _section_lines(text: str, title: str) -> list[tuple[str | None, str]]:
             continue
         parent = next((n for j, lv, n in reversed(heads[:k]) if lv <= 2), None)
         end = next((j for j, lv, _ in heads[k + 1:] if lv <= 3), len(lines))
+        end = next((j for j, line in _unfenced(lines) if i < j < end and _is_record_line(line)), end)
         found += [(parent, line) for line in lines[i + 1:end]]
     return found
 
@@ -382,11 +507,16 @@ def _consider_lines(text: str, answered: list[str]) -> list[dict]:
     return found
 
 
+def _is_record_line(line: str) -> bool:
+    """見出し・箇条・引用の印を除いて記録の文言で始まる行か。"""
+    return bool(RECORD_LINE.match(LEAD_MARKS.sub("", line).rstrip()))
+
+
 def _record_lines(text: str) -> list[str] | None:
     """行頭が記録の見出しの行から後ろの行。無ければ None。"""
     lines = text.splitlines()
     for i, line in enumerate(lines):
-        if RECORD_LINE.match(LEAD_MARKS.sub("", line).rstrip()):
+        if _is_record_line(line):
             return lines[i:]
     return None
 
@@ -427,7 +557,40 @@ def _named_in_record(shas: list[str], record: list[str]) -> set[str]:
     return named
 
 
-def check(cl: Cl, remote: str, recorded_head: str | None, pending: list[str], marker: Marker) -> dict:
+@dataclass
+class Rounds:
+    """CL の file と保存した出力から読んだ巡と、その範囲 (語の定義は module docstring)。"""
+    target: str  # `<remote>/<target>`
+    head: str  # 解決した full SHA
+    texts: list[tuple[str, str]]  # (出所, 本文)。CL のコメントの後に渡した出力
+    rounds: list[Round]
+    full: int | None  # 全差分の巡の添字
+    checked: list[int]  # 確かめる巡の添字
+    unresolved: list[str]
+
+    def reviewed_shas(self) -> set[str]:
+        """確かめる巡のどれかがレビューした範囲の commit。"""
+        shas: set[str] = set()
+        for i in self.checked:
+            if self.rounds[i].reviewed:
+                left, right = self.rounds[i].reviewed
+                shas.update(_rev_list(f"{left}..{right}"))
+        return shas
+
+    def unreviewed_own(self, start: str) -> list[str]:
+        """start から head までの、レビューしていない CL 自身の commit (target に含まれず、target を取り込む merge commit
+        でなく、確かめる巡のどれかがレビューした範囲にも入らないもの)。"""
+        reviewed = self.reviewed_shas()
+        return [s for s in _rev_list(f"{start}..{self.head}", f"^{self.target}")
+                if s not in reviewed and not _is_target_merge(s, self.target)]
+
+    def considers(self, body: str) -> list[dict]:
+        answered = [BULLET.sub("", line.strip()) for _, line in _section_lines(body, ANSWERED_TITLE)]
+        return [{"round": self.rounds[i].source, **c} for i in self.checked
+                for c in _consider_lines(self.rounds[i].text, answered)]
+
+
+def read_rounds(cl: Cl, remote: str, pending: list[str], marker: Marker) -> Rounds:
     target = f"{remote}/{cl.target}"
     if _commit(target) is None:
         raise Fatal(f"{target} が commit に解決しない (remote を fetch したか確かめる)")
@@ -452,27 +615,37 @@ def check(cl: Cl, remote: str, recorded_head: str | None, pending: list[str], ma
                 r.unresolved = "..".join(pair)
     unresolved = [f"{r.source} の reviewed: {r.unresolved} が commit に解決しない" for r in rounds if r.unresolved]
 
-    res = Result()
-    res.add(1, cl.draft, ["draft"] if cl.draft else [])
-
-    if not rounds:
-        res.add(2, True, ["投稿の印を持つ巡が無い"])
-    elif rounds[-1].reviewed is None:
-        res.add(2, True, [f"最後の巡 ({rounds[-1].source}) の reviewed: 行から 2 つの commit を読めない"])
-    else:
-        res.add(2, False, [])
-
     full = None
     for i in range(len(rounds) - 1, -1, -1):
         if rounds[i].reviewed and _is_ancestor(rounds[i].reviewed[0], target):
             full = i
             break
     checked = list(range(full, len(rounds))) if full is not None else list(range(len(rounds)))
+    return Rounds(target, head, texts, rounds, full, checked, unresolved)
 
-    answered = [BULLET.sub("", line.strip()) for _, line in _section_lines(cl.body, ANSWERED_TITLE)]
-    considers = [
-        {"round": rounds[i].source, **c} for i in checked for c in _consider_lines(rounds[i].text, answered)
-    ]
+
+def _no_round(rounds: list[Round]) -> list[str]:
+    """項目 2 の根拠。当たらなければ空。"""
+    if not rounds:
+        return ["投稿の印を持つ巡が無い"]
+    if rounds[-1].reviewed is None:
+        return [f"最後の巡 ({rounds[-1].source}) の reviewed: 行から 2 つの commit を読めない"]
+    return []
+
+
+def check(cl: Cl, remote: str, recorded_head: str | None, pending: list[str], marker: Marker,
+          *, recorded_passes: bool) -> dict:
+    rs = read_rounds(cl, remote, pending, marker)
+    target, head, texts, rounds, full, checked, unresolved = (
+        rs.target, rs.head, rs.texts, rs.rounds, rs.full, rs.checked, rs.unresolved)
+
+    res = Result()
+    res.add(1, cl.draft, ["draft"] if cl.draft else [])
+
+    no_round = _no_round(rounds)
+    res.add(2, bool(no_round), no_round)
+
+    considers = rs.considers(cl.body)
     res.add(3, bool(considers), considers)
 
     if full is None:
@@ -480,20 +653,14 @@ def check(cl: Cl, remote: str, recorded_head: str | None, pending: list[str], ma
         reason = "投稿の印を持つ巡が無い" if not rounds else f"reviewed: の左側が {target} に含まれる巡が無い"
         res.add(5, True, [reason, *unresolved])
     else:
-        reviewed_shas: set[str] = set()
-        for i in checked:
-            if rounds[i].reviewed:
-                left, right = rounds[i].reviewed
-                reviewed_shas.update(_rev_list(f"{left}..{right}"))
-        outside = [
-            s for s in _rev_list(f"{rounds[full].reviewed[1]}..{head}", f"^{target}")
-            if s not in reviewed_shas and not _is_target_merge(s, target)
-        ]
+        outside = rs.unreviewed_own(rounds[full].reviewed[1])
         named = _named_in_record(outside, _record(rounds, texts))
         hits = []
         for s in outside:
             if s not in named:
                 hits.append({**_commit_ref(s), "reason": "記録に挙がっていない"})
+                continue
+            if recorded_passes:  # 人が merge を明示に頼んだ CL では、記録に挙がった修正の中身を問わない
                 continue
             parent = _first_parent(s)  # 変更 file より先に引く (shallow の境界を tree 全体の変更と読まない)
             files = _files(s, parent)
@@ -530,12 +697,273 @@ def check(cl: Cl, remote: str, recorded_head: str | None, pending: list[str], ma
     return out
 
 
+# --- 記録の形の検査 (lint) ---------------------------------------------------------
+
+
+JUDGMENT_HEADING = "人が判断すること"
+
+
+def lint(cl_path: str, remote: str, pending: list[str], human_label: str) -> list[dict]:
+    """PR へ載せる記録の形を検査し、直す側への指示を持つ error の list を返す。宣言は読まない。"""
+    cl = read_cl(cl_path)
+    rs = read_rounds(cl, remote, pending, read_marker(SKILL_MD))
+    errors: list[dict] = []
+
+    no_round = _no_round(rs.rounds)
+    if no_round:
+        errors.append({"kind": "no-round", "evidence": no_round, "message":
+                       "投稿の印を持つレビュー出力が無いか、最後の巡の reviewed: 行が commit に解決しない。"
+                       "review-stage の出力を注記行まで逐語で保存した file を --pending-output で渡す"})
+    if rs.rounds:
+        record = _record(rs.rounds, rs.texts)
+        start = rs.rounds[rs.full if rs.full is not None else -1].reviewed
+        if start:
+            after = rs.unreviewed_own(start[1])
+            named = _named_in_record(after, record)
+            missing = [_commit_ref(s) for s in after if s not in named]
+            if missing:
+                errors.append({"kind": "unrecorded-commit", "evidence": missing, "message":
+                               "どの巡もレビューしていない commit が記録に挙がっていない。最後の巡の file の末尾 (投稿済みなら新しいコメント) に"
+                               f"「{RECORD_HEADING}」の行を置き、commit を 1 本ずつ SHA と件名で挙げる"})
+        own = _rev_list(f"{rs.target}..{rs.head}")
+        tokens = sorted({t for line in record for t in SHA_TOKEN.findall(line)})
+        stray = [t for t in tokens if not any(s.startswith(t) for s in own)]
+        if stray:
+            errors.append({"kind": "stray-sha", "evidence": stray,
+                           "message": "記録の SHA が CL の commit に無い。記録を CL の commit の SHA に直す"})
+
+    open_considers = [c for c in rs.considers(cl.body) if not c["listed_as_answered"]]
+    if open_considers:
+        if not any(level == 2 and name == JUDGMENT_HEADING for _, level, name in _headings(cl.body)):
+            errors.append({"kind": "consider-without-human-judgment", "evidence": open_considers, "message":
+                           f"答えのない Consider が残るのに、説明文の先頭に「## {JUDGMENT_HEADING}」の節が無い。"
+                           "件を番号つきで挙げる (指摘・選択肢・推奨・人に委ねる理由)"})
+        if cl.labels is None:
+            raise Fatal("CL の file に label の鍵が無い (command が出すコマンドで取り直す)")
+        if human_label not in cl.labels:
+            errors.append({"kind": "consider-without-human-judgment", "evidence": open_considers, "message":
+                           f"答えのない Consider が残るのに、CL に label {human_label} が無い。付けてから CL の file を取り直す"})
+    return errors
+
+
+# --- 宣言と判定 -----------------------------------------------------------------
+
+
+@dataclass
+class Declaration:
+    mode: str = DEFAULT_MODE
+    protected: list[str] = field(default_factory=list)
+    external: list[str] = field(default_factory=list)
+    recheck_command: str = ""
+    found: bool = False  # 節があったか
+
+    def as_dict(self) -> dict:
+        return {"found": self.found, "mode": self.mode, "protected": self.protected, "external": self.external,
+                "recheck_command": self.recheck_command}
+
+
+def default_branch(remote: str) -> str:
+    """`refs/remotes/<remote>/HEAD` が指す branch の名前 (remote の接頭辞を除く)。"""
+    proc = _git("symbolic-ref", "--quiet", "--short", f"refs/remotes/{remote}/HEAD")
+    ref = proc.stdout.strip()
+    if proc.returncode != 0 or not ref.startswith(f"{remote}/") or _commit(ref) is None:
+        raise Fatal(f"{DECLARATION_UNREADABLE} refs/remotes/{remote}/HEAD が既定 branch の commit を指さない"
+                    f" (git remote set-head {remote} --auto で張り直す)")
+    return ref[len(remote) + 1:]
+
+
+def parse_declaration(text: str) -> Declaration:
+    lines = text.splitlines()
+    heads = _headings(text)
+    start = next(((i, lv) for i, lv, name in heads if name.strip().lower() == DECLARATION_HEADING), None)
+    if start is None:
+        return Declaration()
+    at, level = start
+    end = next((i for i, lv, _ in heads if i > at and lv <= level), len(lines))
+    decl = Declaration(found=True)
+    values: dict[str, tuple[str, list[str]]] = {}
+    key = None
+    body = lines[at + 1:end]
+    unfenced = dict(_unfenced(body))
+    for i, line in enumerate(body):
+        if i not in unfenced:
+            if key in PATH_KEYS:  # path の並びの中の fence は読めない
+                raise Fatal(f"{DECLARATION_UNREADABLE} {key} の下に fence を書いている (path は字下げした箇条に書く)")
+            continue  # path の並びの外の fence は例示として読まない
+        m = DECL_KEY_LINE.match(line)
+        if m and m.group(1).strip() in DECL_KEYS:
+            key = m.group(1).strip()
+            if key in values:
+                raise Fatal(f"{DECLARATION_UNREADABLE} 見出し語 {key} が節の中に 2 度ある")
+            values[key] = (m.group(2).strip(), [])
+            if key in PATH_KEYS and values[key][0]:
+                raise Fatal(f"{DECLARATION_UNREADABLE} {key} の値を同じ行に書いている (子の箇条に 1 つずつ書く)")
+            continue
+        if re.match(rf"^{LIST_MARK}\s+{re.escape(PROMPT_PREFIX)}", line):
+            key = None  # 字下げの無い促しの箇条で path の並びが切れる
+            continue
+        # 見出し語の行の規則 (見出し語の箇条の形でなければ読めない。見出し語の後に文が続く散文は当たらない):
+        # 印を除くと見出し語が来て、直後が : ： | の行 (行頭に見出し・引用・表・箇条の印があるか見出し語が太字なら行末も)、
+        # 太字の中身が見出し語で始まって見出し語そのものでない行、太字の見出し語で始まって : か ： で終わる行
+        marks = DECL_LINE_MARKS.match(line)
+        rest = line[marks.end():] if marks else line
+        if rest.startswith(DECL_KEYS):
+            word = next(k for k in DECL_KEYS if rest.startswith(k))
+            after = rest[len(word):]
+            bold = marks is not None and ("**" in marks.group(0) or "__" in marks.group(0))
+            inner = re.split(r"\*\*|__", rest, maxsplit=1)[0].replace("`", "").rstrip() if bold else word
+            end = DECL_KEY_END if bold or DECL_BLOCK_MARK.match(line) else DECL_KEY_SEP
+            if end.match(after) or inner != word or (bold and line.rstrip().rstrip("*_").endswith((":", "："))):
+                raise Fatal(f"{DECLARATION_UNREADABLE} 見出し語で始まる行 {line.strip()!r} を読めない"
+                            " (`- **<見出し語>**: <値>` の形で書く)")
+        if m:
+            continue  # 見出し語でない太字の箇条は読まず、path の並びも切らない
+        # path の並びの規則: path を挙げる見出し語の下は、空行のほかは字下げした箇条で code span 1 つの path を持つ行だけ
+        if key not in PATH_KEYS or not line.strip():
+            continue  # path を挙げない見出し語の下 (補足) と、見出し語でない太字の箇条は読まない
+        child = DECL_CHILD_LINE.match(line)
+        if not child:
+            raise Fatal(f"{DECLARATION_UNREADABLE} {key} の下の行 {line.strip()!r} を path として読めない"
+                        " (path は字下げした箇条に code span 1 つで書く)")
+        spans = CODE_SPAN.findall(child.group(1))
+        if len(spans) > 1:
+            raise Fatal(f"{DECLARATION_UNREADABLE} {key} の字下げした箇条 {child.group(1).strip()!r} が path を 2 つ以上持つ")
+        if not spans or any(c.isspace() for c in spans[0]):
+            raise Fatal(f"{DECLARATION_UNREADABLE} {key} の字下げした箇条 {child.group(1).strip()!r} を path として読めない"
+                        " (path は code span 1 つで書き、注記は同じ行に code span を使わずに添える)")
+        path = spans[0].strip()
+        if path.startswith(("/", "./", "../")):
+            raise Fatal(f"{DECLARATION_UNREADABLE} {key} の path {path!r} が repo root 相対でない (先頭の / や ./ を外す)")
+        values[key][1].append(path)
+    if KEY_MODE in values:
+        mode = values[KEY_MODE][0]
+        if mode not in MODES:
+            raise Fatal(f"{DECLARATION_UNREADABLE} {KEY_MODE} の値 {mode!r} が {'・'.join(MODES)} のどれでもない")
+        decl.mode = mode
+    decl.protected = [p for p in values.get(KEY_PROTECTED, ("", []))[1] if p]
+    decl.external = [p for p in values.get(KEY_EXTERNAL, ("", []))[1] if p]
+    if KEY_RECHECK in values:
+        span = CODE_SPAN.search(values[KEY_RECHECK][0])
+        decl.recheck_command = span.group(1).strip() if span else ""
+    return decl
+
+
+def read_declaration(ref: str) -> Declaration:
+    listed = _git("ls-tree", "--full-tree", "--name-only", ref, "--", DECLARATION_FILE)
+    if listed.returncode != 0:
+        raise Fatal(f"{DECLARATION_UNREADABLE} {ref} の tree を読めない: {listed.stderr.strip()}")
+    if not listed.stdout.strip():
+        return Declaration()
+    shown = _git("show", f"{ref}:{DECLARATION_FILE}")
+    if shown.returncode != 0:
+        raise Fatal(f"{DECLARATION_UNREADABLE} {ref}:{DECLARATION_FILE} を読めない: {shown.stderr.strip()}")
+    return parse_declaration(shown.stdout)
+
+
+def path_matches(path: str, pattern: str) -> bool:
+    if "*" in pattern:
+        body = ".*".join(re.escape(part) for part in pattern.split("*"))
+        return re.fullmatch(body + (".*" if pattern.endswith("/") else ""), path, re.DOTALL) is not None
+    if pattern.endswith("/"):
+        return path.startswith(pattern)
+    return path == pattern
+
+
+def _changed_paths(target: str, head: str) -> list[str]:
+    out = subprocess.run(["git", "diff", "-z", "--name-only", "--no-renames", f"{target}...{head}"],
+                         capture_output=True, check=True, env=_env()).stdout
+    return sorted({os.fsdecode(p) for p in out.split(b"\0") if p})
+
+
+def _touched(paths: list[str], patterns: list[str]) -> list[dict]:
+    return [{"path": _shown(p), "pattern": pat} for p in paths for pat in patterns if path_matches(p, pat)]
+
+
+def evaluate(cl_path: str, remote: str, purpose: str, recorded_head: str | None, pending: list[str],
+             human_label: str, recheck_exit: int | None, explicit_request: bool = False) -> dict:
+    """宣言を先に読み、判定を当てないと決まったら CL の file と投稿の印を読まずに返す。"""
+    if purpose == "delegated":
+        if explicit_request and recorded_head is None:
+            raise Fatal("--explicit-request には --recorded-head (依頼の時点で控えた head の SHA) が要る")
+        return {"purpose": purpose, **check(read_cl(cl_path), remote, recorded_head, pending, read_marker(SKILL_MD),
+                                            recorded_passes=explicit_request)}
+    if explicit_request:
+        raise Fatal("--explicit-request は --purpose delegated にだけ付ける")
+    default = default_branch(remote)
+    decl = read_declaration(f"{remote}/{default}")
+    out = {"purpose": purpose, "mode": decl.mode, "declaration": decl.as_dict(), "default_branch": default,
+           "verdict": None, "hits": [], "items": []}
+    if purpose == "ready":
+        out["line"] = None
+        if decl.mode == DEFAULT_MODE:
+            return out
+        cl = read_cl(cl_path)
+        numbers = READY_ITEMS
+    else:
+        out["merge"] = False
+        if decl.mode != "入れる":
+            out["stop"] = f"宣言の {KEY_MODE} が 入れる でない ({decl.mode})"
+            return out
+        cl = read_cl(cl_path)
+        if cl.target != default:
+            out["stop"] = f"CL の target ({cl.target}) が既定 branch ({default}) でない"
+            return out
+        marker = read_marker(SKILL_MD)
+        try:
+            texts = cl.comments + [Path(p).read_text(encoding="utf-8") for p in pending]
+        except OSError as e:
+            raise Fatal(f"保存したレビュー出力を読めない: {e}") from e
+        outputs = [b for b in texts if marker.is_round(b)]
+        verdicts = [ln for body in outputs for ln in body.splitlines() if ln.startswith((VERDICT_PREFIX, OLD_VERDICT_PREFIX))]
+        if verdicts and verdicts[-1].startswith((VERDICT_PREFIX + RETURN, OLD_VERDICT_PREFIX + OLD_RETURN)):
+            out["stop"] = f"ready にするときの判定が {RETURN} ({verdicts[-1]})"
+            return out
+        if recorded_head is None:
+            raise Fatal("auto-merge には --recorded-head (控えた head の SHA) が要る")
+        numbers = AUTO_MERGE_ITEMS
+    if cl.labels is None:
+        raise Fatal("CL の file に label の鍵が無い (command が出すコマンドで取り直す)")
+    marker = read_marker(SKILL_MD)
+
+    base = check(cl, remote, recorded_head, pending, marker, recorded_passes=False)
+    items = {i["number"]: i for i in base["items"]}
+    paths = _changed_paths(base["target"], base["head"])
+    protected = _touched(paths, [DECLARATION_FILE, *decl.protected])
+    items[7] = {"number": 7, "hit": bool(protected), "evidence": protected}
+    external = _touched(paths, decl.external)
+    items[8] = {"number": 8, "hit": bool(external), "evidence": external}
+    if 9 in numbers:
+        if "<root>" not in decl.recheck_command:
+            evidence = [f"宣言の {KEY_RECHECK} が無いか <root> を含まない: {decl.recheck_command!r}"]
+        elif recheck_exit is None:
+            evidence = ["検査し直しの exit code が渡されていない (--recheck-exit)"]
+        elif recheck_exit != 0:
+            evidence = [f"検査し直しが exit {recheck_exit}"]
+        else:
+            evidence = []
+        items[9] = {"number": 9, "hit": bool(evidence), "evidence": evidence}
+    labelled = human_label in cl.labels
+    items[10] = {"number": 10, "hit": labelled, "evidence": [f"label {human_label}"] if labelled else []}
+
+    chosen = [items[n] for n in numbers if n in items]
+    hits = [ITEM_NAMES[i["number"]] for i in chosen if i["hit"]]
+    out.update({k: v for k, v in base.items() if k != "items"})
+    out["items"] = chosen
+    out["hits"] = hits
+    out["verdict"] = RETURN if hits else "pass"
+    if purpose == "ready":
+        out["line"] = VERDICT_PREFIX + (RETURN + " — " + "・".join(hits) if hits else "pass")
+    else:
+        out["merge"] = not hits
+    return out
+
+
 # --- CLI ------------------------------------------------------------------------
 
 
 def fetch_command(tracker: str, number: str, repo: str) -> str:
     if tracker == "gh":
-        return f"gh pr view {number} -R {repo} --json isDraft,headRefOid,baseRefName,body,comments"
+        return f"gh pr view {number} -R {repo} --json isDraft,headRefOid,baseRefName,body,comments,labels"
     return f"glab mr view {number} -R {repo} --comments --output json"
 
 
@@ -557,12 +985,27 @@ def main(argv: list[str]) -> int:
     k.add_argument("--remote", required=True)
     k.add_argument("--recorded-head", help="控えた head の SHA。渡したときだけ項目 6 を判定する")
     k.add_argument("--pending-output", action="append", default=[], help="これから投稿する保存したレビュー出力 (投稿の順)")
+    k.add_argument("--purpose", choices=("delegated", "ready", "auto-merge"), required=True)
+    k.add_argument("--explicit-request", action="store_true",
+                   help="delegated で、人がその CL の merge を言葉で頼んだ依頼 (記録に挙がった commit を項目 4 に当てない)")
+    k.add_argument("--human-label", default=DEFAULT_HUMAN_LABEL, help="ready-for-human の役の label の綴り")
+    k.add_argument("--recheck-exit", type=int, help="auto-merge で、宣言のコマンドで検査し直した exit code")
+    li = sub.add_parser("lint")
+    li.add_argument("--cl", required=True, help="取得コマンドの出力をそのまま保存した file")
+    li.add_argument("--remote", required=True)
+    li.add_argument("--pending-output", action="append", default=[], help="これから投稿する保存したレビュー出力 (投稿の順)")
+    li.add_argument("--human-label", default=DEFAULT_HUMAN_LABEL, help="ready-for-human の役の label の綴り")
     args = ap.parse_args(argv)
     if args.cmd == "command":
         print(fetch_command(args.tracker, args.number, args.repo))
         return 0
     try:
-        result = check(read_cl(args.cl), args.remote, args.recorded_head, args.pending_output, read_marker(SKILL_MD))
+        if args.cmd == "lint":
+            errors = lint(args.cl, args.remote, args.pending_output, args.human_label)
+            print(json.dumps({"errors": errors}, ensure_ascii=False, indent=2))
+            return 1 if errors else 0
+        result = evaluate(args.cl, args.remote, args.purpose, args.recorded_head, args.pending_output,
+                          args.human_label, args.recheck_exit, args.explicit_request)
     except Fatal as e:
         print(str(e), file=sys.stderr)
         return 2

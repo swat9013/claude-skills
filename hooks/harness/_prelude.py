@@ -1,4 +1,4 @@
-"""harness hook の共有 prelude — payload 読み取り・PreToolUse envelope の出力・shell 文字列の前処理。
+"""harness hook の共有 prelude — payload 読み取り・PreToolUse envelope の出力・shell 文字列の前処理・git の位置の解決。
 
 Why: harness hook は 12 本以上あり、どれも「stdin の JSON を読む」「`hookSpecificOutput`
 envelope を stdout へ出す」を各自で綴っている。逐語重複そのものは 40〜50 行と小さいが、
@@ -872,3 +872,71 @@ def _segments_ignoring_quotes(command: str) -> list[list[str]]:
     lexer = _ShellLexer(command.replace("\\\n", " "), 0, reads_here_documents=False, ignores_quotes=True)
     lexer.run()
     return lexer.segments
+
+
+# --- git の位置の解決 (git を起動せずファイルシステムから引く) ----------------
+# hook は tool 呼び出しのたびに走るので、git の subprocess を呼ばずに `.git` をたどって引く (#1435)。
+# 探索は git の discovery (`git rev-parse` が祖先の `.git` を探す手順) に倣う。倣っていない差分
+# (GIT_DIR 等の env / safe.directory / 探索の停止) と扱わない形態は、`guard-worktree-escape.py` の
+# module docstring の「限界」が持つ。使う hook: `guard-worktree-escape.py`・`warn-agent-call-shape.py`。
+
+
+def is_git_dir(path: str) -> bool:
+    """path が git dir (HEAD と、common dir 側の objects / refs を持つ) なら True。"""
+    if not os.path.isfile(os.path.join(path, "HEAD")):
+        return False
+    common = common_dir(path)
+    return (os.path.isdir(os.path.join(common, "objects"))
+            and os.path.isdir(os.path.join(common, "refs")))
+
+
+def common_dir(git_dir: str) -> str:
+    """git dir の common dir (realpath)。linked worktree の git dir は `commondir` file で指す。"""
+    try:
+        with open(os.path.join(git_dir, "commondir"), encoding="utf-8") as f:
+            pointer = f.read().strip()
+    except OSError:
+        return os.path.realpath(git_dir)
+    return os.path.realpath(os.path.join(git_dir, pointer))
+
+
+def gitfile_target(dot_git: str) -> str | None:
+    """`.git` file (`gitdir: <path>`) が指す git dir (realpath)。相対 path は file の置き場基準。
+
+    解析は git に揃える: 先頭が `gitdir: ` でなければ不正、path は末尾の改行 (CR / LF) だけを除く。
+    """
+    try:
+        with open(dot_git, encoding="utf-8") as f:
+            content = f.read()
+    except (OSError, UnicodeDecodeError):
+        return None
+    if not content.startswith("gitdir: "):
+        return None
+    target = content[len("gitdir: "):].rstrip("\r\n")
+    return os.path.realpath(os.path.join(os.path.dirname(dot_git), target))
+
+
+def git_location(path: str) -> tuple[str | None, str] | None:
+    """path が属する (working tree の root, git dir)。どちらも realpath。
+
+    git dir の内側では root が None (working tree ではない)。git 外・壊れた `.git` file の
+    下は None。`git rev-parse --show-toplevel` / `--absolute-git-dir` が返す値に揃えてある。
+    """
+    if not path or not os.path.isdir(path):
+        return None
+    current = os.path.realpath(path)
+    while True:
+        dot_git = os.path.join(current, ".git")
+        if os.path.isfile(dot_git):
+            git_dir = gitfile_target(dot_git)
+            if git_dir and is_git_dir(git_dir):
+                return current, git_dir
+            return None
+        if os.path.isdir(dot_git) and is_git_dir(dot_git):
+            return current, os.path.realpath(dot_git)
+        if is_git_dir(current):
+            return None, current
+        parent = os.path.dirname(current)
+        if parent == current:
+            return None
+        current = parent

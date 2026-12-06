@@ -7,7 +7,7 @@
 
 基準の正本は同じ skill の references/artifacts.md「読みやすさの基準」の基準 3・基準 5。本 script は、
 様式 (同 file) が位置と欄の名前を決めた箇所だけを見る。どの行が規則かを読んで決める箇所
-(system.md の規則・目的の優先順位と保証・note の設計規則・記述規約が宣言した形) は見ない。
+(system.md の規則・目的の優先順位と保証・記述規約が宣言した形) は見ない。
 
 置き場の直下の .md をすべて読む (decision/・observations/ などの下の dir は読まない)。主題は、見出しの本文
 (次の見出しまで) に `- 目的:`・`- 完了条件:`・`- 制約:` の欄のどれかを持つ見出しで、file を問わない。
@@ -18,8 +18,9 @@
    主題の `- 完了条件:` は `(K<n>)`、`- 制約:` は `(C<n>)`、usecases.md のユースケースの `- 成功保証:`
    (`**成功保証**` も同じ) は `(UC<n>-<m>)`。番号の後ろの英小文字 1 字 (枝番) は許す。子の箇条の記号は
    `-`・`*`・`+`・`1.`・`1)` のどれでもよい。行頭の欄の番号の後ろに番号の参照 (`(K1)`・`(UC1-M2)`・
-   `(3)`・`G1` など。語の順は問わない) と「を引く」を両方含む箇条 (ほかの規則の番号を引く行) は数えない
-2. **基準 5: 主題と節が見直し条件を持つ** — 主題、README.md の `## 目的`、system.md のすべての `## ` の節、
+   `(3)`・`G1` など。語の順は問わない) と「を引く」を両方含む箇条 (ほかの規則の番号を引く行) は数えない。
+   README.md の `## 設計規則と検査` の節の表は、見出しの行と区切りの行を除くどの行も、1 列目を `(<n>)` にする
+2. **基準 5: 主題と節が見直し条件を持つ** — 主題、README.md の `## 目的` と `## 設計規則と検査`、system.md のすべての `## ` の節、
    usecases.md の `## UC<n>` で始まる節と `## 共通の保証`・`## 共通の Extension` (`Extensions` も同じ) の節は、
    `見直し条件` の欄か見出しの行 (`見直し条件:`・`- 見直し条件:`・`### 見直し条件 (…)` など、語の直後がコロンか括弧か行末) を
    本文に持つ (主題は、下位の見出しの下も本文に数える。ただし主題の欄を持つ下位の見出しとその下位の見出しは、
@@ -58,6 +59,10 @@ LABEL_OF_FIELD = {"完了条件": "(K<n>)", "制約": "(C<n>)", "成功保証": 
 REFERENCE = re.compile(r"[(（](?:[A-Z]+\d+(?:-[A-Z]*\d+)?[a-z]?|\d+)[)）]|\b[A-Z]+\d+(?:-[A-Z]*\d+)?[a-z]?\b")
 CITES = "を引く"
 COMMON_SECTION = re.compile(r"^共通の\s*(?:保証|Extensions?)$")
+RULE_TABLE_SECTION = "設計規則と検査"
+TABLE_ROW = re.compile(r"^\s*\|")
+TABLE_SEPARATOR = re.compile(r"^\s*\|(?:\s*:?-+:?\s*\|)+\s*$")
+RULE_NUMBER_CELL = re.compile(r"^\s*\|\s*\(\d+\)\s*\|")
 
 Lines = list[tuple[int, str]]
 
@@ -163,6 +168,17 @@ def cites(line: str, field: str) -> bool:
     return CITES in rest and REFERENCE.search(rest) is not None
 
 
+def unnumbered_rule_rows(path: Path, body: Lines) -> list[str]:
+    """設計規則の表の行のうち、1 列目に (<n>) の番号を振っていない行を返す (基準 3)。見出しの行と区切りの行は除く。"""
+    rows = [(lineno, line) for lineno, line in body if TABLE_ROW.match(line)]
+    headers = {rows[i - 1][0] for i, (_, line) in enumerate(rows) if i and TABLE_SEPARATOR.match(line)}
+    return [
+        f"{path}:{lineno}: [基準 3] 設計規則の表の行の 1 列目に (<n>) の番号が無い: {line.strip()}"
+        for lineno, line in rows
+        if lineno not in headers and not TABLE_SEPARATOR.match(line) and not RULE_NUMBER_CELL.match(line)
+    ]
+
+
 def has_review(body: Lines) -> bool:
     return any(REVIEW_LINE.match(line) for _, line in body)
 
@@ -178,7 +194,7 @@ def is_usecase(name: str, title: str) -> bool:
 def needs_review(name: str, title: str) -> bool:
     """様式が見直し条件を置くと決めた節か。"""
     if name == "README.md":
-        return title == "目的"
+        return title in ("目的", RULE_TABLE_SECTION)
     if name == "usecases.md":
         return is_usecase(name, title) or COMMON_SECTION.match(title) is not None
     return name == "system.md"
@@ -192,6 +208,8 @@ def file_violations(path: Path) -> list[str]:
             violations.append(missing_review(path, "節", title, lineno))
         if is_usecase(path.name, title):
             violations += unnumbered_children(path, body, ("成功保証",))
+        if path.name == "README.md" and title == RULE_TABLE_SECTION:
+            violations += unnumbered_rule_rows(path, body)
     for title, lineno, body, own in subjects(lines):
         if not has_review(own):
             violations.append(missing_review(path, "主題", title, lineno))

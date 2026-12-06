@@ -39,7 +39,7 @@
 <DESIGN_DOCS>
 </design-docs>
 
-<hunk> は Location を含む差分の該当箇所を、確定済みの diff から切り出したもの (差分に該当箇所が無ければ `該当 hunk なし:` の 1 行)。<spec> は Spec の指摘のときだけ入る、発端の issue の本文の file の path。<claim-sources> は adversarial verification の指摘のときだけ入る、攻撃役が攻めた主張の出どころの file の path。<commit-messages> は原則の指摘のときだけ入る、この CL の commit の本文つき log (再レビューの巡では前巡までの commit も含む) の file の path。<design-docs> は設計の指摘のときだけ入る、照らした設計 doc の置き場と索引の path (1 行に `<置き場> | <索引>`。置き場はディレクトリか file で、索引があれば索引から読む file を決め、空なら置き場の全体を読む)。Oracle / Attack 行は攻撃役が書いた破れの条件と攻撃の経路で、攻撃の経路を弾く箇所を探す手がかりに使う。
+<hunk> は Location を含む差分の該当箇所を、確定済みの diff から切り出したもの (差分に該当箇所が無ければ `該当 hunk なし:` の 1 行)。<spec> は Spec の指摘のときだけ入る、発端の issue の本文の file の path。<claim-sources> は adversarial verification の指摘のときだけ入る、攻撃役が攻めた主張の出どころの file の path。<commit-messages> は原則の指摘のときだけ入る、この CL の commit の本文つき log の file の path。<design-docs> は設計の指摘のときだけ入る、照らした設計 doc の置き場と索引の path (1 行に `<置き場> | <索引>`。置き場はディレクトリか file で、索引があれば索引から読む file を決め、空なら置き場の全体を読む)。Oracle / Attack 行は攻撃役が書いた破れの条件と攻撃の経路で、攻撃の経路を弾く箇所を探す手がかりに使う。
 
 この観点で具体物として認めるもの。
 - 欠陥探し: 欠陥の発生を弾いている箇所 (検査・型・caller の前提) の file:line

@@ -28,6 +28,8 @@ invariant (破ると巡を止める・exit 非 0 にする条件):
 9. `log_base` は増分に絞れた再レビューの巡だけ前巡の `reviewed:` 行の左側で、それ以外は null
    (増分に絞れなかった巡で渡すと、rebase の後は差分に無い upstream の commit message が混ざる)
 10. 再レビューの段階は前巡の `段階:` 行の段階で、args の段階の指定は受けない
+11. `rereview_round` は再レビューの巡だけ、前巡の `要` が載せた再レビューの巡の番号で、初回は null。
+    `要` が番号を持たなければ止まる (番号を 1 に戻すと、再レビューの上限に届かない)
 """
 
 from __future__ import annotations
@@ -98,6 +100,7 @@ class Round:
     head: str | None = None
     prev_stage: str | None = None
     prev_critical_areas: str | None = None
+    rereview_round: int | None = None
     log_base: str | None = None
     widened: bool = False
     notes: list[str] = field(default_factory=list)
@@ -124,6 +127,11 @@ class Prev:
     @property
     def requires_rereview(self) -> bool:
         return self.rereview.startswith("要")
+
+    @property
+    def rereview_round(self) -> int | None:
+        """`要` が載せた、この巡の再レビューの巡の番号。読めなければ None。"""
+        return _render_output().next_rereview_round(self.rereview)
 
 
 def _git(*args: str) -> subprocess.CompletedProcess[str]:
@@ -275,6 +283,12 @@ def _read_prev(path: str) -> Prev:
             "前巡の出力 file を読めない",
             f"{path} は `再レビュー: 要` なのに `reviewed: <base>..<head>` か `段階: <{' | '.join(STAGES)}>` の行が無い",
         )
+    if prev.rereview_round is None:
+        raise _other(
+            "前巡の出力 file を読めない",
+            f"{path} の `再レビュー:` 行の `要` が 1 以上の再レビューの巡の番号を持たない ({prev.rereview})"
+            " — prev= を外して初回として呼び直す",
+        )
     prev.base, prev.head = reviewed.group(1), reviewed.group(2)
     prev.stage = stage.group(1)
     if (critical := PREV_CRITICAL_AREAS.search(stage.group(2))) is not None:
@@ -335,6 +349,7 @@ def _resolve_rereview(r: Round, prev: Prev, range_arg: str | None, base_branch: 
     r.mode = "再レビュー"
     r.prev_stage = prev.stage
     r.prev_critical_areas = prev.critical_areas
+    r.rereview_round = prev.rereview_round
     if range_arg is not None:
         r.notes.append(f"範囲を使わず: prev= があるので {range_arg} ではなく前巡の head から見た")
     r.head = _head_sha()
@@ -357,14 +372,19 @@ def _resolve_rereview(r: Round, prev: Prev, range_arg: str | None, base_branch: 
             r.notes.append(f"{NOTE_NO_INCREMENT} 前巡の head から差分が無い")
 
 
-def unresolved_reviewed(range_arg: str | None, base_branch: str | None, prev_path: str | None) -> str:
-    """範囲を解決できなかった巡の `reviewed:` の値。形の正本は render-output.py (停止出力を組む側) の同名の関数。"""
+def _render_output():
+    """書式の正本 (停止出力の `reviewed:` と `要` の番号) を持つ render-output.py を module として読む。"""
     spec = spec_from_file_location("render_output", RENDER_OUTPUT)
     if spec is None or spec.loader is None:
         raise ValueError(f"{RENDER_OUTPUT} を読めない")
     module = module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.unresolved_reviewed(range_arg, base_branch, prev_path)
+    return module
+
+
+def unresolved_reviewed(range_arg: str | None, base_branch: str | None, prev_path: str | None) -> str:
+    """範囲を解決できなかった巡の `reviewed:` の値。形の正本は render-output.py (停止出力を組む側) の同名の関数。"""
+    return _render_output().unresolved_reviewed(range_arg, base_branch, prev_path)
 
 
 def resolve(range_arg: str | None, base_branch: str | None, prev_path: str | None) -> dict:
@@ -400,6 +420,7 @@ def resolve(range_arg: str | None, base_branch: str | None, prev_path: str | Non
         "log_base": r.log_base,
         "prev_stage": r.prev_stage,
         "prev_critical_areas": r.prev_critical_areas,
+        "rereview_round": r.rereview_round,
         "stop": None if stop is None else {"reason": stop.reason, "detail": stop.detail},
         "notes": r.notes,
     }

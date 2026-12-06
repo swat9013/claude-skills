@@ -26,7 +26,6 @@
 
 報告の規則:
 {{ADOPTION_RULES}}
-{{RE_REVIEW_ITEM}}
 - 1 件ごとに次の行で書く (Suggestion は任意)
   - Kind: 規約違反 | 症状
   - Location: <file:line>

@@ -133,6 +133,9 @@ import os
 import sys
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _prelude import common_dir, git_location  # noqa: E402
+
 STATE_DIR_ENV = "WORKTREE_GUARD_STATE_DIR"
 STATE_TTL_SECONDS = 7 * 24 * 3600
 CHECK_IGNORE_TIMEOUT_SECONDS = 5
@@ -210,72 +213,8 @@ def emit_deny(tool: str, target: str, main_root: str, session_root: str) -> None
 
 
 # --- git の位置 (git を起動せずファイルシステムから引く) ----------------
-# hook は tool 呼び出しのたびに走るので、git の subprocess は呼ばない (#1435)。例外は deny を
-# 返す直前の main session の書き込みの 1 経路だけ (`may_be_ignored`)。
-# 探索は git の discovery (`git rev-parse` が祖先の `.git` を探す手順) に倣う。
-# 倣っていない差分 (GIT_DIR 等の env / safe.directory / 探索の停止) と扱わない形態は、
-# module docstring の「限界」。
-
-
-def is_git_dir(path: str) -> bool:
-    """path が git dir (HEAD と、common dir 側の objects / refs を持つ) なら True。"""
-    if not os.path.isfile(os.path.join(path, "HEAD")):
-        return False
-    common = common_dir(path)
-    return (os.path.isdir(os.path.join(common, "objects"))
-            and os.path.isdir(os.path.join(common, "refs")))
-
-
-def common_dir(git_dir: str) -> str:
-    """git dir の common dir (realpath)。linked worktree の git dir は `commondir` file で指す。"""
-    try:
-        with open(os.path.join(git_dir, "commondir"), encoding="utf-8") as f:
-            pointer = f.read().strip()
-    except OSError:
-        return os.path.realpath(git_dir)
-    return os.path.realpath(os.path.join(git_dir, pointer))
-
-
-def gitfile_target(dot_git: str) -> str | None:
-    """`.git` file (`gitdir: <path>`) が指す git dir (realpath)。相対 path は file の置き場基準。
-
-    解析は git に揃える: 先頭が `gitdir: ` でなければ不正、path は末尾の改行 (CR / LF) だけを除く。
-    """
-    try:
-        with open(dot_git, encoding="utf-8") as f:
-            content = f.read()
-    except (OSError, UnicodeDecodeError):
-        return None
-    if not content.startswith("gitdir: "):
-        return None
-    target = content[len("gitdir: "):].rstrip("\r\n")
-    return os.path.realpath(os.path.join(os.path.dirname(dot_git), target))
-
-
-def git_location(path: str) -> tuple[str | None, str] | None:
-    """path が属する (working tree の root, git dir)。どちらも realpath。
-
-    git dir の内側では root が None (working tree ではない)。git 外・壊れた `.git` file の
-    下は None。`git rev-parse --show-toplevel` / `--absolute-git-dir` が返す値に揃えてある。
-    """
-    if not path or not os.path.isdir(path):
-        return None
-    current = os.path.realpath(path)
-    while True:
-        dot_git = os.path.join(current, ".git")
-        if os.path.isfile(dot_git):
-            git_dir = gitfile_target(dot_git)
-            if git_dir and is_git_dir(git_dir):
-                return current, git_dir
-            return None
-        if os.path.isdir(dot_git) and is_git_dir(dot_git):
-            return current, os.path.realpath(dot_git)
-        if is_git_dir(current):
-            return None, current
-        parent = os.path.dirname(current)
-        if parent == current:
-            return None
-        current = parent
+# 解決は `_prelude.py` が持つ。git の subprocess を呼ぶ例外は deny を返す直前の main session の
+# 書き込みの 1 経路だけ (`may_be_ignored`)。倣っていない差分と扱わない形態は、module docstring の「限界」。
 
 
 def worktree_root(path: str) -> str | None:

@@ -3,7 +3,7 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""stacked-implement の CL 計画を、親が決めた行の組から導き、検査する。
+"""goal-drive の並列の CL 実装の CL 計画を、親が決めた行の組から導き、検査する。
 
 判断 (issue のまとめ方・暗黙の依存・依存先が複数ある行の target の選択・外す行の成果を代わりに満たす行) は
 呼び出し元が入力に書き、この script は入力から一意に決まる値だけを導く。入出力は JSON。
@@ -19,12 +19,11 @@
     せず `unresolved` に載せる (既定ブランチから積む)
   - 行どうしの依存の循環: あれば `cycles` に、組と、1 issue = 1 CL に戻す行 (issue を 2 件以上まとめた行) を出す
   - 名前の検査: `cl-` で始まり、ASCII の英数字とハイフンだけで、64 字以内
-  - mailbox の書き手の名前 (`writer`): 名前を小文字にして `-` を `_` に替えたもの
   - 分岐元 / target (`base_branch` と `target`。導いた時点では同じ値): 依存先が無ければ既定ブランチ、1 つならその行の
     branch、複数なら `base` の行の branch で、残りの依存先の branch を `merge_in` に出す
   - issue 参照: 1 行だけに載る issue は `Closes <issue 置き場>#<N>`、複数の行に割った issue は全行に `Refs <issue 置き場>#<N>`
     (割った行の数は、行を外す前の入力で数える)
-  - 書き手の名前か branch が重なる行があれば、ほかを導かずに `errors` に出す
+  - 名前 (大文字小文字を区別しない) か branch が重なる行があれば、ほかを導かずに `errors` に出す
 - `retarget <計画の file> --remove <行の名前>... [--done <行の名前>...]`: 外す行の branch を target にしている残る行の
   新しい target を出す。依存先 (計画の file の `deps` は呼び出し元が直した後の値) のうち外す行でも `--done` (CL が merged か
   closed) でもない行が 1 つならその branch、複数なら `choose` に挙げ、無ければ外す行の target (それも外す行の branch なら辿る)
@@ -182,11 +181,6 @@ def _derive_deps(rows: list[dict], issue_deps: dict, states: dict) -> list[str]:
     return errors
 
 
-def writer_of(name: str) -> str:
-    """行の名前から、並列の CL 実装の mailbox の書き手の名前 (英小文字・数字・`_`) を作る。"""
-    return name.lower().replace("-", "_")
-
-
 def _derive_fields(rows: list[dict], default: str, split_count: dict[str, int]) -> list[str]:
     """名前を検査し、分岐元 / target・取り込む前段・issue 参照を導く。"""
     by_name = {r["name"]: r for r in rows}
@@ -194,8 +188,6 @@ def _derive_fields(rows: list[dict], default: str, split_count: dict[str, int]) 
     for r in rows:
         if not NAME_RE.fullmatch(r["name"]) or len(r["name"]) > NAME_MAX:
             errors.append(f"{r['name']}: 名前は cl- で始まり、ASCII の英数字とハイフンで {NAME_MAX} 字以内")
-        else:
-            r["writer"] = writer_of(r["name"])
         if not r["deps"]:
             r["target"], r["merge_in"] = default, []
         elif len(r["deps"]) == 1:
@@ -227,8 +219,8 @@ def build(spec: dict, dep_info: dict) -> tuple[dict, int]:
         }
         for r in spec["rows"]
     ]
-    def dup_key(k: str, v):  # 名前は mailbox の書き手の名前で比べる (大文字小文字だけが違う名前は同じ書き手になる)
-        return writer_of(v) if k == "name" and isinstance(v, str) else v
+    def dup_key(k: str, v):  # 名前は大文字小文字を畳んで比べる (一時 file の名前の頭に付くので、大文字小文字を区別しない file system で重なる)
+        return v.casefold() if k == "name" and isinstance(v, str) else v
 
     dups = [
         f"{k} {' / '.join(sorted({str(x[k]) for x in rows if dup_key(k, x[k]) == v}))}"

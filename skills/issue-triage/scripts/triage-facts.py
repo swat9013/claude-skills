@@ -24,6 +24,8 @@ label の綴りは `<root>/docs/agents/triage-labels.md` の表の行 (1 列目�
   `author`・`created_at` を添える)
 - `grilling_handoff_comment`: 1 行目が深掘りの手順コメントの固定の文字列と同じコメントがあるか
 - `needs_grilling_label`: `needs-grilling` に当たる label の綴り。表があって行が無ければ null
+- `waiting_comments`: 1 行目が `前提待ち:` で始まるコメント (古い順)。`index`・`author`・`created_at` と、1 行目
+  (`first_line`) と、2 行目が `裁定の前の label:` で始まればその後ろの値 (`label_before`。無いか値が空なら null) を添える
 
 ## 終了コード
 
@@ -37,7 +39,8 @@ invariant:
 2. 宣言が無いときは、どの label も名前をそのまま綴りにする
 3. 入力が `number`・`labels`・`comments` の鍵を欠けば exit 2 で終える
 4. 1 列目が既知の名前なのに読めない表の行があれば exit 2 で終える (その label が黙って抜けるため)
-5. `STATE_LABELS` は `issue-tracker-operations` の `references/state-label.md` の状態の label の写し
+5. `waiting_comments` の `label_before` は 2 行目の `裁定の前の label:` の後ろだけから読み、無いか値が空なら null にする
+6. `STATE_LABELS` は `issue-tracker-operations` の `references/state-label.md` の状態の label の写し
 """
 
 from __future__ import annotations
@@ -52,6 +55,8 @@ STATE_LABELS = ("needs-triage", "needs-info", "needs-grilling", "ready-for-agent
 DEFAULT_NAMES = ("needs-triage", "needs-info", "ready-for-agent", "ready-for-human", "wontfix")
 REPO_LOCAL_NAMES = ("needs-grilling", "tracking-issue")
 OVERTURNED = "覆した判断:"
+WAITING = "前提待ち:"
+LABEL_BEFORE = "裁定の前の label:"
 # references/grilling-handoff.md の雛形の 1 行目
 GRILLING_HANDOFF = "深掘りのセッションへの手順 (issue の仕様ではない)"
 ROW = re.compile(
@@ -84,6 +89,13 @@ def first_line(body: str) -> str:
     return (body or "").lstrip().splitlines()[0].strip() if (body or "").strip() else ""
 
 
+def label_before(body: str) -> str | None:
+    lines = (body or "").lstrip().splitlines()
+    second = lines[1].strip() if len(lines) > 1 else ""
+    value = second.removeprefix(LABEL_BEFORE).strip() if second.startswith(LABEL_BEFORE) else ""
+    return value or None
+
+
 def facts(issue: dict, declared: dict[str, str] | None) -> dict:
     if declared is None:
         names = {n: n for n in (*DEFAULT_NAMES, *REPO_LOCAL_NAMES)}
@@ -104,6 +116,14 @@ def facts(issue: dict, declared: dict[str, str] | None) -> dict:
         ],
         "grilling_handoff_comment": any(first_line(c.get("body", "")) == GRILLING_HANDOFF for c in comments),
         "needs_grilling_label": names.get("needs-grilling"),
+        "waiting_comments": [
+            {
+                "index": i, "author": c.get("author"), "created_at": c.get("created_at"),
+                "first_line": first_line(c.get("body", "")), "label_before": label_before(c.get("body", "")),
+            }
+            for i, c in enumerate(comments)
+            if first_line(c.get("body", "")).startswith(WAITING)
+        ],
     }
 
 

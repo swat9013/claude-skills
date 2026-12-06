@@ -24,7 +24,7 @@ HUMAN_PROMPT_SOURCES = frozenset({"typed", "queued"})
 HUMAN_ORIGIN_KIND = "human"
 
 ACCEPTED = "accepted"
-# record ごとに 1 理由へ確定させるので順序が仕様。`_verdict` がこの順に評価する
+# record ごとに 1 理由へ確定させるので順序が仕様。`verdict` がこの順に評価する
 EXCLUSION_REASONS = (
     "tool_result",
     "slash_command_expansion",
@@ -74,10 +74,12 @@ NORMALIZERS: tuple[tuple[re.Pattern, str], ...] = (
 _SCP_REMOTE_RE = re.compile(r"^(?:[\w.\-]+@)?([\w.\-]+):(?!/)(.+)$")
 _URL_REMOTE_RE = re.compile(r"^[a-zA-Z][\w+.\-]*://(?:[^@/]+@)?([^/]+)/(.+)$")
 
-PROMPT_SQL = """
-SELECT project_dir, session_id, record_uuid, ts, cwd, git_branch, cli_version, prompt_source, body,
-       has_tool_result, lake_is_slash_expansion(body) AS slash_expansion, is_compact_summary, is_meta, is_sidechain,
-       origin_is_object, origin_kind
+# `verdict` が読む lake_user_prompt の列。手入力の採否を使う問いは、この列を SELECT に含める
+VERDICT_COLUMNS = """body, has_tool_result, lake_is_slash_expansion(body) AS slash_expansion, is_compact_summary, is_meta,
+       is_sidechain, prompt_source, origin_is_object, origin_kind"""
+
+PROMPT_SQL = f"""
+SELECT project_dir, session_id, record_uuid, ts, cwd, git_branch, cli_version, {VERDICT_COLUMNS}
 FROM lake_user_prompt
 WHERE ts_epoch IS NULL OR ts_epoch BETWEEN $since AND $until
 """
@@ -89,7 +91,9 @@ def _is_rule_capture(text: str) -> bool:
     return bool(lines) and all(line.startswith(RULE_PREFIX) for line in lines)
 
 
-def _verdict(row: dict) -> str:
+def verdict(row: dict) -> str:
+    """`VERDICT_COLUMNS` を持つ行を採用か除外の理由へ確定させる。行の `body` は残し、前後の空白を落とした写しを `text` に置く。"""
+    row["text"] = (row["body"] or "").strip()
     if row["has_tool_result"]:
         return "tool_result"
     if row["slash_expansion"]:
@@ -169,14 +173,14 @@ def read_prompts(run: QueryRun) -> tuple[list[dict], collections.Counter]:
     verdicts: collections.Counter = collections.Counter()
     accepted: list[dict] = []
     for row in run.select(PROMPT_SQL):
-        row["text"] = (row.pop("body") or "").strip()
-        verdict = _verdict(row)
-        verdicts[verdict] += 1
-        if verdict == ACCEPTED:
+        reason = verdict(row)
+        verdicts[reason] += 1
+        if reason == ACCEPTED:
             accepted.append(row)
     accepted.sort(key=lambda row: (row["ts"], row["session_id"], row["record_uuid"]))
     repos = {cwd: _repo_of(run, cwd) for cwd in {row["cwd"] for row in accepted}}
     for row in accepted:
+        del row["body"]
         row["repo"], row["repo_source"] = repos[row["cwd"]]
         row["text_chars"] = len(row["text"])
         row["steering_pattern"] = classify_steering_pattern(row["text"])

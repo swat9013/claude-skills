@@ -20,6 +20,7 @@
     {"path": "toolUseResult.interrupted", "type": "BOOLEAN", "parent": null},
     {"path": "toolUseResult.success", "type": "BOOLEAN", "parent": null},
     {"path": "toolUseResult.runId", "type": "VARCHAR", "parent": null},
+    {"path": "toolUseResult.answers", "type": "JSON", "parent": null, "counted_by": ["human-words"]},
     {"path": "compactMetadata.trigger", "type": "VARCHAR", "parent": {"type": "system", "subtype": "compact_boundary"}},
     {"path": "compactMetadata.preTokens", "type": "BIGINT", "parent": {"type": "system", "subtype": "compact_boundary"}},
     {"path": "compactMetadata.postTokens", "type": "BIGINT", "parent": {"type": "system", "subtype": "compact_boundary"}},

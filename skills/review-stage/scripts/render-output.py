@@ -10,7 +10,7 @@ subcommand ごとに出すもの:
 - `stop`: 「範囲」で止まる巡 (resolve-range の `stop`) の 4 行
 - `failed`: resolve-range か prepare-inputs collect が JSON を返さなかった巡の 4 行
 - `halted`: 担い手を 1 本も起動できなかった巡の 4 行 (`停止理由:` は起動できなかった観点の注記から組む)
-- `rereview`: 観点が走った巡の `再レビュー:` 行
+- `rereview`: 観点が走った巡の `再レビュー:` 行 (`要` なら、次の巡が何巡目の再レビューかを載せる)
 - `refute-count`: `反証対象:` の注記行
 
 指摘の区分と、どの観点が起動できなかったかの判定は呼び出し元が持ち、本 script は持たない。
@@ -21,11 +21,14 @@ invariant:
 2. `再レビュー:` 行の `停止` の理由は `未 commit` / `reviewer 未起動` / `その他: <自由文>` の 3 つに閉じる
    (呼び出し元はこの理由で、commit して呼び直すか止まるかを分ける)
 3. 入力の形が違えば exit 非 0 で、stderr の 1 行目に要約を出す
+4. 再レビューの巡は、Act on が 0 件か、増分が無いか、再レビューの巡の番号が上限 (REREVIEW_CAP) に達していれば
+   `不要 — 再レビュー済み` を返し、それ以外は次の巡の番号を載せた `要` を返す
 """
 
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 
 REREVIEW_LINE = "再レビュー: "
@@ -38,6 +41,14 @@ NOT_REQUIRED_NO_ACT_ON = "不要 — Act on なし"
 NOT_REQUIRED_DOCS = "不要 — docs 段階"
 NOT_REQUIRED_REREVIEWED = "不要 — 再レビュー済み"
 STAGES = ("docs", "軽量", "標準")
+# 再レビューの巡の上限。この番号の再レビューの巡は Act on が残っても `要` を返さない
+REREVIEW_CAP = 1
+# `要` の値が載せる次の巡の再レビューの巡の番号。書く (_required) と読む (next_rereview_round) を同じ前置きと後置きから組む
+_ROUND_HEAD = REQUIRED + " — 次巡は再レビューの "
+_ROUND_TAIL = " 巡目: "
+REQUIRED_FORMAT = _ROUND_HEAD + "{round}" + _ROUND_TAIL + "{perspectives}"
+REQUIRED_ROUND = re.compile("^" + re.escape(_ROUND_HEAD) + r"([1-9]\d*)" + re.escape(_ROUND_TAIL))
+INCREMENT_CHOICES = ("あり", "なし")
 UNDECIDED_STAGE = "未判定"
 RUNNER_INCOMPLETE = "進行役 未完了:"
 # 起動できなかった観点の注記の頭 (SKILL.md 手順 2 がその観点の節に書く行)
@@ -84,7 +95,32 @@ def halted(stage: str, reviewed: str, notes: list[str], runner_incomplete: str |
     return _stopped(stage, reviewed, reason, f"{'; '.join(notes)} — {RETRY_TAIL}", runner_incomplete)
 
 
-def rereview(mode: str, stage: str, act_on: int, next_round: str | None, unreadable: list[str], reviewer_unstarted: bool) -> str:
+def _required(next_round: str | None, next_rereview_round: int) -> str:
+    if not next_round or next_round == "なし":
+        raise ValueError("Act on があるのに次巡の観点 (--next) が無い")
+    return REQUIRED_FORMAT.format(round=next_rereview_round, perspectives=next_round)
+
+
+def next_rereview_round(value: str) -> int | None:
+    """`再レビュー:` 行の値から、`要` が載せた次の巡の再レビューの巡の番号を読む。読めなければ None。
+
+    resolve-range.py が前巡の出力を読むときもこの関数を読み込んで使う (書式の正本を本 script に置く)
+    """
+    number = REQUIRED_ROUND.match(value)
+    return int(number.group(1)) if number else None
+
+
+def rereview(
+    mode: str, stage: str, act_on: int, next_round: str | None, unreadable: list[str], reviewer_unstarted: bool,
+    rereview_round: int | None, increment: str | None,
+) -> str:
+    if mode == "再レビュー":
+        if rereview_round is None or rereview_round < 1:
+            raise ValueError("再レビューの巡には 1 以上の再レビューの巡の番号 (--rereview-round) が要る")
+        if increment not in INCREMENT_CHOICES:
+            raise ValueError("再レビューの巡には増分の有無 (--increment あり / なし) が要る")
+    elif rereview_round is not None or increment is not None:
+        raise ValueError("--rereview-round と --increment は再レビューの巡にだけ渡す")
     # reviewer 未起動と入力を読めずは、Act on の件数によらず止める。どちらも呼び直しを初回として回させる
     # (agent の読み込みは session の中で変わらず、要で始めると同じ結果を繰り返す。再レビューは増分だけを
     # 読むので、要で進むと初回の差分が読めなかった観点を通らない)。攻撃役だけの未起動・入力を読めずでは
@@ -96,13 +132,14 @@ def rereview(mode: str, stage: str, act_on: int, next_round: str | None, unreada
     elif stage == "docs":
         value = NOT_REQUIRED_DOCS
     elif mode == "再レビュー":
-        value = NOT_REQUIRED_REREVIEWED
+        if act_on == 0 or increment == "なし" or rereview_round >= REREVIEW_CAP:
+            value = NOT_REQUIRED_REREVIEWED
+        else:
+            value = _required(next_round, rereview_round + 1)
     elif act_on == 0:
         value = NOT_REQUIRED_NO_ACT_ON  # 直す修正が無いので増分が生まれない
     else:
-        if not next_round or next_round == "なし":
-            raise ValueError("初回で Act on があるのに次巡の観点 (--next) が無い")
-        value = f"{REQUIRED} — 次巡は {next_round}"
+        value = _required(next_round, 1)
     return f"{REREVIEW_LINE}{value}\n"
 
 
@@ -150,6 +187,8 @@ def main(argv: list[str]) -> int:
     r.add_argument("--unreadable", action="append", default=[], choices=(*REVIEWER_PERSPECTIVES, "adversarial"),
                    help="入力を読めず: を返した観点")
     r.add_argument("--reviewer-unstarted", action="store_true", help="reviewer 未起動: の注記がある巡")
+    r.add_argument("--rereview-round", type=int, help="再レビューの巡だけ: この巡が何巡目の再レビューか (resolve-range の rereview_round)")
+    r.add_argument("--increment", choices=INCREMENT_CHOICES, help="再レビューの巡だけ: `増分なし:` の注記がある巡は なし、それ以外は あり")
 
     c = sub.add_parser("refute-count", help="反証対象: の注記行")
     c.add_argument("--candidates", required=True, type=int)
@@ -173,7 +212,10 @@ def main(argv: list[str]) -> int:
         elif args.command == "halted":
             out = halted(args.stage, args.reviewed, args.note, args.runner_incomplete)
         elif args.command == "rereview":
-            out = rereview(args.mode, args.stage, args.act_on, args.next_round, args.unreadable, args.reviewer_unstarted)
+            out = rereview(
+                args.mode, args.stage, args.act_on, args.next_round, args.unreadable, args.reviewer_unstarted,
+                args.rereview_round, args.increment,
+            )
         else:
             out = refute_count(args.candidates, args.findings)
     except ValueError as e:

@@ -3,19 +3,35 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""goal の dashboard: 記録の置き場の全部の goal を 1 つの画面に組み立て、判断待ちへの答えを受ける。
+"""goal の dashboard: 記録の置き場の全部の goal を 1 つの画面に組み立て、判断待ちへの答えと、人に宛てた依頼への acknowledgement と応えと、人に宛てた知らせへの acknowledgement と、合意・受け入れ・差し戻しを受ける。
 
 `goal-dashboard.py <記録の置き場の root>`: 起こした機械の中 (127.0.0.1) の空いた port だけで待ち受け、起動ごとに
 秘密の値 (token) を作って、画面の URL を 1 行 `dashboard: <URL>` で stdout へ出す。URL は token を含む。止めるまで動く。
 
 - 画面 (`/`) は 1 枚の HTML で、画面の中の script が記録 (`/state`) を 5 秒ごとに、開いた goal の節の issue と CL の
   状態 (`/issues`) を 60 秒ごとに読み直し、入力の途中の答え・focus・折りたたみの開閉を書き換えずに表示へ反映する。
-  答えの無い判断待ちが増えたら、header の数と tab の title を変え、tab が裏にあり人が許していれば browser の通知を出す
+  対応待ちが増えたら、header の数と tab の title を変え、tab が裏にあり人が許していれば browser の通知を出す
 - 記録は goal-record.py を module として読む。issue と、issue を閉じる CL の状態は記録に持たず、tracker から引く
   (gh と glab。CL は gh だけ。記録の tracker が other なら、引けないと返す)
 - 読めない記録 (版が違う・記録でない database file) は、読めないと返す
-- 記録に書くのは、人が画面で送った判断待ちへの答えだけ (goal-record.py の dashboard の書き込み先)。「推奨で答える」は、
-  記録にある推奨の文をそのまま答えの行にする
+- 対応待ち (答えの無い判断待ち・応える行の無い人に宛てた依頼・用の済んでいない人に宛てた知らせ・人の合意と受け入れと merge と対話の待ち) を 1 つの領域に出す。
+  終わった goal (受け入れ済み・取り下げ) の対応待ちは、記録に行が残っていても出さず、数えない。
+  合意・受け入れ・対話の待ちは記録から、merge の待ちは画面が引いた tracker の応答 (open で draft でない CL) から、表示のたびに
+  組み立て、記録に書かない。合意と受け入れの待ちは、決める材料 (合意なら goal 契約の案のすべての欄、受け入れなら結果と受け入れ条件ごとの
+  証拠) と操作を持つ card で出す
+- 合意・受け入れ・差し戻しは、goal の状態を書かず、Command Message (goal-record.py の command) を goal を進めるセッションに宛てて書く。
+  合意と受け入れは押した後に confirmation を 1 回挟み、差し戻しは入力した理由の文と一緒に 1 回で送る。送った言葉に acknowledgement が付くまで
+  送ったことと届くのを待っていることを示して同じ待ちの操作を受けず、acknowledgement が付いたのに当てられなかった言葉は、当てられなかった
+  ことを示して操作を戻す。取り下げと契約の案の直しの求めは受けない
+- 人に宛てた依頼には、人が「確認した」を押したときに acknowledgement を書き、「済んだ」か入力した文で応える行を書く。応える行を
+  書くときに acknowledgement が無ければ、一緒に書く。表示しただけでは書かない
+- 対話用のセッションが書いた人に宛てた知らせには、人が「確認した」を押したときに acknowledgement だけを書き、応える行は書かない。
+  知らせは、書いたセッションが受けた依頼に応える行が付いたら出さない
+- 記録に書くのは、人が画面で送った判断待ちへの答えと、人が画面で操作した依頼への acknowledgement と応える行と、人が確かめた知らせへの acknowledgement と、Command Message だけ (goal-record.py の dashboard の書き込み先)。「推奨で答える」と
+  「全部を推奨で答える」は、記録にある推奨の文をそのまま答えの行にする。「まとめて答える」は、入力した文をそのまま、送った時点で
+  画面に出ていた答えの無い問いの番号を持つ一括の答えの行にし、答えの無い判断待ちを持つ goal ごとに 1 行書く
+- 答えの無い問いは goal-record.py が組み立てる (問い 1 つへの人の答えも、選択肢を持つ答えの当てはめも無い問い)。答えの当てはめは
+  人の答えと分けて「システムの読み」として出す
 - token を持たない要求・起こした機械の外からの接続・Host が起こした機械を指さない要求は、読みも書きも 403 で拒む。
   接続元と Host の検査は要求の body を読む前に、token の検査は body (上限 MAX_BODY) を読んだ後に行う。log の行からは token を消す
 
@@ -65,7 +81,7 @@ def _load(name: str, path: Path):
 
 record = _load("goal_record", HERE / "goal-record.py")
 # 進んでいる goal の状態 (まだ遷移の先がある状態)。それ以外は終わった goal
-ACTIVE_STATES = sorted({src for src, _ in record.TRANSITIONS}, key=record.STATES.index)
+ACTIVE_STATES = record.ACTIVE_STATES
 # goal の状態ごとの GoalStateBadge の面の色 (components.md「知らせと状態の component」の GoalStateBadge)
 STATE_BADGES = {"合意前": "st-muted", "取り下げ": "st-muted", "進行中": "st-accent", "受け入れ待ち": "st-warning", "受け入れ済み": "st-success"}
 assert set(STATE_BADGES) == set(record.STATES), "goal の状態の集合が変わったら、GoalStateBadge の色も決める"
@@ -144,20 +160,58 @@ def load_goals(root: Path) -> tuple[list[dict], list[dict]]:
 
 
 def _goal_view(g: dict) -> dict:
-    """画面に出す object (goal・判断待ち・答え・証拠・issue の参照・起きたこと) だけを残した goal の姿。依頼と知らせは出さない。"""
+    """画面に出す object (goal・判断待ち・答え・証拠・issue の参照・起きたこと) だけを残した goal の姿。
+
+    対話用のセッションへの依頼と、そのセッションからの知らせは出さない。人に宛てた依頼と知らせ (requests) と、状態から組み立てた待ち (waits) は出す。"""
     return {
         "id": g["id"],
         "state": g["state"],
         "result": g["contract"]["result"] if g["contract"] else None,
         "issues": g["issues"],
         "questions": [
-            {**{k: q.get(k) for k in ("qid", "at", "question", "options", "recommendation", "raised_by")},
+            {**{k: q.get(k) for k in ("qid", "at", "question", "options", "recommendation", "raised_by", "open", "item")},
              "can_recommend": record.has_recommendation(q),
-             "answers": [{k: a[k] for k in ("via", "at", "text", "acknowledged")} for a in q["answers"]]}
+             "answers": [{k: a.get(k) for k in ("via", "at", "text", "acknowledged")} for a in q["answers"]],
+             "set_aside": [{k: a.get(k) for k in ("via", "ref", "at", "text")} for a in q["set_aside"]],
+             "bulk": [{k: b.get(k) for k in ("via", "ref", "at", "text")} for b in q["bulk"]],
+             "readings": [{k: r[k] for k in ("at", "option", "source", "reason", "kind")} for r in q["readings"]]}
             for q in g["questions"]
         ],
+        "requests": [{k: r[k] for k in ("ref", "kind", "from", "session", "issue", "at", "text", "acknowledged", "open")}
+                     for r in g["human_requests"]],
+        "waits": _waits(g),
+        "decision": _decision(g),
         "evidence": [{k: e.get(k) for k in record.EVIDENCE_KEYS} for e in g["evidence"]],
         "events": [{"at": ev["at"], "text": ev["text"]} for ev in g["events"]],
+    }
+
+
+def _waits(g: dict) -> list[dict]:
+    """記録だけから分かる、人の対応を待つもの (合意・受け入れ・対話)。merge の待ちは画面が tracker の応答から組む。"""
+    out = []
+    if g["state"] == "合意前" and g["contract"]:
+        out.append({"kind": "合意", "to": None})
+    if g["state"] == "受け入れ待ち":
+        out.append({"kind": "受け入れ", "to": None})
+    out += [{"kind": "対話", "to": r.get("to")} for r in g["requests"] if not r["replied"]]
+    return out
+
+
+def _decision(g: dict) -> dict | None:
+    """合意と受け入れの待ちの card に出すもの: 待ちの種類・記録の版 (送るときに返す)・goal 契約の案 (合意のとき)・送った言葉。
+
+    送った言葉は、今の状態になった後に画面に出した版で送った Command Message のうち最後のもの (前の待ちで送った言葉は出さない)。"""
+    kind = record.DECISION_WAITS.get(g["state"])
+    if kind is None or (kind == "合意" and not g["contract"]):
+        return None
+    since = g["state_history"][-1]["id"]
+    sent = [c for c in g["commands"] if c["basis"] >= since]
+    return {
+        "kind": kind,
+        "basis": g["basis"],
+        "since": g["state_history"][-1].get("at"),
+        "contract": {k: g["contract"][k] for k in record.CONTRACT_KEYS} if kind == "合意" else None,
+        "command": {k: sent[-1][k] for k in ("command", "at", "acknowledged", "applied")} if sent else None,
     }
 
 
@@ -204,6 +258,57 @@ def write_recommendation(root: Path, goal: str, qid: str) -> None:
         record.answer_with_recommendation(conn, qid)
 
 
+def write_request(root: Path, goal: str, ref: str, action: str, text: str) -> None:
+    """人が画面で操作した、人に宛てた依頼か知らせへの acknowledgement (ack) か、依頼に応える行 (done は決まった文、reply は入力した文) を書く。"""
+    if action not in ("ack", "done", "reply"):
+        raise record.RecordError(f"人に宛てた依頼への操作として読めない: {action}")
+    target = record.human_request_target(ref)
+    with _connect_listed(root, goal) as conn:
+        if action == "ack":
+            record.human_ack(conn, target)
+        else:
+            record.human_reply(conn, target, record.HUMAN_DONE if action == "done" else text)
+
+
+def write_command(root: Path, goal: str, word: str, seen: str, text: str | None) -> int:
+    """人が画面で送った合意・受け入れ・差し戻しを、画面に出した記録の版 (seen) と一緒に Command Message として書く。"""
+    try:
+        seen_basis = int(seen)
+    except ValueError:
+        raise record.RecordError("画面に出した記録の版が数でない") from None
+    with _connect_listed(root, goal) as conn:
+        return record.command(conn, word, seen_basis, text)
+
+
+def write_bulk(root: Path, questions: dict[str, list[str]], text: str | None) -> dict:
+    """BulkAnswerPanel の 1 回の操作を、goal ごとに書く。text が None なら「全部を推奨で答える」、文なら「まとめて答える」。
+
+    questions は、人が押した時点で画面に出ていた答えの無い問いの番号を goal ごとに持つ。書けた問いの番号を `written` に、
+    書けなかった goal の理由を `errors` に goal ごとに返す (ほかの goal の書き込みは止めない)。"""
+    written: dict[str, list[str]] = {}
+    errors: dict[str, str] = {}
+    for goal, qids in questions.items():
+        try:
+            with _connect_listed(root, goal) as conn:
+                if text is None:
+                    written[goal] = record.answer_all_with_recommendation(conn, qids)
+                else:
+                    record.bulk_answer(conn, qids, text)
+                    written[goal] = list(qids)
+        except record.RecordError as e:
+            errors[goal] = str(e)
+    return {"written": written, "errors": errors}
+
+
+def _bulk_questions(raw: str | None) -> dict[str, list[str]]:
+    """`questions` の欄 (goal → 問いの番号の列の JSON) を読む。形が違えば ValueError。"""
+    value = json.loads(raw or "")
+    if not isinstance(value, dict) or not value or not all(
+            isinstance(g, str) and isinstance(qs, list) and qs and all(isinstance(q, str) for q in qs) for g, qs in value.items()):
+        raise ValueError("questions は goal ごとの問いの番号の列を持つ object にする")
+    return value
+
+
 # 画面の色・文字・余白・角は docs の tokens に当たる値を CSS custom properties として持ち、外から読み込まない
 STYLE = r"""
 :root{--background:#FCFCFD;--foreground:#1C2024;--primary:#0D74CE;--primary-foreground:#FFFFFF;--muted:#F0F0F3;
@@ -213,17 +318,29 @@ STYLE = r"""
 --text-xl:1.728rem;--text-lg:1.44rem;--text-md:1.2rem;--text-base:1rem;--text-sm:0.833rem;--leading-normal:1.5;--leading-tight:1.1;
 --space-0-5:0.25rem;--space-1:0.5rem;--space-2:1rem;--space-3:1.5rem;--space-4:2rem;--radius-sm:4px;--radius-md:6px}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 body{margin:0;background:var(--background);color:var(--foreground);font-family:system-ui,-apple-system,'Segoe UI',sans-serif;
 font-size:var(--text-base);line-height:var(--leading-normal)}
 h1,h2,h3,h4{line-height:var(--leading-tight);margin:0}
 h1{font-size:var(--text-xl)}h2{font-size:var(--text-lg);margin-bottom:var(--space-2)}h3{font-size:var(--text-md)}
 h4{font-size:var(--text-base);font-weight:bold;margin:var(--space-2) 0 var(--space-1)}
-.wrap{max-width:60rem;margin:0 auto;padding:0 var(--space-2)}
+.wrap{padding:0 var(--space-2)}
+body{display:flex;flex-direction:column;height:100vh}
+.panes{flex:1;min-height:0;display:grid;grid-template-columns:16rem minmax(0,1fr) 25rem}
+#left,#detail{overflow:auto;min-height:0;padding:var(--space-2);overflow-wrap:anywhere}
+#left{border-right:1px solid var(--border)}#detail{border-left:1px solid var(--border)}
+#pending{position:relative;display:flex;flex-direction:column;min-height:0;min-width:0}
+.phead{display:flex;flex-wrap:wrap;align-items:flex-start;gap:var(--space-1) var(--space-2);padding:var(--space-2) var(--space-2) 0}
+.phead h2{margin:0}#bulk{flex:1;min-width:0}
+.bulk{display:flex;flex-wrap:wrap;gap:var(--space-1) var(--space-2);align-items:center;justify-content:flex-end}
+.bulk details[open]{flex-basis:100%;max-width:60rem}.bulk summary{cursor:pointer;color:var(--primary)}.bulkstatus{flex-basis:100%}
+.queue{flex:1;min-height:0;overflow:auto;padding:var(--space-2)}.queue>*{max-width:60rem}
+#toasts{position:absolute;right:var(--space-2);bottom:var(--space-2);width:22rem;max-width:calc(100% - var(--space-4));z-index:2}
+#toasts .alert{align-items:center;justify-content:space-between;border:1px solid var(--warning-border)}#toasts button{flex:none;white-space:nowrap}
 header{position:sticky;top:0;z-index:1;background:var(--background);border-bottom:1px solid var(--border)}
 header .wrap{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1) var(--space-3);padding-top:var(--space-1);padding-bottom:var(--space-1)}
 .hrow{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1) var(--space-2)}
 .conn{flex-basis:100%}
-main section.region{margin:var(--space-4) 0}
 .sub,.meta{color:var(--muted-foreground);font-size:var(--text-sm)}
 .count{display:inline-block;padding:0 var(--space-1);border-radius:var(--radius-sm);font-size:var(--text-sm)}
 .count.zero{color:var(--muted-foreground)}.count.some{background:var(--warning);color:var(--warning-foreground)}
@@ -242,10 +359,35 @@ button:disabled{cursor:not-allowed;background:var(--muted);color:var(--muted-for
 .alert.warning{background:var(--warning);color:var(--warning-foreground)}
 .alert.error{background:var(--destructive);color:var(--destructive-foreground)}
 .alert:empty{display:none}
-.card{border:1px solid var(--border);border-radius:var(--radius-md);padding:var(--space-2);margin-bottom:var(--space-3)}
+.card{border:1px solid var(--border);border-radius:var(--radius-md);margin-bottom:var(--space-1)}
+.cardhead{display:flex;align-items:center;gap:var(--space-1);padding:var(--space-1) var(--space-2);cursor:pointer}
+.cardhead h3{font-size:var(--text-base);flex:1;min-width:0;display:flex;align-items:center;gap:var(--space-1)}
+.cardhead .meta{flex:none}.cardhead button:not(.toggle){flex:none}
+button.toggle{background:none;border:0;padding:0;min-height:0;font-weight:bold;color:inherit;text-align:left;display:block;flex:1;min-width:0;
+overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:var(--radius-sm)}
+.card .faillabel{background:var(--destructive);color:var(--destructive-foreground)}.card .faillabel:empty{display:none}
+.excerpt{font-weight:normal;margin-left:var(--space-1)}.card[data-open=true] .excerpt{display:none}
+.cardbody{padding:0 var(--space-2) var(--space-2)}
+.cardfoot{position:sticky;bottom:calc(-1 * var(--space-2));background:var(--background);border-top:1px solid var(--border);
+padding:var(--space-1) var(--space-2) var(--space-2);border-radius:0 0 var(--radius-md) var(--radius-md)}
+.cardfoot label{margin-top:0}.cardfoot textarea{min-height:3rem}
+.recline{flex:1 1 8rem;min-width:0;align-self:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted-foreground);font-size:var(--text-sm)}
 .card[data-state=new]{border-color:var(--warning-border)}
+.written{margin-bottom:var(--space-1)}.written .alert{margin:0}
 .card .newlabel{background:var(--warning);color:var(--warning-foreground);font-size:var(--text-sm);border-radius:var(--radius-sm);padding:0 var(--space-1);margin-left:var(--space-1);vertical-align:middle}
 .pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.md{overflow-wrap:anywhere}.md>:first-child{margin-top:0}.md>:last-child{margin-bottom:0}
+.md p,.md ul,.md ol,.md blockquote,.md pre,.md hr,.md .mdtable{margin:var(--space-1) 0}
+.md ul,.md ol{padding-left:var(--space-3)}.md li>p{margin:0}
+.md .mdh{font-weight:bold}
+.md code{white-space:pre-wrap;font-family:ui-monospace,monospace;font-size:var(--text-sm);background:var(--muted);padding:0 var(--space-0-5);border-radius:var(--radius-sm)}
+.md pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--muted);padding:var(--space-1);border-radius:var(--radius-sm)}
+.md pre code{padding:0;background:none}
+.md blockquote{border-left:2px solid var(--border);padding-left:var(--space-2);margin-left:0}
+.md hr{border:0;border-top:1px solid var(--border)}
+.md .mdtable{overflow-x:auto}.md table{border-collapse:collapse}
+.md th,.md td{border:1px solid var(--border);padding:var(--space-0-5) var(--space-1);text-align:left;vertical-align:top}
+#waits{margin-top:var(--space-2)}
 label{display:block;font-weight:bold;margin-top:var(--space-2)}
 textarea{width:100%;min-height:5rem;font:inherit;border:1px solid var(--border-strong);border-radius:var(--radius-md);padding:var(--space-1);background:var(--background);color:var(--foreground)}
 textarea:hover:not(:disabled){border-color:var(--foreground)}
@@ -257,21 +399,23 @@ textarea:disabled,textarea[readonly]{background:var(--muted)}
 .badge{display:inline-flex;align-items:center;gap:var(--space-0-5);border-radius:var(--radius-sm);padding:0 var(--space-1);font-size:var(--text-sm);font-weight:normal}
 .st-muted{background:var(--muted);color:var(--foreground)}.st-accent{background:var(--accent);color:var(--accent-foreground)}
 .st-warning{background:var(--warning);color:var(--warning-foreground)}.st-success{background:var(--success);color:var(--success-foreground)}
-details.goal{border-top:1px solid var(--border);padding:var(--space-2) 0}
-details.goal>summary{cursor:pointer;list-style-position:outside}
-details.goal>summary h3{display:inline-flex;gap:var(--space-1);align-items:center;flex-wrap:wrap}
+.goal>h3{display:flex;gap:var(--space-1);align-items:center;flex-wrap:wrap}
 details.fold>summary{cursor:pointer}details.fold>summary h4{display:inline}
 ul.plain{list-style:none;padding:0;margin:0}ul.plain>li{padding:var(--space-0-5) 0;border-bottom:1px solid var(--border)}
-.overview a{display:block;color:var(--foreground);text-decoration:none;padding:var(--space-0-5) 0}
-.overview .row{display:flex;flex-wrap:wrap;gap:var(--space-2);align-items:center}
+.overview a{display:block;color:var(--foreground);text-decoration:none;padding:var(--space-0-5) var(--space-1);border-radius:var(--radius-sm)}
+.overview a[aria-current=true]{background:var(--muted);box-shadow:inset 3px 0 0 var(--primary)}
+.overview .row{display:flex;flex-wrap:wrap;gap:var(--space-0-5) var(--space-1);align-items:center}
 .overview a:hover{text-decoration:underline}
 a.ext{color:var(--primary)}a.ext:visited{color:var(--muted-foreground)}
-.issue{display:flex;flex-wrap:wrap;gap:0 var(--space-2)}details.goal[hidden]{display:none}
+.issue{display:flex;flex-wrap:wrap;gap:0 var(--space-2)}
 .issuehead{display:flex;flex-wrap:wrap;gap:var(--space-1);align-items:center;margin-bottom:var(--space-1)}
+@media (max-width:1179.98px){.panes{grid-template-columns:16rem minmax(0,1fr)}#detail{display:none}}
 @media (max-width:639.98px){
  header .wrap{flex-direction:column;align-items:flex-start}
- #pending{margin-left:calc(var(--space-1) - var(--space-2));margin-right:calc(var(--space-1) - var(--space-2))}
- .issue{display:grid;grid-template-columns:1fr}
+ body{display:block;height:auto}.panes{display:block}
+ #left{overflow:visible;border-right:0;border-bottom:1px solid var(--border)}
+ .queue{overflow:visible}.queue,.phead{padding-left:var(--space-1);padding-right:var(--space-1)}
+ .cardfoot{bottom:0}#toasts{position:fixed}
 }
 """
 
@@ -282,6 +426,8 @@ ICONS = {
     "check-circle": ["M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"],
     "envelope": ["M21.75 6.75v10.5a2.25 2.25 0 0 1-2.25 2.25h-15a2.25 2.25 0 0 1-2.25-2.25V6.75m19.5 0A2.25 2.25 0 0 0 19.5 4.5h-15a2.25 2.25 0 0 0-2.25 2.25m19.5 0v.243a2.25 2.25 0 0 1-1.07 1.916l-7.5 4.615a2.25 2.25 0 0 1-2.36 0L3.32 8.91a2.25 2.25 0 0 1-1.07-1.916V6.75"],
     "exclamation-triangle": ["M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z"],
+    "cpu-chip": ["M8.25 3v1.5M4.5 8.25H3m18 0h-1.5M4.5 12H3m18 0h-1.5m-15 3.75H3m18 0h-1.5M8.25 19.5V21M12 3v1.5m0 15V21m3.75-18v1.5m0 15V21m-9-1.5h10.5a2.25 2.25 0 0 0 2.25-2.25V6.75a2.25 2.25 0 0 0-2.25-2.25H6.75A2.25 2.25 0 0 0 4.5 6.75v10.5a2.25 2.25 0 0 0 2.25 2.25Zm.75-12h9v9h-9v-9Z"],
+    "chat-bubble-left": ["M2.25 12.76c0 1.6 1.123 2.994 2.707 3.227 1.087.16 2.185.283 3.293.369V21l4.076-4.076a1.526 1.526 0 0 1 1.037-.443 48.282 48.282 0 0 0 5.68-.494c1.584-.233 2.707-1.626 2.707-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0 0 12 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018Z"],
 }
 
 PAGE = r"""<!doctype html><html lang="ja"><head><meta charset="utf-8">
@@ -292,23 +438,425 @@ PAGE = r"""<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <div class="hrow"><span id="read-at" class="sub"></span><span id="notify" class="hrow"></span></div>
 <div id="conn" class="conn" aria-live="polite"></div>
 </div></header>
-<main class="wrap">
-<section class="region" aria-labelledby="h-overview"><h2 id="h-overview">goal の概観</h2><p id="overview-empty" class="sub" hidden>読める goal の記録が無い。</p><ul id="overview" class="plain overview"></ul></section>
-<section class="region" id="pending" aria-labelledby="h-pending"><h2 id="h-pending">答えの無い判断待ち</h2>
-<div id="written" aria-live="polite"></div><p id="no-pending" class="sub" hidden>答えの無い判断待ちは無い。</p><div id="cards"></div></section>
-<section class="region" aria-labelledby="h-active"><h2 id="h-active">進んでいる goal</h2><p id="active-empty" class="sub">進んでいる goal は無い。</p><div id="active"></div></section>
-<section class="region" aria-labelledby="h-done"><h2 id="h-done">終わった goal</h2><p id="done-empty" class="sub">終わった goal は無い。</p><div id="done"></div></section>
-<section class="region" id="unreadable-region" aria-labelledby="h-unreadable" hidden><h2 id="h-unreadable">読めない記録</h2><ul id="unreadable" class="plain"></ul></section>
-</main>
+<div class="panes">
+<aside id="left" aria-labelledby="h-overview"><h2 id="h-overview">goal の概観</h2><p id="overview-empty" class="sub" hidden>読める goal の記録が無い。</p><ul id="overview" class="plain overview"></ul>
+<section id="unreadable-region" aria-labelledby="h-unreadable" hidden><h2 id="h-unreadable">読めない記録</h2><ul id="unreadable" class="plain"></ul></section></aside>
+<main id="pending" aria-labelledby="h-pending"><div class="phead"><h2 id="h-pending">対応待ち</h2><div id="bulk"></div></div>
+<div class="queue"><p id="no-pending" class="sub" hidden>対応待ちは無い。</p><div id="cards"></div><div id="decisions"></div><ul id="waits" class="plain"></ul></div>
+<div id="toasts" aria-live="polite"></div></main>
+<aside id="detail" aria-label="選んだ goal"></aside>
+</div>
 <script>const TOKEN = __TOKEN__; const ICONS = __ICONS__; const ACTIVE_STATES = __ACTIVE_STATES__; const BADGE = __STATE_BADGES__;
 __SCRIPT__</script></body></html>
 """
 
-SCRIPT = r'''"use strict";
-const RECORD_MS = 5000, TRACKER_MS = 60000, STATE_TIMEOUT_MS = 10000, ISSUES_TIMEOUT_MS = 120000;
-const VIA = {dashboard: "dashboard", dialog: "対話用のセッション"};
-const ui = {first: true, connected: true, lastOk: null, renderError: null, seen: new Set(), written: new Set(),
-  placement: new Map(), cards: new Map(), sections: new Map(), domIds: new Map()};
+# 画面の script のうち DOM と通信に触れない計算 (画面の状態は引数で受ける)。ACTIVE_STATES は PAGE の前置きが定める。
+# テスト (tests/test_goal_dashboard.py) が node で直接呼ぶ
+LOGIC = r'''"use strict";
+function key(goal, qid) { return goal + "\x00" + qid; }
+function byTime(at) { return function (a, b) { return at(a) < at(b) ? -1 : at(a) > at(b) ? 1 : 0; }; }
+function waitKey(goal, w) { return key(goal, "W:" + w.kind + ":" + (w.to || "")); }
+
+// merge を待つ待ちを、節が最後に引いた tracker の応答から、進んでいる goal の分だけ組み立てる。呼ぶたびに節の状態
+// (seeded・mergeKeys) を進めるので、1 回の読み直しにつき 1 回だけ呼ぶ。
+// held は、今回引けなかった issue に付いていて、前の回まで出ていた待ちの key (消えて見えるだけなので忘れない。screens.md「通知」(C11))
+function advanceMergeWaits(sections, goals) {
+  const waits = [], held = [];
+  const whole = function (i) { return !i.error && (i.closing_cls || []).every(function (c) { return !c.error; }); };
+  for (const sec of sections) {
+    const g = goals.get(sec.id);
+    if (!g || !ACTIVE_STATES.includes(g.state) || !sec.issueData) { sec.mergeKeys = new Map(); continue; }
+    // 答えの無い件の問いがある CL は、人の merge を待つ待ちに出さない (件の問いが人の判断を待つ)
+    const asked = new Set(g.questions.filter(function (q) { return q.open && q.item; }).map(function (q) { return q.item.cl; }));
+    // 1 つの CL が goal の issue を 2 件以上閉じても、待ちは CL 1 つにつき 1 つ
+    const byUrl = new Map();
+    for (const i of sec.issueData) for (const c of i.closing_cls || []) {
+      if (c.state !== "OPEN") continue;
+      // 画面を開いた時点からある issue の待ちは、その issue と CL を引き切れた応答が届くまで、開く前からあったものとして
+      // 知らせない (screens.md「通知」(C7))。CL を閉じる issue のどれかがこれに当たらなければ、知らせる
+      const seed = sec.atOpenRefs.has(i.ref) && !sec.seeded.has(i.ref);
+      const e = byUrl.get(c.url);
+      if (e) { e.seed = e.seed && seed; e.refs.push(i.ref); }
+      else byUrl.set(c.url, {seed: seed, refs: [i.ref]});
+    }
+    const broken = new Set(sec.issueData.filter(function (i) { return !whole(i); }).map(function (i) { return i.ref; }));
+    const keys = new Map();
+    for (const [url, e] of byUrl) {
+      if (asked.has(url)) continue;
+      const w = {kind: "merge", to: url, at: sec.fetchedAt};
+      keys.set(waitKey(sec.id, w), e.refs);
+      waits.push({goal: sec.id, w: w, seed: e.seed});
+    }
+    for (const [k, refs] of sec.mergeKeys) {
+      if (!keys.has(k) && refs.some(function (r) { return broken.has(r); })) { held.push(k); keys.set(k, refs); }
+    }
+    for (const i of sec.issueData) if (!broken.has(i.ref)) sec.seeded.add(i.ref);
+    sec.mergeKeys = keys;
+  }
+  return {waits: waits, held: held};
+}
+
+// 記録の文を markdown として読み、描く前の木にする (components.md「記録の文の描き方」)。DOM に触れないので、描くのは画面の
+// script の md()。HTML の tag は解釈せずに文字のまま残し、link にするのは http と https の URL だけにする。
+// MD_MAX を超える文と、MD_DEPTH を超える入れ子は解釈しない (外から写した長い文で、描画の時間と stack を食わない)
+const MD_MAX = 20000, MD_DEPTH = 8;
+function safeUrl(u) { return typeof u === "string" && /^https?:\/\//.test(u) ? u : null; }
+const MD_FENCE = /^ {0,3}(\x60{3,}|~{3,})\s*([^\x60\s]*)/;
+const MD_HEAD = /^ {0,3}(#{1,6})(?:[ \t]+(.*))?$/;
+const MD_HR = /^ {0,3}([-*_])(\s*\1){2,}\s*$/;
+const MD_QUOTE = /^ {0,3}>\s?/;
+const MD_ITEM = /^( *)([-*+]|\d{1,9}[.)])\s+(.*)$/;
+const MD_TABLE_SEP = /^\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?$/;
+const MD_CODE_INDENT = /^ {4}/;
+// fence の開始の行か。backtick の fence は、info の後ろに backtick を持たない (持てば行頭の inline code)
+function mdFence(line) {
+  const m = MD_FENCE.exec(line);
+  return m && !(m[1][0] === "\x60" && line.slice(m.index + m[0].length).includes("\x60")) ? m : null;
+}
+function mdTableAt(lines, i) {
+  return lines[i].includes("|") && i + 1 < lines.length && lines[i + 1].includes("|") && lines[i + 1].includes("-") && MD_TABLE_SEP.test(lines[i + 1].trim());
+}
+// 段落を割って新しい block を始める行か。番号の箇条は 1 から始まるときだけ割る (「2026. 12. 2」のような文を箇条にしない)
+function mdInterrupts(lines, i) {
+  const l = lines[i];
+  if (mdFence(l) || MD_HEAD.test(l) || MD_HR.test(l) || MD_QUOTE.test(l) || mdTableAt(lines, i)) return true;
+  const m = MD_ITEM.exec(l);
+  return !!m && m[1].length < 4 && (!/\d/.test(m[2]) || parseInt(m[2], 10) === 1);
+}
+// 表の行を cell に分ける。\| は cell を分けず | として残す (GFM)
+function mdCells(line) {
+  const s = line.trim().replace(/^\|/, "").replace(/(^|[^\\])\|$/, "$1");
+  const cells = [];
+  let cur = "";
+  for (let k = 0; k < s.length; k++) {
+    if (s[k] === "\\" && s[k + 1] === "|") { cur += "|"; k++; continue; }
+    if (s[k] === "|") { cells.push(cur); cur = ""; continue; }
+    cur += s[k];
+  }
+  cells.push(cur);
+  return cells.map(function (c) { return mdInline(c.trim()); });
+}
+// 見出しの文から、末尾の閉じの # の並びを外す (前が空白のときだけ。正規表現で後戻りさせない)
+function mdHeadText(s) {
+  let t = s.trimEnd(), k = t.length;
+  while (k > 0 && t[k - 1] === "#") k--;
+  if (k < t.length && (k === 0 || t[k - 1] === " " || t[k - 1] === "\t")) t = t.slice(0, k).trimEnd();
+  return t;
+}
+function mdBlocks(text, depth) {
+  depth = depth || 0;
+  const src = String(text == null ? "" : text).replace(/\r\n?/g, "\n");
+  // 長すぎる文と深すぎる入れ子は解釈せず、素の文字の block 1 つにする (components.md「記録の文の描き方」(C8)・(C9))
+  if (depth > MD_DEPTH || (src.length > MD_MAX && Array.from(src).length > MD_MAX)) return [{t: "plain", text: src}];
+  const lines = src.split("\n");
+  const out = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    let m;
+    if (!line.trim()) { i++; continue; }
+    if ((m = mdFence(line))) {
+      const close = new RegExp("^ {0,3}" + (m[1][0] === "~" ? "~" : "\x60") + "{" + m[1].length + ",}\\s*$");
+      const body = [];
+      for (i++; i < lines.length && !close.test(lines[i]); i++) body.push(lines[i]);
+      i++;
+      out.push({t: "code", lang: m[2], text: body.join("\n")});
+      continue;
+    }
+    if (MD_CODE_INDENT.test(line)) {
+      // 字下げの code block: 4 字以上の字下げの行と、その間の空行
+      const body = [];
+      while (i < lines.length && (MD_CODE_INDENT.test(lines[i]) || !lines[i].trim())) { body.push(lines[i].slice(4)); i++; }
+      while (body.length && !body[body.length - 1].trim()) body.pop();
+      out.push({t: "code", lang: "", text: body.join("\n")});
+      continue;
+    }
+    if ((m = MD_HEAD.exec(line))) { out.push({t: "h", level: m[1].length, inl: mdInline(mdHeadText(m[2] || ""))}); i++; continue; }
+    if (MD_HR.test(line)) { out.push({t: "hr"}); i++; continue; }
+    if (MD_QUOTE.test(line)) {
+      const body = [];
+      for (; i < lines.length && MD_QUOTE.test(lines[i]); i++) body.push(lines[i].replace(MD_QUOTE, ""));
+      out.push({t: "quote", blocks: mdBlocks(body.join("\n"), depth + 1)});
+      continue;
+    }
+    if ((m = MD_ITEM.exec(line))) {
+      const indent = m[1].length, ordered = /\d/.test(m[2]);
+      const list = {t: ordered ? "ol" : "ul", start: ordered ? parseInt(m[2], 10) : 1, items: []};
+      let cur = null;
+      while (i < lines.length) {
+        const l = lines[i];
+        const im = MD_ITEM.exec(l);
+        if (im && im[1].length === indent && /\d/.test(im[2]) === ordered) {
+          cur = {lines: [im[3]], pad: indent + im[2].length + 1};
+          list.items.push(cur);
+          i++;
+          continue;
+        }
+        if (!l.trim()) {
+          // 空行の後も、字下げした行か同じ種類の項目が続けば、同じ list に入れる
+          let j = i + 1;
+          while (j < lines.length && !lines[j].trim()) j++;
+          const next = j < lines.length ? lines[j] : null;
+          const nm = next === null ? null : MD_ITEM.exec(next);
+          if (next !== null && (next.search(/\S/) > indent || (nm && nm[1].length === indent && /\d/.test(nm[2]) === ordered))) {
+            for (; i < j; i++) cur.lines.push("");
+            continue;
+          }
+          break;
+        }
+        const lead = l.search(/\S/);
+        if (lead > indent) { cur.lines.push(l.slice(Math.min(lead, cur.pad))); i++; continue; }
+        // 字下げの無い行は、空行を挟まず別の block を始めない間だけ、前の項目の続きとして読む
+        if (cur.lines[cur.lines.length - 1] !== "" && !mdInterrupts(lines, i)) { cur.lines.push(l.trim()); i++; continue; }
+        break;
+      }
+      list.items = list.items.map(function (it) { return mdBlocks(it.lines.join("\n"), depth + 1); });
+      out.push(list);
+      continue;
+    }
+    if (mdTableAt(lines, i)) {
+      const table = {t: "table", head: mdCells(line), rows: []};
+      for (i += 2; i < lines.length && lines[i].trim() && lines[i].includes("|"); i++) table.rows.push(mdCells(lines[i]));
+      out.push(table);
+      continue;
+    }
+    const para = [line];
+    for (i++; i < lines.length && lines[i].trim() && !mdInterrupts(lines, i); i++) para.push(lines[i]);
+    // 段落の中の改行は改行のまま出す (記録の文は、改行で行を分けて書かれる)
+    const inl = [];
+    para.forEach(function (p, n) { if (n) inl.push({t: "br"}); inl.push.apply(inl, mdInline(p.trim())); });
+    out.push({t: "p", inl: inl});
+  }
+  return out;
+}
+// 行の中の記法。backslash escape と code span (同じ数の backtick で閉じる) を先に決めて印に替え、残りに強調と
+// link を当ててから、印を戻す。code の中の文字は記法として読まず、code をまたぐ強調と link はそのまま組み立てる。
+// 印には、入力に無い私用領域の文字の組を使う (入力の文字を印と取り違えない)
+const MD_PUNCT = /[!-\/:-@\[-\x60{-~]/;
+function mdMarks(s) {
+  let c = 0xE000;
+  while (s.includes(String.fromCodePoint(c)) || s.includes(String.fromCodePoint(c + 1))) c += 2;
+  const open = String.fromCodePoint(c), close = String.fromCodePoint(c + 1);
+  return {open: open, close: close, re: new RegExp(open + "(\\d+)" + close)};
+}
+function mdInline(s) {
+  const mk = mdMarks(s), marks = [];
+  let masked = "", i = 0;
+  const put = function (x) { masked += mk.open + marks.length + mk.close; marks.push(x); };
+  while (i < s.length) {
+    const ch = s[i];
+    if (ch === "\\" && i + 1 < s.length && MD_PUNCT.test(s[i + 1])) { put({t: "text", v: s[i + 1]}); i += 2; continue; }
+    if (ch === "\x60") {
+      let n = 1;
+      while (s[i + n] === "\x60") n++;
+      let j = i + n, close = -1;
+      while (j < s.length) {
+        if (s[j] !== "\x60") { j++; continue; }
+        let k = 1;
+        while (s[j + k] === "\x60") k++;
+        if (k === n) { close = j; break; }
+        j += k;
+      }
+      if (close < 0) { masked += s.slice(i, i + n); i += n; continue; }
+      let v = s.slice(i + n, close);
+      if (v.length > 2 && v[0] === " " && v[v.length - 1] === " " && v.trim()) v = v.slice(1, -1);
+      put({t: "code", v: v});
+      i = close + n;
+      continue;
+    }
+    masked += ch;
+    i++;
+  }
+  return mdUnmask(mdSpans(masked, false), marks, mk.re);
+}
+function mdUnmask(list, marks, re) {
+  const out = [];
+  for (const x of list) {
+    if (x.c) { out.push(Object.assign({}, x, {c: mdUnmask(x.c, marks, re)})); continue; }
+    if (x.t !== "text") { out.push(x); continue; }
+    let v = x.v, m;
+    while ((m = re.exec(v))) {
+      if (m.index) out.push({t: "text", v: v.slice(0, m.index)});
+      out.push(marks[Number(m[1])]);
+      v = v.slice(m.index + m[0].length);
+    }
+    if (v) out.push({t: "text", v: v});
+  }
+  // 隣り合う文字の節は 1 つにまとめる
+  return out.reduce(function (acc, x) {
+    const last = acc[acc.length - 1];
+    if (x.t === "text" && last && last.t === "text") acc[acc.length - 1] = {t: "text", v: last.v + x.v};
+    else acc.push(x);
+    return acc;
+  }, []);
+}
+// URL の文字は ASCII に限る (日本語の文が続いても、URL がそこで終わる)。印は ASCII の外なので URL に入らない
+const MD_URL_CHAR = "(?:(?![<>()\\[\\]])[\\x21-\\x7e]|\\((?:(?![<>()\\[\\]])[\\x21-\\x7e])*\\))";
+const MD_HREF_CHAR = "(?:(?![()])[\\x21-\\x7e]|\\((?:(?![()])[\\x21-\\x7e])*\\))";
+const MD_SPAN = new RegExp(
+  "(?<![\\w*])\\*\\*(?![\\s*])(.+?)(?<![\\s*])\\*\\*(?![\\w*])" +
+  "|\\[([^\\]\\n]{1,300})\\]\\((" + MD_HREF_CHAR + "{1,2000})\\)" +
+  "|(https?:\\/\\/" + MD_URL_CHAR + "*(?:(?![<>()\\[\\].,;:!?])[\\x21-\\x7e]|\\((?:(?![<>()\\[\\]])[\\x21-\\x7e])*\\)))" +
+  "|(?<![\\w*])\\*([^*\\s](?:[^*]*[^*\\s])?)\\*(?![\\w*])");
+// inLabel: link の文の中では、URL を link にしない (link の中に link を作らない)
+function mdSpans(s, inLabel) {
+  const out = [];
+  let rest = s;
+  while (rest) {
+    const m = MD_SPAN.exec(rest);
+    if (!m) { out.push({t: "text", v: rest}); break; }
+    if (m.index) out.push({t: "text", v: rest.slice(0, m.index)});
+    if (m[1] !== undefined) out.push({t: "strong", c: mdSpans(m[1], inLabel)});
+    else if (m[2] !== undefined) out.push(!inLabel && safeUrl(m[3]) ? {t: "link", href: m[3], c: mdSpans(m[2], true)} : {t: "text", v: m[0]});
+    else if (m[4] !== undefined) out.push(inLabel ? {t: "text", v: m[4]} : {t: "link", href: m[4], c: [{t: "text", v: m[4]}]});
+    else out.push({t: "em", c: mdSpans(m[5], inLabel)});
+    rest = rest.slice(m.index + m[0].length);
+  }
+  return out;
+}
+
+// 答えの文を人の言葉として素の文字で出すか。システムの読みと、推奨の文そのものの答え (推奨で答えた行) は agent が
+// 書いた文なので markdown として描く (components.md「記録の文の描き方」(C7))
+function isHumanWords(a, recommendation) { return a.via !== "reading" && a.text !== recommendation; }
+
+function reqKey(goal, ref) { return key(goal, "R:" + ref); }
+
+// 判断待ちと人への依頼を、積まれた時刻と書かれた時刻の古い順に 1 列に並べる (screens.md「領域」(C3))。CL の件から積んだ
+// 問い (item を持つ問い) は、同じ CL の問いのうち最も古い問いの位置に、件の番号の順に続けて並べる — 人が同じ CL の件を続けて読める
+function cardQueue(open, reqs) {
+  const items = open.map(function (o) { return {k: key(o.goal, o.q.qid), at: o.q.at, o: o}; })
+    .concat(reqs.map(function (x) { return {k: reqKey(x.goal, x.r.ref), at: x.r.at, x: x}; }))
+    .sort(byTime(function (i) { return i.at; }));
+  const clOf = function (i) { return i.o && i.o.q.item ? i.o.q.item.cl : null; };
+  const byCl = new Map();
+  for (const i of items) if (clOf(i)) byCl.set(clOf(i), (byCl.get(clOf(i)) || []).concat([i]));
+  const out = [];
+  for (const i of items) {
+    const group = byCl.get(clOf(i));
+    if (!clOf(i)) out.push(i);
+    else if (group) {
+      out.push.apply(out, group.sort(function (a, b) { return a.o.q.item.number - b.o.q.item.number; }));
+      byCl.delete(clOf(i));
+    }
+  }
+  return out;
+}
+
+// CL の件から積んだ問いの見出しに出す、CL の差分へ移る link の文。CL の参照は tracker の書き方 (GitHub の #n・
+// GitLab の !n) にし、どちらの URL の形でもなければ URL そのもの
+function itemLabel(item) {
+  const m = /^https?:\/\/[^\/?#]+\/[^?#]*?\/(pull|merge_requests)\/([0-9]+)\/?(?:[?#].*)?$/.exec(item.cl);
+  return (m ? (m[1] === "pull" ? "#" : "!") + m[2] : item.cl) + " の件 " + item.number;
+}
+
+// 対応待ちの全体 (判断待ち・人への依頼・状態から組み立てた待ち) を goal と key で数え、新しく知らせる待ち (fresh) と、
+// 次の回へ持ち越す知った待ちの key (seen) を決める。prev は前の回までの {first, seen}、merge は advanceMergeWaits の結果。
+// 終わった goal (受け入れ済み・取り下げ) は対応待ちを持たないので、待ちの種類を問わず入口で外す (system.md (B261))
+function tally(goals, merge, prev) {
+  const active = goals.filter(function (g) { return ACTIVE_STATES.includes(g.state); });
+  const open = [];
+  for (const g of active) for (const q of g.questions) if (q.open) open.push({goal: g.id, q: q});
+  open.sort(byTime(function (o) { return o.q.at; }));
+  const reqs = [];
+  for (const g of active) for (const r of g.requests) if (r.open) reqs.push({goal: g.id, r: r});
+  // 状態から組み立てた待ち: 合意・受け入れ・対話は記録から、merge は節が最後に引いた tracker の応答から
+  const waits = [];
+  for (const g of active) for (const w of g.waits) waits.push({goal: g.id, w: w});
+  for (const x of merge.waits) waits.push(x);
+  const pending = open.map(function (o) { return {goal: o.goal, k: key(o.goal, o.q.qid)}; })
+    .concat(reqs.map(function (x) { return {goal: x.goal, k: reqKey(x.goal, x.r.ref)}; }))
+    .concat(waits.map(function (x) { return {goal: x.goal, k: waitKey(x.goal, x.w), seed: x.seed}; }));
+  const counts = new Map();
+  for (const p of pending) counts.set(p.goal, (counts.get(p.goal) || 0) + 1);
+  const fresh = prev.first ? [] : pending.filter(function (p) { return !prev.seen.has(p.k) && !p.seed; });
+  // 消えた対応待ちは忘れる (同じ待ちがもう一度現れたら、新しい対応待ちとして知らせる)。tracker を引けなかった回に
+  // 消えて見えるだけの merge の待ち (merge.held) は忘れない
+  const seen = new Set(merge.held.concat(pending.map(function (p) { return p.k; })));
+  return {open: open, reqs: reqs, waits: waits, pending: pending, counts: counts, fresh: fresh, seen: seen};
+}
+
+// 一括の答えの card の状態: 一括の答えから決まらなかった当てはめ (理由を持たない) のうち最後のものの後に dashboard で送り直して
+// いなければ bulk-unresolved (元の経路を問わない)、dashboard で送った一括の答えがあれば bulk-sent。載せる文は、unresolved なら
+// 当てはめの元の行、bulk-sent なら送った行
+function bulkState(q) {
+  const byAt = byTime(function (x) { return x.at; });
+  const sent = q.bulk.filter(function (b) { return b.via === "dashboard"; }).sort(byAt).pop() || null;
+  const unresolved = q.readings.filter(function (r) { return r.option === null && r.kind === "bulk"; }).sort(byAt).pop() || null;
+  if (unresolved && !(sent && sent.at > unresolved.at)) {
+    const src = q.bulk.find(function (b) { return b.ref === unresolved.source; });
+    return src ? {sent: src, unresolved: true} : null;
+  }
+  return sent ? {sent: sent, unresolved: false} : null;
+}
+// answer-unresolved の card に載せるもの: 問い 1 つへの答えから決まらなかった当てはめのうち最後のものの、理由と時刻と元の答え。
+// 答えの無い問いで、その当てはめより後に dashboard で送った一括の答えの行が無い間だけ (後にあれば一括の答えの状態に進む。
+// bulkState と同じく dashboard の一括の答えだけを見る。components.md (C38)・(C41)・(C42))
+function answerUnresolved(q) {
+  if (!q.open) return null;
+  const r = q.readings.filter(function (x) { return x.kind === "answer-unresolved"; }).sort(byTime(function (x) { return x.at; })).pop();
+  if (!r || q.bulk.some(function (b) { return b.via === "dashboard" && b.at > r.at; })) return null;
+  return {reason: r.reason, at: r.at, answer: q.set_aside.find(function (a) { return a.ref === r.source; }) || null};
+}
+// 問いに付いた答え: 問い 1 つへの人の答えと、選択肢を持つ答えの当てはめと、問い 1 つへの答えから決まらなかった当てはめ
+// (どちらもシステムの読み。決まらなかった当てはめは理由の文を text に持つ)
+function answersOf(q) {
+  return q.answers.concat(q.readings.filter(function (r) { return r.option !== null || r.kind === "answer-unresolved"; }).map(function (r) {
+    return r.option !== null ? {via: "reading", at: r.at, text: r.option, source: r.source}
+      : {via: "reading", at: r.at, text: r.reason, source: r.source, unresolved: true};
+  })).sort(byTime(function (a) { return a.at; }));
+}
+// 答えを書いた問いの card を出し直すか: 答えを書けた時刻 (writtenAt) 以降に、決まらなかった当てはめが書かれたときだけ。
+// 書く前に取得した /state の応答にある古い当てはめでは出し直さない (同じ問いに 2 回答えさせない)
+function reshowsWritten(q, writtenAt) {
+  const u = answerUnresolved(q);
+  return Boolean(u && writtenAt !== null && u.at >= writtenAt);
+}
+// 記録から決まる QuestionCard の中身: 一括の答えの状態と、answer-unresolved に載せるもの
+function cardFacts(q) { return {bulk: bulkState(q), unresolved: answerUnresolved(q)}; }
+function cardState(c) {
+  if (c.sending) return "sending";
+  if (c.elsewhere) return "answered-elsewhere";
+  if (c.failed) return "write-failed";
+  if (c.unresolved) return "answer-unresolved";
+  if (c.bulk && c.bulk.unresolved) return "bulk-unresolved";
+  if (c.bulk) return "bulk-sent";
+  if (c.ta.value) return "editing";
+  return c.isNew ? "new" : "default";
+}
+
+// 節のうち、merge の待ちを組み立てる状態の初期値。atOpen は画面を開いた時点の goal ごとの issue の参照
+function sectionState(id, atOpen) {
+  return {id: id, atOpenRefs: new Set(atOpen.get(id) || []), seeded: new Set(), mergeKeys: new Map(), issueData: null, fetchedAt: null};
+}
+
+// 畳んだ対応待ちの行に出す、文の先頭の 1 行 (components.md「対応待ちの component」(C38))
+function firstLine(text) {
+  if (typeof text !== "string") return "";
+  return text.split("\n").map(function (l) { return l.trim(); }).find(function (l) { return l; }) || "";
+}
+// 開いていた card (list の i 番目) が書けた知らせに替わったときに、次に開く card: 後ろにある応えられる card のうち最も近いもの、
+// 無ければ列の先頭に最も近いもの (screens.md「書き込みと接続」(C54)・(C55))。応えられる card が無ければ null
+function nextAfter(list, i, answerable) { return list.slice(i + 1).find(answerable) || list.slice(0, i).find(answerable) || null; }
+
+// 記録を 1 回読み直した分の対応待ちを組み立て、画面の状態 (screen の atOpen・seen・first と、sections の節の状態) を
+// 次の回へ進める。goals は /state の goals。呼び出し側の通知と描画より先に状態を進めるので、同じ回に 2 回呼ばない
+function readRound(screen, goals) {
+  // 画面を開いた時点からある goal と issue は、最初に読めた記録で決める (描画の成否で変えない)
+  if (!screen.atOpen) screen.atOpen = new Map(goals.map(function (g) { return [g.id, g.issues]; }));
+  const byId = new Map(goals.map(function (g) { return [g.id, g]; }));
+  const t = tally(goals, advanceMergeWaits(screen.sections.values(), byId), screen);
+  screen.seen = t.seen;
+  screen.first = false;
+  t.goals = byId;
+  return t;
+}
+'''
+
+SCRIPT = r'''const RECORD_MS = 5000, TRACKER_MS = 60000, STATE_TIMEOUT_MS = 10000, ISSUES_TIMEOUT_MS = 120000;
+const ISSUE_FETCHES = 2, TOAST_MS = 6000;
+const VIA = {dashboard: "dashboard", dialog: "対話用のセッション", session: "goal を進めるセッション", reading: "システムの読み"};
+const ui = {first: true, connected: true, lastOk: null, renderError: null, seen: new Set(), written: new Map(), open: [],
+  placement: new Map(), goals: new Map(), atOpen: null, cards: new Map(), rcards: new Map(), dcards: new Map(), sections: new Map(), domIds: new Map(), selected: null, openCard: null, autoOpen: true};
 
 function kids(list) { return [list].flat(Infinity).filter(function (k) { return k != null && k !== false; }); }
 function h(tag, attrs) {
@@ -336,20 +884,21 @@ function icon(name) {
   }
   return s;
 }
-function key(goal, qid) { return goal + "\x00" + qid; }
 function domId(goal) {
   if (!ui.domIds.has(goal)) ui.domIds.set(goal, "goal-" + ui.domIds.size);
   return ui.domIds.get(goal);
 }
-function byTime(at) { return function (a, b) { return at(a) < at(b) ? -1 : at(a) > at(b) ? 1 : 0; }; }
 function focusedIn(el) { return document.activeElement !== document.body && el.contains(document.activeElement); }
 // 中身が変わったときだけ、focus の無い container を描き直す (読み直しで focus と入力を書き換えない)。
 // focus を持ちうる要素 (summary・a・button・textarea) は作った後に描き直さず、その中か隣の container だけを patch する
+// 描いている中身が value のものになっていれば true を返す
 function patch(el, value, build) {
   const sig = JSON.stringify(value);
-  if (el.dataset.sig === sig || focusedIn(el)) return;
+  if (el.dataset.sig === sig) return true;
+  if (focusedIn(el)) return false;
   el.dataset.sig = sig;
   el.replaceChildren.apply(el, kids(build(value)));
+  return true;
 }
 // key ごとに子を持ち続け、中身は fill に任せる。消える子に focus があれば残す
 function patchKeyed(el, entries, make, fill) {
@@ -372,11 +921,45 @@ function alertBox(kind, iconName, body) {
   return h("div", {class: "alert " + kind}, iconName ? icon(iconName) : null, h("div", {}, body));
 }
 function badge(state) { return h("span", {class: "badge " + (BADGE[state] || "st-muted")}, state); }
-function safeUrl(u) { return typeof u === "string" && /^https?:\/\//.test(u) ? u : null; }
 function extLink(url, label) {
   const u = safeUrl(url);
   return u ? h("a", {class: "ext", href: u, target: "_blank", rel: "noopener noreferrer"}, label) : label;
 }
+
+// 記録の文を markdown として描く。木は mdBlocks が作り、ここでは文字を text node で入れる (HTML として解釈しない)
+function mdInlineNodes(list) {
+  return list.map(function (x) {
+    if (x.t === "text") return x.v;
+    if (x.t === "br") return h("br");
+    if (x.t === "code") return h("code", {}, x.v);
+    if (x.t === "strong") return h("strong", {}, mdInlineNodes(x.c));
+    if (x.t === "em") return h("em", {}, mdInlineNodes(x.c));
+    return extLink(x.href, mdInlineNodes(x.c));
+  });
+}
+function mdNodes(blocks) {
+  return blocks.map(function (b) {
+    if (b.t === "plain") return plain(b.text);
+    if (b.t === "p") return h("p", {}, mdInlineNodes(b.inl));
+    // markdown の見出しは画面の見出しの階層に入れない (components.md「記録の文の描き方」(C6))
+    if (b.t === "h") return h("p", {class: "mdh"}, mdInlineNodes(b.inl));
+    if (b.t === "code") return h("pre", {}, h("code", {}, b.text));
+    if (b.t === "hr") return h("hr");
+    if (b.t === "quote") return h("blockquote", {}, mdNodes(b.blocks));
+    if (b.t === "table") {
+      return h("div", {class: "mdtable"}, h("table", {},
+        h("thead", {}, h("tr", {}, b.head.map(function (c) { return h("th", {}, mdInlineNodes(c)); }))),
+        h("tbody", {}, b.rows.map(function (r) { return h("tr", {}, r.map(function (c) { return h("td", {}, mdInlineNodes(c)); })); }))));
+    }
+    return h(b.t, {start: b.t === "ol" && b.start !== 1 ? String(b.start) : null},
+      b.items.map(function (it) { return h("li", {}, mdNodes(it)); }));
+  });
+}
+function md(text) { return h("div", {class: "md"}, mdNodes(mdBlocks(text))); }
+// 人の言葉 (答え・一括の答え) は記法として読まず、改行と空白を保った素の文字で出す (components.md「記録の文の描き方」(C7))
+function plain(text) { return h("div", {class: "pre"}, text); }
+// 問いに付いた答えの文: システムの読み (選択肢の文) は記録の文として、人の答えは人の言葉として出す
+function answerText(a, recommendation) { return isHumanWords(a, recommendation) ? plain(a.text) : md(a.text); }
 
 // fetch 自体の失敗 (接続が切れた) は TypeError のまま投げ、応答はあったが使えないときは refused を付けて投げる
 // 応答の無いまま待ち続けると次の読み直しが予約されないので、待つ時間を切る (/issues は tracker の CLI を待つので長めに取る)
@@ -408,8 +991,78 @@ function setConnected(ok, readAt) {
   paintStatus();
   if (changed) {
     for (const c of ui.cards.values()) updateCard(c);
+    for (const c of ui.rcards.values()) updateRequestCard(c);
+    for (const c of ui.dcards.values()) updateDecisionCard(c);
     for (const s of ui.sections.values()) paintIssues(s);
+    updateBulk();
   }
+}
+
+// goal を選ぶ: 選んだ goal の節だけを出す (screens.md「領域」(C5))。pull は選んだ goal の issue の引き方で、人が選んだら
+// fetchIssues (前に引いた時刻によらずすぐ引く)、画面が選んだら fetchIssuesAuto (自動の引き直しとして数える) を渡す
+function selectGoal(id, pull) {
+  if (ui.selected === id) return;
+  ui.selected = id;
+  paintSelection();
+  const s = ui.sections.get(id);
+  if (s && detailShown()) pull(s);
+}
+// 選んだ goal の領域が出ているか (幅 1180px 未満では出さない。screens.md「領域」(C16))。出ていない間は、選んだ goal のためには引かない
+function detailShown() { return getComputedStyle(document.getElementById("detail")).display !== "none"; }
+function paintSelection() {
+  for (const s of ui.sections.values()) s.el.hidden = s.id !== ui.selected || (s.gone && !focusedIn(s.el));
+  for (const li of document.getElementById("overview").children) li.linkPart.setAttribute("aria-current", String(li.dataset.key === ui.selected));
+}
+// 対応待ちの card の見出しの行。行を押すたびに開閉を切り替える (components.md「対応待ちの component」(C38)・(C39))
+function cardHead(c, title, extra, excerpt, at, quick) {
+  c.excerpt = h("span", {class: "excerpt"}, firstLine(excerpt));
+  c.failLabel = h("span", {class: "newlabel faillabel", role: "status"});
+  c.toggle = h("button", {class: "toggle", type: "button", "aria-expanded": "false"}, title, c.excerpt);
+  c.quick = quick;
+  const head = h("div", {class: "cardhead"}, h("h3", {}, c.toggle, extra, c.failLabel), at ? h("span", {class: "meta"}, at) : null, quick);
+  head.addEventListener("click", function (e) {
+    const b = e.target.closest("a, button");
+    if (b && b !== c.toggle) return;
+    setOpen(ui.openCard === c ? null : c, fetchIssues);
+  });
+  return head;
+}
+// 開く card は同時に 1 つ (screens.md「情報の構造」(C16))。開いた card の goal を選ぶ (同 (C14))
+function setOpen(c, pull) {
+  const prev = ui.openCard;
+  ui.openCard = c;
+  if (prev && prev !== c) prev.update();
+  if (c) { c.update(); selectGoal(c.goal, pull); }
+}
+function paintOpen(c) {
+  const open = ui.openCard === c;
+  c.el.dataset.open = String(open);
+  c.toggle.setAttribute("aria-expanded", String(open));
+  c.bodyEl.hidden = !open;
+  c.footEl.hidden = !open;
+  // 畳んだ行の操作で書けなかったことは、行に出す (理由は開くと読める)
+  c.failLabel.textContent = open || !c.failed ? "" : "書けなかった";
+  return open;
+}
+function openables() {
+  return Array.from(document.querySelectorAll("#cards > article, #decisions > article")).map(function (el) { return el.card; });
+}
+function drop(c) {
+  if (ui.openCard === c) ui.openCard = null;
+  c.el.remove();
+}
+// 人が応えられる card か (screens.md「情報の構造」(C18)): 操作を受けない card・送っている間の card・別の経路で答えが付いた card・
+// 送った言葉が届くのを待つ card・確かめた人への知らせを除く
+function answerable(c) {
+  return c.sending === null && !c.unreadable && !c.elsewhere && !(c.command && !c.command.acknowledged) && !(c.spent && c.spent());
+}
+// 書けた card を書けた知らせに替える。開いていた card が替わったら、次の card を開く (screens.md「書き込みと接続」(C54)・(C55))。
+// pairs は [card, 知らせの文] の列 (一括の答えは、全部を替えてから次の card を 1 回だけ選ぶ)
+function retire(pairs, hadFocus) {
+  const list = openables(), i = list.indexOf(ui.openCard), gone = new Set(pairs.map(function (p) { return p[0]; }));
+  for (const [c, text] of pairs) replaceWithNote(c.el, text, hadFocus);
+  if (i < 0 || !gone.has(list[i])) return;
+  setOpen(nextAfter(list, i, function (c) { return !gone.has(c) && answerable(c); }), fetchIssuesAuto);
 }
 
 let seq = 0, applied = 0;
@@ -451,32 +1104,61 @@ async function loop() {
 }
 
 function apply(s) {
-  const goals = new Map(s.goals.map(function (g) { return [g.id, g]; }));
-  const open = [];
-  for (const g of s.goals) for (const q of g.questions) if (q.answers.length === 0) open.push({goal: g.id, q: q});
-  open.sort(byTime(function (o) { return o.q.at; }));
-  const fresh = ui.first ? [] : open.filter(function (o) { return !ui.seen.has(key(o.goal, o.q.qid)); });
-  for (const o of open) ui.seen.add(key(o.goal, o.q.qid));
-  // 新しい問いの知らせは組み立てより先に出す (組み立てが失敗しても、新しい問いを知らせ損ねない)
-  notify(fresh, open);
-  ui.first = false;
+  const t = readRound(ui, s.goals);
+  const goals = t.goals;
+  const open = t.open, reqs = t.reqs, waits = t.waits, pending = t.pending, counts = t.counts, fresh = t.fresh;
+  // 新しい対応待ちの知らせは組み立てより先に出す (組み立てが失敗しても、知らせ損ねない)
+  notify(fresh, counts);
+  toast(fresh, counts);
   for (const g of s.goals) if (!ui.placement.has(g.id)) ui.placement.set(g.id, ACTIVE_STATES.includes(g.state) ? "active" : "done");
+  ui.goals = goals;
   const pc = document.getElementById("pending-count");
-  pc.className = "count " + (open.length ? "some" : "zero");
-  pc.textContent = "答えの無い判断待ち: " + open.length;
-  document.title = (open.length ? "(" + open.length + ") " : "") + "goal の dashboard";
-  renderCards(open, goals, new Set(fresh.map(function (o) { return key(o.goal, o.q.qid); })));
-  renderOverview(s.goals, open);
+  pc.className = "count " + (pending.length ? "some" : "zero");
+  pc.textContent = "対応待ち: " + pending.length;
+  document.title = (pending.length ? "(" + pending.length + ") " : "") + "goal の dashboard";
+  document.getElementById("no-pending").hidden = pending.length > 0;
+  ui.open = open;
+  const freshKeys = new Set(fresh.map(function (p) { return p.k; }));
+  renderCards(open, reqs, goals, freshKeys);
+  renderDecisions(s.goals, freshKeys);
+  renderWaits(waits);
+  updateBulk();
+  renderOverview(s.goals, counts);
   renderSections(s.goals);
   renderUnreadable(s.unreadable);
+  // 画面を開いた時点で、列の先頭の card を開く (screens.md「情報の構造」(C17))
+  if (ui.autoOpen) {
+    ui.autoOpen = false;
+    const first = openables().find(answerable);
+    if (first) setOpen(first, fetchIssuesAuto);
+  }
+  // 選んだ goal が無いか読めなくなったら、概観の先頭の goal を選ぶ (同 (C15))
+  if (!goals.has(ui.selected)) {
+    const top = document.getElementById("overview").firstElementChild;
+    selectGoal(top ? top.dataset.key : null, fetchIssuesAuto);
+  }
 }
 
-function notify(fresh, open) {
+// tab が前にある間の、新しい対応待ちの知らせ (screens.md「通知」(C12)〜(C15))
+function toast(fresh, counts) {
+  if (!fresh.length || document.hidden) return;
+  const box = document.getElementById("toasts");
+  for (const goal of new Set(fresh.map(function (p) { return p.goal; }))) {
+    const close = h("button", {class: "secondary", type: "button"}, "閉じる");
+    const t = alertBox("warning", null, "新しい対応待ち: " + goal + " (対応待ち: " + (counts.get(goal) || 0) + ")");
+    t.append(close);
+    close.addEventListener("click", function () { t.remove(); });
+    box.append(t);
+    setTimeout(function () { t.remove(); }, TOAST_MS);
+  }
+}
+
+function notify(fresh, counts) {
   if (!fresh.length || !document.hidden || !("Notification" in window) || Notification.permission !== "granted") return;
-  for (const goal of new Set(fresh.map(function (o) { return o.goal; }))) {
-    const n = open.filter(function (o) { return o.goal === goal; }).length;
+  for (const goal of new Set(fresh.map(function (p) { return p.goal; }))) {
+    const n = counts.get(goal) || 0;
     try {
-      const note = new Notification(goal, {body: "答えの無い判断待ち: " + n, tag: goal});
+      const note = new Notification(goal, {body: "対応待ち: " + n, tag: goal});
       note.onclick = function () { window.focus(); note.close(); };
     } catch (e) {
       console.error(e);  // 通知を作れない browser でも、画面の中の表示は続ける
@@ -501,7 +1183,7 @@ function renderNotify() {
 function optionList(options) {
   if (options == null || (Array.isArray(options) && !options.length)) return null;
   const list = Array.isArray(options) ? options : [options];
-  return h("ol", {}, list.map(function (o) { return h("li", {class: "pre"}, typeof o === "string" ? o : JSON.stringify(o)); }));
+  return h("ol", {}, list.map(function (o) { return h("li", {}, typeof o === "string" ? md(o) : JSON.stringify(o)); }));
 }
 function hasRecommendation(q) { return q.can_recommend === true; }  // 判定は server (goal-record.py) の 1 箇所にある
 let cardSeq = 0;
@@ -509,21 +1191,27 @@ let cardSeq = 0;
 function makeCard(goal, q, isNew) {
   const id = "answer-" + (cardSeq++);
   const ta = h("textarea", {id: id, "aria-describedby": id + "-error"});
-  const c = {goal: goal, qid: q.qid, ta: ta, isNew: isNew, sending: null, failed: null, elsewhere: null, unreadable: false,
+  const c = {goal: goal, qid: q.qid, rec: q.recommendation, ta: ta, isNew: isNew, sending: null, failed: null, elsewhere: null, unresolved: null, unreadable: false,
     status: h("div", {"aria-live": "polite"}),
     err: h("p", {class: "fielderror", id: id + "-error"}),
     newLabel: h("span", {class: "newlabel"}, "新しい"),
     answerBtn: h("button", {class: "primary", type: "button"}, "答える"),
     recBtn: hasRecommendation(q) ? h("button", {class: "secondary", type: "button"}, "推奨で答える") : null};
-  c.el = h("article", {class: "card"},
-    h("h3", {}, goal + " / " + q.qid, c.newLabel),
+  c.update = function () { updateCard(c); };
+  const quick = hasRecommendation(q) ? h("button", {class: "secondary", type: "button"}) : null;
+  const head = cardHead(c, goal + " / " + q.qid, [q.item ? extLink(q.item.cl, itemLabel(q.item)) : null, c.newLabel], q.question, q.at, quick);
+  c.bodyEl = h("div", {class: "cardbody"},
     h("p", {class: "meta"}, "問いを上げた作業: " + q.raised_by),
-    h("div", {class: "pre"}, q.question),
+    md(q.question),
     optionList(q.options),
-    hasRecommendation(q) ? h("p", {}, h("strong", {}, "推奨: "), h("span", {class: "pre"}, q.recommendation)) : null,
-    c.status,
-    h("label", {for: id}, "答え"), ta, c.err,
-    h("div", {class: "actions"}, c.answerBtn, c.recBtn));
+    hasRecommendation(q) ? h("div", {}, h("strong", {}, "推奨:"), md(q.recommendation)) : null,
+    c.status);
+  c.footEl = h("div", {class: "cardfoot"}, h("label", {for: id}, "答え"), ta, c.err,
+    h("div", {class: "actions"}, c.answerBtn, c.recBtn,
+      hasRecommendation(q) ? h("span", {class: "recline"}, "推奨: " + firstLine(q.recommendation)) : null));
+  c.el = h("article", {class: "card"}, head, c.bodyEl, c.footEl);
+  c.el.card = c;
+  if (quick) quick.addEventListener("click", function () { send(c, {answer: "recommendation"}); });
   c.el.addEventListener("focusin", function () { if (c.isNew) { c.isNew = false; updateCard(c); } });
   ta.addEventListener("input", function () { updateCard(c); });
   c.answerBtn.addEventListener("click", function () { send(c, {text: ta.value}); });
@@ -531,17 +1219,17 @@ function makeCard(goal, q, isNew) {
   updateCard(c);
   return c;
 }
-function cardState(c) {
-  if (c.sending) return "sending";
-  if (c.elsewhere) return "answered-elsewhere";
-  if (c.failed) return "write-failed";
-  if (c.ta.value) return "editing";
-  return c.isNew ? "new" : "default";
-}
 function updateCard(c) {
   c.el.dataset.state = cardState(c);
   c.newLabel.hidden = !c.isNew;
   const off = !ui.connected || c.sending !== null || c.unreadable;
+  const open = paintOpen(c);
+  if (c.quick) {
+    c.quick.hidden = open;
+    // 入力した文がある間は受けない (推奨の文で答えると、入力した文が答えにならずに消える)
+    c.quick.disabled = off || c.ta.value.trim() !== "";
+    c.quick.textContent = c.sending === "recommendation" ? "書いている…" : "推奨で答える";
+  }
   c.answerBtn.disabled = off || !c.ta.value.trim();
   c.answerBtn.textContent = c.sending === "text" ? "書いている…" : "答える";
   c.answerBtn.setAttribute("aria-busy", String(c.sending === "text"));
@@ -554,16 +1242,24 @@ function updateCard(c) {
   c.ta.disabled = c.unreadable;
   c.ta.setAttribute("aria-invalid", String(c.failed !== null));
   c.err.textContent = c.failed ? "書けなかった: " + c.failed : "";
-  patch(c.status, {e: c.elsewhere, f: c.failed}, function (v) {
+  patch(c.status, {e: c.elsewhere, f: c.failed, b: c.elsewhere ? null : c.bulk, u: c.elsewhere ? null : c.unresolved}, function (v) {
     return [
+      v.u ? alertBox("warning", null, [
+        v.u.answer ? h("div", {}, h("div", {class: "meta"}, "送った答え (" + (VIA[v.u.answer.via] || v.u.answer.via) + " " + v.u.answer.at + "):"),
+          plain(v.u.answer.text)) : null,
+        h("div", {}, h("div", {class: "meta"}, systemReading(), " " + v.u.at + ": 答えが決まらなかった理由"), md(v.u.reason))]) : null,
       v.e ? alertBox("info", null, ["この問いには、別の経路で答えが付いた。入力した文は残してある。送ると、この問いの 2 つ目の答えになる。",
-        v.e.map(function (a) { return h("div", {}, h("span", {class: "meta"}, (VIA[a.via] || a.via) + " (" + a.at + "): "), h("span", {class: "pre"}, a.text)); })]) : null,
+        v.e.map(function (a) { return h("div", {}, h("div", {class: "meta"}, (VIA[a.via] || a.via) + " (" + a.at + "):"), answerText(a, c.rec)); })]) : null,
+      v.b ? alertBox(v.b.unresolved ? "warning" : "info", null, [v.b.unresolved ? h("div", {}, h("strong", {}, "一括の答えからは決まらなかった")) : null,
+        h("div", {}, h("div", {class: "meta"}, "この問いを含む一括の答え (" + (VIA[v.b.sent.via] || v.b.sent.via) + " " + v.b.sent.at + "):"),
+          plain(v.b.sent.text))]) : null,
       v.f ? alertBox("error", "exclamation-triangle", "答えを書けなかった: " + v.f) : null,
     ];
   });
 }
 async function send(c, params) {
   if (c.sending !== null || !ui.connected) return;
+  const hadFocus = focusedIn(c.el);
   c.sending = params.answer ? "recommendation" : "text";
   c.failed = null;
   updateCard(c);
@@ -572,10 +1268,10 @@ async function send(c, params) {
     const body = new URLSearchParams(Object.assign({token: TOKEN, goal: c.goal, question: c.qid}, params));
     const r = await fetch("/answer", {method: "POST", body: body});
     if (r.ok) {
-      ui.written.add(k);
-      ui.cards.delete(k);
-      c.el.remove();
-      showWritten(c.goal, c.qid);
+      let at = null;
+      try { at = (await r.json()).at || null; } catch (_) { /* 時刻が読めなければ、当てはめで出し直さない */ }
+      ui.written.set(k, at);
+      replaceWithWritten(c, hadFocus);
       readRecord();
       return;
     }
@@ -589,127 +1285,515 @@ async function send(c, params) {
   c.sending = null;
   updateCard(c);
 }
-function showWritten(goal, qid) {
-  const box = document.getElementById("written");
-  box.replaceChildren(alertBox("success", "check-circle", goal + " の " + qid + " の答えを記録に書いた"));
-  // 次に人が操作するまで出す。書けたのは fetch の後なので、送った操作の event は既に終わっている
-  const stop = new AbortController();
-  const clear = function () { box.replaceChildren(); stop.abort(); };
-  for (const type of ["click", "keydown"]) document.addEventListener(type, clear, {capture: true, signal: stop.signal});
+// 書けた card を、同じ場所で 1 行の書けた知らせに替える。知らせは画面を開いている間残す (screens.md「書き込みと接続」(C2)・(C26)・(C33))
+function writtenPair(c) {
+  ui.cards.delete(key(c.goal, c.qid));
+  return [c, c.goal + " の " + c.qid + " の答えを記録に書いた"];
 }
-function renderCards(open, goals, freshKeys) {
+function replaceWithWritten(c, hadFocus) { retire([writtenPair(c)], hadFocus); }
+function replaceWithNote(el, text, hadFocus) {
+  const note = h("div", {class: "written", role: "status", tabindex: "-1"});
+  el.replaceWith(note);
+  // live region を置いてから中身を入れる (中身ごと差し込んだ live region は読み上げられないことがある)
+  setTimeout(function () { note.append(alertBox("success", "check-circle", text)); });
+  if (hadFocus && (document.activeElement === document.body || document.activeElement === null)) note.focus();
+}
+
+// RequestCard: 人に宛てた依頼か知らせを読み、acknowledgement と (依頼なら) 応えを送る。知らせは応えの入力と済んだ・応えるを持たない
+function makeRequestCard(goal, r, isNew) {
+  const id = "reply-" + (cardSeq++);
+  const ta = h("textarea", {id: id, "aria-describedby": id + "-error"});
+  const c = {goal: goal, ref: r.ref, ta: ta, isNew: isNew, acked: r.acknowledged, sending: null, failed: null, unreadable: false,
+    status: h("div", {"aria-live": "polite"}),
+    err: h("p", {class: "fielderror", id: id + "-error"}),
+    newLabel: h("span", {class: "newlabel"}, "新しい"),
+    ackLabel: h("span", {class: "badge st-success"}, icon("check-circle"), "確認済み"),
+    doneBtn: h("button", {class: "primary", type: "button"}),
+    replyBtn: h("button", {class: "secondary", type: "button"}),
+    ackBtn: h("button", {class: "secondary", type: "button"})};
+  // 依頼だけが持つ要素 (応えの入力と、済んだ・応える)。知らせは持たない
+  // quick は、畳んだ行に出す操作 (components.md「対応待ちの component」(C41))。開いた card の同じ操作を押す
+  const own = r.kind === "notice" ? {head: " / 人への知らせ / ", field: [], actions: [], quick: c.ackBtn}
+    : {head: " / 人への依頼 / ", field: [h("label", {for: id}, "応え"), ta], actions: [c.doneBtn, c.replyBtn], quick: c.doneBtn};
+  const from = r.from === "dialog" ? "対話用のセッション" + (r.session ? " " + r.session : "") : "goal を進めるセッション";
+  c.quickOf = own.quick;
+  c.spent = function () { return own.quick === c.ackBtn && c.acked; };  // 確かめた知らせには、残る操作が無い
+  c.update = function () { updateRequestCard(c); };
+  const quick = h("button", {class: "secondary", type: "button"});
+  const head = cardHead(c, goal + own.head + from, [c.newLabel, c.ackLabel], r.text, r.at, quick);
+  c.bodyEl = h("div", {class: "cardbody"}, r.issue ? h("p", {class: "meta"}, "issue: " + r.issue) : null, md(r.text), c.status);
+  c.footEl = h("div", {class: "cardfoot"}, own.field, c.err, h("div", {class: "actions"}, own.actions, c.ackBtn));
+  c.el = h("article", {class: "card"}, head, c.bodyEl, c.footEl);
+  c.el.card = c;
+  quick.addEventListener("click", function () { c.quickOf.click(); });
+  c.el.addEventListener("focusin", function () { if (c.isNew) { c.isNew = false; updateRequestCard(c); } });
+  ta.addEventListener("input", function () { updateRequestCard(c); });
+  c.doneBtn.addEventListener("click", function () { sendRequest(c, "done"); });
+  c.replyBtn.addEventListener("click", function () { sendRequest(c, "reply"); });
+  c.ackBtn.addEventListener("click", function () { sendRequest(c, "ack"); });
+  updateRequestCard(c);
+  return c;
+}
+function updateRequestCard(c) {
+  c.el.dataset.state = c.sending ? "sending" : c.failed ? "write-failed" : c.unreadable ? "answered-elsewhere"
+    : c.ta.value ? "editing" : c.isNew ? "new" : c.acked ? "acknowledged" : "default";
+  c.newLabel.hidden = !c.isNew;
+  c.ackLabel.hidden = !c.acked;
+  const off = !ui.connected || c.sending !== null || c.unreadable;
+  const label = function (btn, action, text) {
+    btn.textContent = c.sending === action ? "書いている…" : text;
+    btn.setAttribute("aria-busy", String(c.sending === action));
+  };
+  label(c.doneBtn, "done", "済んだ");
+  label(c.replyBtn, "reply", "応える");
+  label(c.ackBtn, "ack", "確認した");
+  // 入力した文がある間は「済んだ」を受けない (文が応えにならずに消える)
+  c.doneBtn.disabled = off || c.ta.value.trim() !== "";
+  c.replyBtn.disabled = off || !c.ta.value.trim();
+  c.ackBtn.disabled = off;
+  c.ackBtn.hidden = c.acked;
+  const open = paintOpen(c);
+  c.quick.textContent = c.quickOf.textContent;
+  c.quick.hidden = open || c.quickOf.hidden;
+  c.quick.disabled = c.quickOf.disabled;
+  c.quick.setAttribute("aria-busy", c.quickOf.getAttribute("aria-busy"));
+  c.ta.readOnly = c.sending !== null;
+  c.ta.disabled = c.unreadable;
+  c.ta.setAttribute("aria-invalid", String(c.failed !== null));
+  c.err.textContent = c.failed ? "書けなかった: " + c.failed : "";
+  patch(c.status, {f: c.failed}, function (v) {
+    return [v.f ? alertBox("error", "exclamation-triangle", "依頼への行を書けなかった: " + v.f) : null];
+  });
+}
+async function sendRequest(c, action) {
+  if (c.sending !== null || !ui.connected) return;
+  const hadFocus = focusedIn(c.el);
+  c.sending = action;
+  c.failed = null;
+  updateRequestCard(c);
+  const k = reqKey(c.goal, c.ref);
+  try {
+    const params = {token: TOKEN, goal: c.goal, request: c.ref, action: action};
+    if (action === "reply") params.text = c.ta.value;
+    const r = await fetch("/request", {method: "POST", body: new URLSearchParams(params)});
+    if (r.ok) {
+      if (action === "ack") {
+        c.acked = true;
+      } else {
+        ui.written.set(k, null);
+        ui.rcards.delete(k);
+        retire([[c, c.goal + " の人への依頼に応えた"]], hadFocus);
+      }
+      c.sending = null;
+      if (action === "ack") updateRequestCard(c);
+      readRecord();
+      return;
+    }
+    let reason = "dashboard が拒んだ (status " + r.status + ")";
+    try { reason = (await r.json()).error || reason; } catch (_) { /* 本文が JSON でなければ status を出す */ }
+    c.failed = reason;
+  } catch (e) {
+    c.failed = "dashboard に接続できない";
+    setConnected(false);
+  }
+  c.sending = null;
+  updateRequestCard(c);
+}
+const WAIT_TEXT = {
+  "merge": "人の merge を待っている CL がある",
+  "対話": "対話用のセッションが、人との対話を待っている",
+};
+// WaitingItem: 状態から組み立てた待ちのうち merge と対話。行き先を読むだけで、答える操作を持たない
+// (合意と受け入れの待ちは DecisionCard で出す。components.md「対応待ちの component」(C10)・(C36))
+function renderWaits(waits) {
+  const rows = waits.filter(function (x) { return !DECISION[x.w.kind]; });
+  patch(document.getElementById("waits"), rows, function (list) {
+    return list.map(function (x) {
+      const to = x.w.kind === "merge" ? [" ", extLink(x.w.to, x.w.to ? x.w.to.split("/").pop() : "?"), " (tracker を引いた時刻: " + x.w.at + ")"]
+        : x.w.to ? " (" + x.w.to + ")" : null;
+      return h("li", {}, h("span", {class: "badge st-warning"}, x.w.kind), " ", h("strong", {}, x.goal), ": ", WAIT_TEXT[x.w.kind] || x.w.kind, to);
+    });
+  });
+}
+// DecisionCard: 合意と受け入れの待ち。決める材料を読み、合意する・受け入れる (confirmation を 1 回挟む)・差し戻す (理由の文と一緒に 1 回で) を
+// Command Message として送る。goal の状態は書かない (状態を進めるのは goal を進めるセッション)
+const DECISION = {
+  "合意": {head: "合意待ち", act: "合意する", confirm: "確定すると、goal 契約が固定され、どの欄も書き換えられなくなる。",
+    result: function (g, d) { return d.contract.result; }},
+  "受け入れ": {head: "受け入れ待ち", act: "受け入れる", confirm: "確定すると、goal が終わる (受け入れ済みからは戻せない)。",
+    result: function (g) { return g.result; }},
+};
+const CONTRACT_FIELDS = [["result", "結果と理由"], ["acceptance", "受け入れ条件"], ["invariants", "不変条件"], ["out_of_scope", "範囲外"]];
+function contractField(v) {
+  if (typeof v === "string") return md(v);
+  if (Array.isArray(v)) {
+    return v.length ? h("ul", {}, v.map(function (x) { return h("li", {}, typeof x === "string" ? md(x) : JSON.stringify(x)); }))
+      : h("p", {class: "sub"}, "無い。");
+  }
+  return h("div", {class: "pre"}, JSON.stringify(v));
+}
+function evidenceList(ev) {
+  return ev.length ? h("ul", {class: "plain"}, ev.map(function (e) {
+    return h("li", {}, md(e.condition),
+      h("div", {class: "meta"}, "確かめた対象: " + e.target + " / 確かめた時刻: " + e.checked_at), md(e.fact));
+  })) : h("p", {class: "sub"}, "証拠はまだ無い。");
+}
+function decisionBody(g, d) {
+  if (d.kind === "合意") return CONTRACT_FIELDS.map(function (f) { return [h("h4", {}, f[1]), contractField(d.contract[f[0]])]; });
+  return [h("h4", {}, "結果"), g.result == null ? h("p", {class: "sub"}, "無い。") : md(g.result), h("h4", {}, "証拠"), evidenceList(g.evidence)];
+}
+function makeDecisionCard(g, d, isNew) {
+  const goal = g.id;
+  const id = "decision-" + (cardSeq++);
+  const spec = DECISION[d.kind];
+  const c = {goal: goal, kind: d.kind, basis: null, isNew: isNew, confirming: false, sending: null, failed: null, failedWord: null, command: d.command,
+    body: h("div"), status: h("div", {"aria-live": "polite"}),
+    newLabel: h("span", {class: "newlabel"}, "新しい"),
+    actBtn: h("button", {class: "secondary", type: "button"}, spec.act),
+    okBtn: h("button", {class: "primary", type: "button"}), cancelBtn: h("button", {class: "secondary", type: "button"}, "やめる"),
+    ta: null, backBtn: null, err: null};
+  c.actRow = h("div", {class: "actions"}, c.actBtn);
+  c.confirmBox = h("div", {}, h("p", {}, spec.confirm), h("div", {class: "actions"}, c.okBtn, c.cancelBtn));
+  let back = null;
+  if (d.kind === "受け入れ") {
+    c.ta = h("textarea", {id: id, "aria-describedby": id + "-error"});
+    c.err = h("p", {class: "fielderror", id: id + "-error"});
+    c.backBtn = h("button", {class: "secondary", type: "button"});
+    back = [h("label", {for: id}, "差し戻しの理由"), c.ta, c.err, h("div", {class: "actions"}, c.backBtn)];
+    c.ta.addEventListener("input", function () { updateDecisionCard(c); });
+    c.backBtn.addEventListener("click", function () { sendCommand(c, "差し戻し"); });
+  }
+  c.update = function () { updateDecisionCard(c); };
+  const head = cardHead(c, goal + " / " + spec.head, c.newLabel, spec.result(g, d), d.since, null);
+  c.bodyEl = h("div", {class: "cardbody"}, c.body, c.status);
+  c.footEl = h("div", {class: "cardfoot"}, c.actRow, c.confirmBox, back);
+  c.el = h("article", {class: "card"}, head, c.bodyEl, c.footEl);
+  c.el.card = c;
+  c.el.addEventListener("focusin", function () { if (c.isNew) { c.isNew = false; updateDecisionCard(c); } });
+  c.actBtn.addEventListener("click", function () { c.confirming = true; updateDecisionCard(c); c.okBtn.focus(); });
+  c.cancelBtn.addEventListener("click", function () { c.confirming = false; updateDecisionCard(c); c.actBtn.focus(); });
+  c.okBtn.addEventListener("click", function () { sendCommand(c, c.kind); });
+  return c;
+}
+function decisionState(c) {
+  if (c.sending) return "sending";
+  if (c.command && !c.command.acknowledged) return "sent";
+  if (c.failed) return "write-failed";
+  if (c.confirming) return "confirming";
+  if (c.ta && c.ta.value) return "editing";
+  if (c.command && !c.command.applied) return "not-applied";
+  return c.isNew ? "new" : "default";
+}
+function updateDecisionCard(c) {
+  c.el.dataset.state = decisionState(c);
+  paintOpen(c);
+  c.newLabel.hidden = !c.isNew;
+  const waiting = !!(c.command && !c.command.acknowledged);
+  const notApplied = !!(c.command && c.command.acknowledged && !c.command.applied);
+  // 差し戻しを書けなかった理由は入力欄の下に、合意と受け入れを書けなかった理由は StatusAlert に、1 か所だけ出す
+  const backFailed = c.failed !== null && c.failedWord === "差し戻し";
+  const off = !ui.connected || c.sending !== null || waiting;
+  c.actRow.hidden = c.confirming;
+  c.confirmBox.hidden = !c.confirming;
+  c.actBtn.disabled = off;
+  c.okBtn.disabled = off;
+  c.okBtn.textContent = c.sending === c.kind ? "書いている…" : "確定する";
+  c.okBtn.setAttribute("aria-busy", String(c.sending === c.kind));
+  c.cancelBtn.disabled = c.sending !== null;
+  if (c.ta) {
+    c.backBtn.disabled = off || !c.ta.value.trim();
+    c.backBtn.textContent = c.sending === "差し戻し" ? "書いている…" : "差し戻す";
+    c.backBtn.setAttribute("aria-busy", String(c.sending === "差し戻し"));
+    c.ta.readOnly = c.sending !== null;
+    c.ta.setAttribute("aria-invalid", String(backFailed));
+    c.err.textContent = backFailed ? "送れなかった: " + c.failed : "";
+  }
+  patch(c.status, {w: waiting, n: notApplied && !c.failed, f: backFailed ? null : c.failed}, function (v) {
+    return [
+      v.w ? alertBox("info", null, "送った。goal を進めるセッションに届くのを待っている。") : null,
+      v.n ? alertBox("warning", "exclamation-triangle", "送った言葉は当てられなかった (送った後に goal の状態・契約の案・証拠のどれかが書き換わった。理由は起きたことにある)。読み直して、もう一度送れる。") : null,
+      v.f ? alertBox("error", "exclamation-triangle", "送れなかった: " + v.f) : null,
+    ];
+  });
+}
+// 読み直しで書き換えない途中の card か (confirmation の途中・送っている間・入力した文がある間。入力した文を消さないのは screens.md「自動の読み直し」(K3))
+function midDecision(c) { return c.confirming || c.sending !== null || !!(c.ta && c.ta.value.trim()); }
+// 決める材料を描き直す。途中の card は描き直さない。送る版は、描いている材料の版にする
+// (focus があって描き直さなかった回は、前の版のまま残し、書き換わった後の版で送らない)
+function fillDecisionBody(c, g, d) {
+  if (c.basis !== null && midDecision(c)) return;
+  if (patch(c.body, [d.kind, d.contract, g.result, g.evidence], function () { return decisionBody(g, d); })) c.basis = d.basis;
+}
+function renderDecisions(goals, freshKeys) {
+  const box = document.getElementById("decisions");
+  const want = new Map();
+  for (const g of goals) if (g.decision) want.set(waitKey(g.id, {kind: g.decision.kind}), g);
+  // 待ちが無くなった card (状態が変わった・goal が読めなくなった) は消す (README の D5)。入力した文か focus があるか、
+  // confirmation の途中の card は読み直しで書き換えずに残す (入力した文を消さないのは screens.md「自動の読み直し」(K3))。送れば、送れなかった理由を updateDecisionCard が card に出す
+  for (const [k, c] of Array.from(ui.dcards)) {
+    if (want.has(k)) continue;
+    if (midDecision(c) || focusedIn(c.el)) {
+      // 残した card の送った言葉は、待ちと一緒に済んでいる。材料と版は描いたままにする (送れば、書く時点の照らしで理由が出る)
+      c.command = null;
+      updateDecisionCard(c);
+      continue;
+    }
+    drop(c);
+    ui.dcards.delete(k);
+  }
+  let prev = null;
+  for (const [k, g] of want) {
+    let c = ui.dcards.get(k);
+    if (!c) {
+      c = makeDecisionCard(g, g.decision, freshKeys.has(k));
+      ui.dcards.set(k, c);
+      box.insertBefore(c.el, prev ? prev.el.nextSibling : box.firstChild);
+    }
+    c.command = g.decision.command;
+    fillDecisionBody(c, g, g.decision);
+    updateDecisionCard(c);
+    prev = c;
+  }
+}
+async function sendCommand(c, word) {
+  if (c.sending !== null || !ui.connected) return;
+  c.sending = word;
+  c.failed = null;
+  c.failedWord = word;
+  updateDecisionCard(c);
+  try {
+    const params = {token: TOKEN, goal: c.goal, command: word, basis: String(c.basis)};
+    if (word === "差し戻し") params.text = c.ta.value;
+    const r = await fetch("/command", {method: "POST", body: new URLSearchParams(params)});
+    if (r.ok) {
+      c.command = {command: word, acknowledged: false, applied: false};
+      if (word === "差し戻し") c.ta.value = "";  // 送った理由は記録にある。残すのは書けなかったときだけ
+    } else {
+      let reason = "dashboard が拒んだ (status " + r.status + ")";
+      try { reason = (await r.json()).error || reason; } catch (_) { /* 本文が JSON でなければ status を出す */ }
+      c.failed = reason;
+    }
+  } catch (e) {
+    c.failed = "dashboard に接続できない";
+    setConnected(false);
+  }
+  c.sending = null;
+  c.confirming = false;
+  updateDecisionCard(c);
+  readRecord();
+}
+
+function renderCards(open, reqs, goals, freshKeys) {
   const box = document.getElementById("cards");
-  const openKeys = new Set(open.map(function (o) { return key(o.goal, o.q.qid); }));
-  for (const k of Array.from(ui.written)) if (!openKeys.has(k)) ui.written.delete(k);
+  const openKeys = new Map(open.map(function (o) { return [key(o.goal, o.q.qid), o.q]; }));
+  const reqKeys = new Map(reqs.map(function (x) { return [reqKey(x.goal, x.r.ref), x.r]; }));
+  // 答えた問いが、答えを書いた後に答えの無い問いのまま決まらなかった当てはめを受けたら、card を出し直す
+  for (const [k, at] of Array.from(ui.written)) {
+    if ((!openKeys.has(k) && !reqKeys.has(k)) || (openKeys.has(k) && reshowsWritten(openKeys.get(k), at))) ui.written.delete(k);
+  }
+  for (const [k, c] of Array.from(ui.rcards)) {
+    if (reqKeys.has(k)) {
+      c.unreadable = false;
+      c.acked = c.acked || reqKeys.get(k).acknowledged;
+      updateRequestCard(c);
+      continue;
+    }
+    if (c.sending !== null) continue;
+    // 対応待ちから外れた行 (応えが付いた・用が済んだ・goal が読めなくなった)。入力か focus があれば、操作を受けない
+    // answered-elsewhere の card として残す (components.md (C19))
+    if (!c.ta.value.trim() && !focusedIn(c.el)) { drop(c); ui.rcards.delete(k); continue; }
+    c.unreadable = true;
+    updateRequestCard(c);
+  }
   for (const [k, c] of Array.from(ui.cards)) {
     const g = goals.get(c.goal);
     if (openKeys.has(k)) {
-      if (c.unreadable) { c.unreadable = false; updateCard(c); }
+      c.unreadable = false;
+      c.elsewhere = null;
+      Object.assign(c, cardFacts(openKeys.get(k)));
+      updateCard(c);
       continue;
     }
     if (c.sending !== null) continue;
     // 入力の無い問いに答えが付いたら消す (screens.md「自動の読み直し」(C10))。読めなくなった goal の card は、focus があれば残す
-    if (!c.ta.value.trim() && (g || !focusedIn(c.el))) { c.el.remove(); ui.cards.delete(k); continue; }
+    if (!c.ta.value.trim() && (g || !focusedIn(c.el))) { drop(c); ui.cards.delete(k); continue; }
     const q = g && g.questions.find(function (x) { return x.qid === c.qid; });
-    c.unreadable = !g;
-    if (q) c.elsewhere = q.answers.slice().sort(byTime(function (a) { return a.at; }));
+    // 答えの付かないまま外れた問い (goal が終わったなど) は、別の経路の答えとせず操作を受けない card にする
+    const answers = q ? answersOf(q) : [];
+    c.unreadable = !g || (Boolean(q) && !answers.length);
+    if (answers.length) c.elsewhere = answers;
+    else if (q) c.elsewhere = null;
     updateCard(c);
   }
   let prev = null;
-  for (const o of open) {
-    const k = key(o.goal, o.q.qid);
-    if (ui.written.has(k)) continue;
-    let c = ui.cards.get(k);
+  for (const it of cardQueue(open, reqs)) {
+    if (ui.written.has(it.k)) continue;
+    let c = it.o ? ui.cards.get(it.k) : ui.rcards.get(it.k);
     if (!c) {
-      c = makeCard(o.goal, o.q, freshKeys.has(k));
-      ui.cards.set(k, c);
+      if (it.o) {
+        c = makeCard(it.o.goal, it.o.q, freshKeys.has(it.k));
+        Object.assign(c, cardFacts(it.o.q));
+        updateCard(c);
+        ui.cards.set(it.k, c);
+      } else {
+        c = makeRequestCard(it.x.goal, it.x.r, freshKeys.has(it.k));
+        ui.rcards.set(it.k, c);
+      }
       box.insertBefore(c.el, prev ? prev.el.nextSibling : box.firstChild);
     }
     prev = c;
   }
-  document.getElementById("no-pending").hidden = openKeys.size > 0;
 }
 
-function renderOverview(goals, open) {
-  const counts = new Map();
-  for (const o of open) counts.set(o.goal, (counts.get(o.goal) || 0) + 1);
+// BulkAnswerPanel: 答えの無い判断待ちの全体へ 1 回で答える
+const bulkPanel = {sending: null, failed: null, done: null,
+  ta: h("textarea", {id: "bulk-answer", "aria-describedby": "bulk-answer-error"}),
+  count: h("p", {class: "meta"}), status: h("div", {"aria-live": "polite"}),
+  err: h("p", {class: "fielderror", id: "bulk-answer-error"}),
+  sendBtn: h("button", {class: "secondary", type: "button"}), recBtn: h("button", {class: "secondary", type: "button"})};
+// 画面を開いた時点では畳み、「全部を推奨で答える」と開閉の操作だけを見せる (components.md「判断待ちの component」(C22)・(C45)〜(C47))
+bulkPanel.el = h("div", {class: "bulk"}, bulkPanel.recBtn,
+  h("details", {class: "fold"}, h("summary", {}, "全体への答えを書く"), bulkPanel.count,
+    h("label", {for: "bulk-answer"}, "全体への答え"), bulkPanel.ta, bulkPanel.err, h("div", {class: "actions"}, bulkPanel.sendBtn)),
+  h("div", {class: "bulkstatus"}, bulkPanel.status));
+bulkPanel.ta.addEventListener("input", function () { updateBulk(); });
+bulkPanel.sendBtn.addEventListener("click", function () { sendBulk("text"); });
+bulkPanel.recBtn.addEventListener("click", function () { sendBulk("recommendation"); });
+// 画面に出ている答えの無い問い (人が読んだ問いにだけ一括で答える)
+function shownOpen() { return ui.open.filter(function (o) { return ui.cards.has(key(o.goal, o.q.qid)); }); }
+function updateBulk() {
+  const p = bulkPanel, shown = shownOpen();
+  const rec = shown.filter(function (o) { return hasRecommendation(o.q); });
+  p.el.hidden = !ui.open.length;
+  if (p.el.hidden) p.done = null;  // BulkAnswerPanel を出さない間は、書けた知らせも出さない (components.md (C5))
+  p.count.textContent = "答えの無い判断待ち: " + shown.length + " 件 / そのうち推奨のある問い: " + rec.length + " 件";
+  const off = !ui.connected || p.sending !== null;
+  p.sendBtn.disabled = off || !p.ta.value.trim() || !shown.length;
+  p.sendBtn.textContent = p.sending === "text" ? "書いている…" : "まとめて答える";
+  p.sendBtn.setAttribute("aria-busy", String(p.sending === "text"));
+  p.recBtn.disabled = off || !rec.length;
+  p.recBtn.textContent = p.sending === "recommendation" ? "書いている…" : "全部を推奨で答える";
+  p.recBtn.setAttribute("aria-busy", String(p.sending === "recommendation"));
+  p.ta.readOnly = p.sending !== null;
+  p.ta.setAttribute("aria-invalid", String(p.failed !== null));
+  p.err.textContent = p.failed ? "書けなかった: " + p.failed : "";
+  patch(p.status, {d: p.done, f: p.failed}, function (v) {
+    return [v.d ? alertBox("success", "check-circle", v.d) : null,
+      v.f ? alertBox("error", "exclamation-triangle", "書けなかった: " + v.f) : null];
+  });
+}
+// BulkAnswerPanel の操作ごとの振る舞い: 向ける問い・送る欄・書けた問いの card を書けた知らせに替えるか・知らせの文・入力欄を消すか
+const BULK_MODES = {
+  text: {targets: function () { return shownOpen(); }, fields: function (p) { return {text: p.ta.value}; },
+    answersQuestions: false, done: "一括の答えの行を書いた: ", clearsInput: true},
+  recommendation: {targets: function () { return shownOpen().filter(function (o) { return hasRecommendation(o.q); }); },
+    fields: function () { return {answer: "recommendation"}; }, answersQuestions: true, done: "推奨の文で答えの行を書いた: ", clearsInput: false},
+};
+async function sendBulk(mode) {
+  const p = bulkPanel, m = BULK_MODES[mode];
+  if (p.sending !== null || !ui.connected) return;
+  const questions = {};
+  for (const o of m.targets()) (questions[o.goal] = questions[o.goal] || []).push(o.q.qid);
+  const params = Object.assign({token: TOKEN, questions: JSON.stringify(questions)}, m.fields(p));
+  p.sending = mode;
+  p.failed = null;
+  updateBulk();
+  try {
+    const r = await fetch("/bulk", {method: "POST", body: new URLSearchParams(params)});
+    let j = null;
+    try { j = await r.json(); } catch (_) { /* 本文が JSON でなければ status を出す */ }
+    const written = [], pairs = [];
+    for (const [goal, qids] of Object.entries((j && j.written) || {})) {
+      for (const qid of qids) {
+        written.push(goal + " の " + qid);
+        if (!m.answersQuestions) continue;
+        const k = key(goal, qid), c = ui.cards.get(k);
+        ui.written.set(k, null);
+        if (c) pairs.push(writtenPair(c));
+      }
+    }
+    retire(pairs, false);
+    // 書けた知らせは、次に行を書けるまで残す (書けなかった送信では前の知らせを消さない)
+    if (written.length) p.done = m.done + written.join("、");
+    if (r.ok) {
+      if (m.clearsInput) p.ta.value = "";
+    } else {
+      p.failed = j && j.errors ? Object.entries(j.errors).map(function (e) { return e[0] + ": " + e[1]; }).join(" / ")
+        : "dashboard が拒んだ (status " + r.status + ")";
+    }
+  } catch (e) {
+    p.failed = "dashboard に接続できない";
+    setConnected(false);
+  }
+  p.sending = null;
+  updateBulk();
+  readRecord();
+}
+
+function renderOverview(goals, counts) {
   const rank = function (g) { return ui.placement.get(g.id) === "active" ? 0 : 1; };
   const rows = goals.slice().sort(function (a, b) { return rank(a) - rank(b); })
     .map(function (g) { return [g.id, {state: g.state, n: counts.get(g.id) || 0}]; });
   document.getElementById("overview-empty").hidden = rows.length > 0;
   patchKeyed(document.getElementById("overview"), rows, function (id) {
     const content = h("span", {class: "row"});
-    const li = h("li", {}, h("a", {href: "#" + domId(id), onclick: function () { openSection(id); }}, content));
+    const a = h("a", {href: "#" + domId(id), onclick: function (e) { e.preventDefault(); selectGoal(id, fetchIssues); }}, content);
+    const li = h("li", {}, a);
     li.rowPart = content;
+    li.linkPart = a;
     return li;
   }, function (li, v) {
     patch(li.rowPart, [li.dataset.key, v], function (x) {
-      return [h("span", {}, x[0]), badge(x[1].state), h("span", {class: "count " + (x[1].n ? "some" : "zero")}, "答えの無い判断待ち: " + x[1].n)];
+      return [h("span", {}, x[0]), badge(x[1].state), h("span", {class: "count " + (x[1].n ? "some" : "zero")}, "対応待ち: " + x[1].n)];
     });
   });
 }
-function openSection(id) {
-  const s = ui.sections.get(id);
-  if (s && !s.el.open) s.el.open = true;
-}
 
 function makeSection(g) {
-  const done = ui.placement.get(g.id) === "done";
-  const s = {id: g.id, done: done, refs: [], issueData: null, fetchedAt: null, fetching: false, fetchError: null, lastTry: 0,
+  const s = Object.assign(sectionState(g.id, ui.atOpen), {gone: false, refs: [], fetching: false, fetchError: null, lastTry: 0,
     head: h("h3"), result: h("div"), evidence: h("div"),
     answeredHead: h("h4", {}, "答えた判断待ち"), answered: h("div"),
     eventsTitle: h("h4"), eventList: h("ul", {class: "plain"}),
     eventsEmpty: h("div", {}, h("h4", {}, "起きたこと"), h("p", {class: "sub"}, "まだ無い。")),
     issueTime: h("span", {class: "meta"}), issueAlerts: h("div", {"aria-live": "polite"}), issueList: h("ul", {class: "plain"}),
     issueEmpty: h("p", {class: "sub"}, "goal が引く issue は無い。"),
-    refreshBtn: h("button", {class: "secondary", type: "button"})};
+    refreshBtn: h("button", {class: "secondary", type: "button"})});
   s.refreshBtn.addEventListener("click", function () { fetchIssues(s); });
   s.events = h("details", {class: "fold"}, h("summary", {}, s.eventsTitle), s.eventList);
-  s.events.open = done;
-  s.el = h("details", {class: "goal", id: domId(g.id)}, h("summary", {}, s.head), s.result, s.evidence, s.answeredHead, s.answered,
+  s.el = h("section", {class: "goal", id: domId(g.id), hidden: true}, s.head, s.result, s.evidence, s.answeredHead, s.answered,
     h("h4", {}, "goal が引く issue"), h("div", {class: "issuehead"}, s.issueTime, s.refreshBtn), s.issueAlerts, s.issueList, s.issueEmpty,
     s.events, s.eventsEmpty);
-  s.el.open = !done;
-  // 人が開いたら、前に引いた時刻によらず引く
-  s.el.addEventListener("toggle", function () { if (s.el.open) fetchIssues(s); });
   paintIssues(s);
   return s;
 }
 function renderSections(goals) {
   const present = new Set(goals.map(function (g) { return g.id; }));
   // 読めなくなった goal の節は消さずに隠す (読めるようになったとき、開閉と最後に引いた状態を戻す)
-  for (const s of ui.sections.values()) s.el.hidden = !present.has(s.id) && !focusedIn(s.el);
+  for (const s of ui.sections.values()) s.gone = !present.has(s.id);
   for (const g of goals) {
     let s = ui.sections.get(g.id);
     if (!s) {
       s = makeSection(g);
       ui.sections.set(g.id, s);
-      document.getElementById(ui.placement.get(g.id)).append(s.el);
+      document.getElementById("detail").append(s.el);
     }
     fillSection(s, g);
   }
-  for (const region of ["active", "done"]) {
-    const shown = Array.from(document.getElementById(region).children).some(function (c) { return !c.hidden; });
-    document.getElementById(region + "-empty").hidden = shown;
-  }
+  paintSelection();
 }
 function fillSection(s, g) {
   patch(s.head, [g.id, g.state], function (v) { return [v[0], badge(v[1])]; });
-  patch(s.result, g.result, function (r) { return r == null ? null : [h("h4", {}, "結果"), h("p", {class: "pre"}, r)]; });
+  patch(s.result, g.result, function (r) { return r == null ? null : [h("h4", {}, "結果"), md(r)]; });
   patch(s.evidence, g.evidence, function (ev) {
-    return [h("h4", {}, "証拠"), ev.length ? h("ul", {class: "plain"}, ev.map(function (e) {
-      return h("li", {}, h("div", {class: "pre"}, e.condition),
-        h("div", {class: "meta"}, "確かめた対象: " + e.target + " / 確かめた時刻: " + e.checked_at), h("div", {class: "pre"}, e.fact));
-    })) : h("p", {class: "sub"}, "証拠はまだ無い。")];
+    return [h("h4", {}, "証拠"), evidenceList(ev)];
   });
-  const answered = g.questions.filter(function (q) { return q.answers.length; });
+  const answered = g.questions.filter(function (q) { return !q.open; });
   s.answeredHead.hidden = !answered.length;
   patchKeyed(s.answered, answered.map(function (q) { return [q.qid, q]; }), function () {
     const d = h("details", {class: "fold"});
     d.markPart = h("span");
     d.bodyPart = h("div");
     d.append(h("summary", {}, d.markPart), d.bodyPart);
-    d.open = s.done;
     return d;
   }, function (d, q) { fillAnswered(d, q); });
   s.eventsTitle.textContent = "起きたこと (" + g.events.length + ")";
@@ -717,29 +1801,75 @@ function fillSection(s, g) {
   s.eventsEmpty.hidden = g.events.length > 0;
   patch(s.eventList, g.events, function (evs) {
     return evs.slice().reverse().map(function (e) {
-      return h("li", {}, h("span", {class: "meta"}, e.at + " "), h("span", {class: "pre"}, e.text));
+      return h("li", {}, h("div", {class: "meta"}, e.at), md(e.text));
     });
   });
   if (JSON.stringify(s.refs) !== JSON.stringify(g.issues)) { s.refs = g.issues; paintIssues(s); }
 }
+// 人の答えが答えの当てはめに勝つ (人の答えがあれば、その受け取りで見出しを決める)。運んだ答えの受け取りを先に見せる
+function answeredMark(q) {
+  const carried = q.answers.filter(function (a) { return a.via !== "session"; });
+  if (carried.some(function (a) { return !a.acknowledged; })) return h("span", {class: "badge st-warning"}, icon("envelope"), "未読");
+  if (carried.length) return h("span", {class: "badge st-success"}, icon("check-circle"), "受け取り済み");
+  if (q.answers.length) return h("span", {class: "badge st-success"}, icon("chat-bubble-left"), "セッションで受けた");
+  return systemReading();
+}
+function systemReading() { return h("span", {class: "badge st-accent"}, icon("cpu-chip"), "システムの読み"); }
+function answerLine(a, q) {
+  if (a.unresolved) {
+    const sent = q.set_aside.find(function (s) { return s.ref === a.source; });
+    return h("li", {}, h("div", {class: "meta"}, a.at + " / システムの読み / 答えが決まらなかった理由"), md(a.text),
+      sent ? [h("div", {class: "meta"}, "元の答え (" + (VIA[sent.via] || sent.via) + " " + sent.at + "):"), plain(sent.text)] : null);
+  }
+  if (a.via === "reading") {
+    const src = q.bulk.find(function (b) { return b.ref === a.source; });
+    return h("li", {}, h("div", {class: "meta"}, a.at + " / システムの読み"), md(a.text),
+      src ? [h("div", {class: "meta"}, "元の一括の答え (" + (VIA[src.via] || src.via) + " " + src.at + "):"), plain(src.text)] : null);
+  }
+  const mark = a.via === "session" ? "セッションで受けた" : a.acknowledged ? "受け取り済み" : "未読";
+  return h("li", {}, h("div", {class: "meta"}, a.at + " / " + (VIA[a.via] || a.via) + " / " + mark), answerText(a, q.recommendation));
+}
 function fillAnswered(d, q) {
-  const answers = q.answers.slice().sort(byTime(function (a) { return a.at; }));
-  patch(d.markPart, [q.qid, answers], function (v) {
-    const acked = v[1].every(function (a) { return a.acknowledged; });
-    const mark = acked ? h("span", {class: "badge st-success"}, icon("check-circle"), "受け取り済み")
-      : h("span", {class: "badge st-warning"}, icon("envelope"), "未読");
-    return [h("strong", {}, v[0]), " ", mark, " ", h("span", {class: "meta"}, v[1][v[1].length - 1].at)];
+  const answers = answersOf(q);
+  patch(d.markPart, [q.qid, q.answers, q.readings], function (v) {
+    return [h("strong", {}, v[0]), " ", answeredMark(q), " ", h("span", {class: "meta"}, answers[answers.length - 1].at)];
   });
-  patch(d.bodyPart, [q.question, answers], function (v) {
-    return [h("div", {class: "pre"}, v[0]), h("ul", {class: "plain"}, v[1].map(function (a) {
-      return h("li", {}, h("div", {class: "meta"}, a.at + " / " + (VIA[a.via] || a.via) + " / " + (a.acknowledged ? "受け取り済み" : "未読")),
-        h("div", {class: "pre"}, a.text));
-    }))];
+  patch(d.bodyPart, [q.question, answers, q.bulk, q.set_aside], function (v) {
+    return [md(v[0]), h("ul", {class: "plain"}, v[1].map(function (a) { return answerLine(a, q); }))];
   });
 }
 
-async function fetchIssues(s) {
+// 自動の引き直しの数を絞り、browser が同じ相手へ同時に張れる接続を、答えの書き込みと記録の読み直しに残す。
+// 人が押すか開いた引き直しは、すぐに引くので数えない (screens.md「自動の読み直し」(C21))
+const trackerSlots = {free: ISSUE_FETCHES, waiters: [],
+  acquire: function () {
+    if (this.free > 0) { this.free--; return Promise.resolve(); }
+    const waiters = this.waiters;
+    return new Promise(function (resolve) { waiters.push(resolve); });
+  },
+  release: function () {
+    const next = this.waiters.shift();
+    if (next) next(); else this.free++;
+  }};
+// 人の操作による引き直し: 空きを待たずにすぐ引く
+function fetchIssues(s) {
   if (s.fetching || !ui.connected) return;
+  pullIssues(s);
+}
+// 人の操作なしの引き直し: 空きを待つ。待つ間は fetching にしないので、人が押した引き直しは待たずに走る
+async function fetchIssuesAuto(s) {
+  if (s.fetching || s.queued || !ui.connected) return;
+  s.queued = true;
+  s.lastTry = Date.now();
+  await trackerSlots.acquire();
+  s.queued = false;
+  try {
+    if (!s.fetching && ui.connected) await pullIssues(s);
+  } finally {
+    trackerSlots.release();
+  }
+}
+async function pullIssues(s) {
   s.fetching = true;
   s.lastTry = Date.now();
   paintIssues(s);
@@ -762,7 +1892,9 @@ async function fetchIssues(s) {
 function trackerTick() {
   const now = Date.now();
   for (const s of ui.sections.values()) {
-    if (s.el.open && !s.el.hidden && now - s.lastTry >= TRACKER_MS) fetchIssues(s);
+    // 進んでいる goal は、選んでいなくても引く (merge を待つ待ちを落とさない。screens.md「自動の読み直し」(C22))
+    const g = ui.goals.get(s.id);
+    if (((s.id === ui.selected && detailShown()) || (g && ACTIVE_STATES.includes(g.state))) && !s.gone && now - s.lastTry >= TRACKER_MS) fetchIssuesAuto(s);
   }
 }
 function fillIssueRow(li, i) {
@@ -813,6 +1945,8 @@ function renderUnreadable(list) {
 }
 
 renderNotify();
+document.getElementById("bulk").append(bulkPanel.el);
+updateBulk();
 loop();
 '''
 
@@ -823,7 +1957,7 @@ def page(token: str) -> str:
             .replace("__ICONS__", json.dumps(ICONS))
             .replace("__ACTIVE_STATES__", json.dumps(ACTIVE_STATES, ensure_ascii=False))
             .replace("__STATE_BADGES__", json.dumps(STATE_BADGES, ensure_ascii=False))
-            .replace("__SCRIPT__", SCRIPT))
+            .replace("__SCRIPT__", LOGIC + SCRIPT))
 
 
 def make_handler(root: Path, token: str):
@@ -874,7 +2008,8 @@ def make_handler(root: Path, token: str):
                 self._forbidden()
 
         def do_POST(self) -> None:
-            if urlsplit(self.path).path != "/answer" or not self._from_this_machine():
+            path = urlsplit(self.path).path
+            if path not in ("/answer", "/bulk", "/request", "/command") or not self._from_this_machine():
                 self._forbidden()
                 return
             try:
@@ -889,6 +2024,32 @@ def make_handler(root: Path, token: str):
             if not self._allowed(field("token")):
                 self._forbidden()
                 return
+            if path == "/bulk":
+                try:
+                    questions = _bulk_questions(field("questions"))
+                except ValueError:
+                    self._send(400, "bad request", "text/plain; charset=utf-8")
+                    return
+                text = None if field("answer") == "recommendation" else field("text") or ""
+                result = write_bulk(root, questions, text)
+                self._send_json(409 if result["errors"] else 200, result)
+                return
+            if path == "/command":
+                try:
+                    write_command(root, field("goal") or "", field("command") or "", field("basis") or "", field("text"))
+                except record.RecordError as e:
+                    self._send_json(409, {"error": str(e)})
+                    return
+                self._send_json(200, {"goal": field("goal"), "command": field("command")})
+                return
+            if path == "/request":
+                try:
+                    write_request(root, field("goal") or "", field("request") or "", field("action") or "", field("text") or "")
+                except record.RecordError as e:
+                    self._send_json(409, {"error": str(e)})
+                    return
+                self._send_json(200, {"goal": field("goal"), "request": field("request")})
+                return
             goal, qid = field("goal") or "", field("question") or ""
             try:
                 if field("answer") == "recommendation":
@@ -898,7 +2059,7 @@ def make_handler(root: Path, token: str):
             except record.RecordError as e:
                 self._send_json(409, {"error": str(e)})
                 return
-            self._send_json(200, {"goal": goal, "question": qid})
+            self._send_json(200, {"goal": goal, "question": qid, "at": record.now()})
 
         def log_message(self, format: str, *args: object) -> None:  # noqa: A002
             # 既定の log 行は要求行をそのまま含み、URL の query の token が残る

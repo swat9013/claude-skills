@@ -151,6 +151,17 @@ def _named_session(lake: Path, transcript: str) -> str:
     return str(path.relative_to(lake).with_suffix(""))
 
 
+def _session_transcript(lake: Path, session_id: str) -> str:
+    """session id に当たる main の transcript の path。当たる file が 1 つに決まらなければ、どれの session か決めずに止まる。"""
+    if not re.fullmatch(r"[A-Za-z0-9-]+", session_id):
+        raise Stopped("bad_argument", "session id は英数字と - だけで渡してください")
+    found = sorted(lake.glob(f"*/{session_id}.jsonl"))
+    if len(found) != 1:
+        raise Stopped("bad_argument", f"session id に当たる main の transcript が lake に {len(found)} 個あり、1 つに決まりません。"
+                      "渡した session id を確かめてください")
+    return str(found[0])
+
+
 def _check_named_agent(con: duckdb.DuckDBPyConnection, unreadable_dirs: int) -> None:
     """名指しした agent id の subagent の transcript が lake にちょうど 1 つあり、読めることを確かめる。
 
@@ -176,12 +187,14 @@ def _check_named_agent(con: duckdb.DuckDBPyConnection, unreadable_dirs: int) -> 
 
 
 def open_lake(lake: Path, population: tuple[str, ...], transcript: str | None = None,
-              agent: str | None = None) -> tuple[duckdb.DuckDBPyConnection, list[dict], int]:
+              agent: str | None = None, session: str | None = None) -> tuple[duckdb.DuckDBPyConnection, list[dict], int]:
     """読み取り専用で固めた接続に view を載せる。母集団は接続ごとに決め、`transcript` はそれを 1 session に、
-    `agent` は 1 つの subagent の transcript に絞る。"""
+    `agent` は 1 つの subagent の transcript に絞る。`session` は session id で、`transcript` の代わりに 1 session に絞る。"""
     lake = lake.resolve()
     if not lake.is_dir():
         raise Stopped("lake_missing", f"{lake} に lake がありません。Claude Code を使った環境で呼んでください")
+    if session is not None:
+        transcript = _session_transcript(lake, session)
     if agent is not None and not re.fullmatch(r"[^/\s]+", agent):
         raise Stopped("bad_argument", "agent id は Agent tool の結果が返した agentId を空白と / を含めずに渡してください")
     named_session = None if transcript is None else _named_session(lake, transcript)
@@ -570,13 +583,14 @@ def run_named_query(lake: Path, name: str, window: Window, consumer: str,
     params = _resolve_params(name, query, given or {})
     transcript = params[query.named_transcript] if query.named_transcript else None
     agent = params[query.named_agent] if query.named_agent else None
+    session = params[query.named_session_id] if query.named_session_id else None
     return _retry_on_lake_change(
-        lambda: _run_named_query_once(lake, name, query, params, transcript, agent, window, consumer))
+        lambda: _run_named_query_once(lake, name, query, params, transcript, agent, session, window, consumer))
 
 
 def _run_named_query_once(lake: Path, name: str, query: NamedQuery, params: dict[str, str], transcript: str | None,
-                          agent: str | None, window: Window, consumer: str) -> dict:
-    con, entries, unreadable_dirs = open_lake(lake, query.population(params), transcript, agent)
+                          agent: str | None, session: str | None, window: Window, consumer: str) -> dict:
+    con, entries, unreadable_dirs = open_lake(lake, query.population(params), transcript, agent, session)
     meta: dict[str, Any] = {}
     try:
         absent_optional, absent_counted = check_snapshot(con, entries, window, name)

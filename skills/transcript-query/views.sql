@@ -615,6 +615,24 @@ FROM (
     )
 );
 
+-- AskUserQuestion の結果の record から、問いごとに人の答えを開く。答えは問いの文を key にした object に載り、
+-- key は問いの順に並ぶ (JSON を MAP に写しても key の順は保たれる)。question_no はその key の並びの 1 始まりの順。
+-- 答えが文字列でない問いは行にしない。
+CREATE VIEW lake_question_answer AS
+SELECT path, transcript_kind, line_seq, record_uuid, ts, question_no, question, answer ->> '$' AS answer
+FROM (
+    SELECT path, transcript_kind, line_seq, record_uuid, ts,
+           unnest(map_keys(answers)) AS question, unnest(map_values(answers)) AS answer,
+           generate_subscripts(map_keys(answers), 1) AS question_no
+    FROM (
+        SELECT *, CAST(structured_result -> '$.answers' AS MAP(VARCHAR, JSON)) AS answers
+        FROM lake_record
+        WHERE contains(raw_line, '"answers"') AND record_type = 'user'
+          AND json_type(structured_result, '$.answers') = 'OBJECT'
+    )
+)
+WHERE json_type(answer) = 'VARCHAR';
+
 -- attachment の正規化。どの field に何が載るかは形式の事実なのでここで持つ。
 -- contains は record の解釈の前に行を絞る前置きで、外すと巨大な行の chunk で memory の上限を超える。
 CREATE VIEW lake_attachment AS

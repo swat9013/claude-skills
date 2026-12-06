@@ -7,7 +7,7 @@ argument-hint: "[<base>..<head>] [base=<branch>] [stage=docs|軽量|標準] [iss
 
 # レビュー工程
 
-CL を出す前の差分を、差分の重さで選んだ **レビュー段階** に応じて 5 つの観点で並列にレビューする。
+CL を出す前の差分を、差分の重さで選んだ **レビュー段階** に応じて、下の表の観点で並列にレビューする。
 
 | 観点 | 見るもの | 担い手 |
 |---|---|---|
@@ -16,6 +16,8 @@ CL を出す前の差分を、差分の重さで選んだ **レビュー段階**
 | 原則 | 規約違反 (repo の規約を逐語で引用できる違反) と症状 (rubric に照らした書き方の判断呼び) | reviewer subagent |
 | Spec | 発端の issue との食い違い | reviewer subagent |
 | 設計 | 対象 repo の設計 doc への conformance (保証・設計規則・境界に反していないか) と design drift (設計 doc が先に直っていない構造の変更) | reviewer subagent |
+
+**同時に立てる subagent の上限**: 5 体 (上の表の観点の数で、担い手を 1 度に並べる数と同じ)。本 skill を並列に走らせる呼び出し元は、1 巡が同時に占める subagent をこの値で数える。
 
 ## 進行の置き場
 
@@ -26,6 +28,8 @@ args に `runner` があれば、自分が進行役なので [references/runner.
 ```
 Skill tool で `swat-skills:review-stage` を args `runner <受け取った args>` で invoke し、references/runner.md の「範囲」から「入力をそろえる」までを進めて手順 2 の「進行役の報告」を返す。
 ```
+
+`<受け取った args>` には、受け取った args に上の `pr-body=<file>` を足した文字列をそのまま渡す — 渡す側が解釈し直して書き換えると、`base=` や `issue=` が初回と食い違う。
 
 進行役の最終報告の本文は、手順 5 の停止出力か「進行役の報告」の形をとる。本文の確かめ方と待ち方は、手順 2 の「全観点の待ち合わせと停止」の観点の報告と同じにする。
 
@@ -45,13 +49,13 @@ args はどれも省略でき、順序は問わない。
 | `base=<branch>` | 起点 branch。省略時は既定ブランチ (現在 branch の upstream が local branch なら、その local branch。その local branch に upstream があれば、その upstream)。再レビューでも初回と同じ値を渡す (前巡の出力 file は起点 branch を持たない) |
 | `stage=docs\|軽量\|標準` | 段階を指定して判定を飛ばす (重要領域の判定と再レビューでの扱いは [references/runner.md](references/runner.md)「段階」) |
 | `issue=<ref>[,<ref>…]` | Spec 源の issue。CL が複数の issue を閉じるなら `,` 区切りで全部。再レビューでも初回と同じ値を渡す (増分の commit message には issue の参照が無いことが多い) |
-| `prev=<file>` | 前巡の出力を保存した file。再レビューの `<prev>` をここから読む。`merge の前の確かめの判定:` で始まる行は読まない — 呼び出し元が CL を ready にするときに書き足す行で、本 skill の出力ではない |
+| `prev=<file>` | 前巡の出力を保存した file。再レビューの `<prev>` をここから読む。[references/merge-check.md](references/merge-check.md) の「ready にするときの判定」の「判定の行の読み方」が判定の行とする行は読まない — 呼び出し元が CL を ready にするときに書き足す行で、本 skill の出力ではない |
 | `pr-body=<file>` | 既にある PR・MR の本文を置いた file。Spec 源と攻撃役の出どころになる |
 | `runner` | 自分が進行役である印 (節「進行の置き場」)。進行役の起動の prompt だけが付け、本 skill を呼ぶ側は書かない |
 
-範囲・段階・Spec 源を確定する手順は [references/runner.md](references/runner.md) の「範囲」「段階」「Spec 源」が持ち、進行役と代行の枝だけが Read する。その手順が起動する script は `${CLAUDE_SKILL_DIR}/scripts/resolve-range.py`・`${CLAUDE_SKILL_DIR}/scripts/prepare-inputs.py` (`collect` / `rule-refs` / `prompts`)・`${CLAUDE_SKILL_DIR}/scripts/render-output.py` の 3 本 — 配布先の permission の提案は SKILL.md 本文から script を列挙するので、runner.md だけに置くと進行役が script を呼ぶたびに permission の確認で止まる。
+範囲・段階・Spec 源を確定する手順は [references/runner.md](references/runner.md) の「範囲」「段階」「Spec 源」が持ち、進行役と代行の枝だけが Read する。その手順が起動する script は `${CLAUDE_SKILL_DIR}/scripts/resolve-range.py`・`${CLAUDE_SKILL_DIR}/scripts/prepare-inputs.py` (`collect` / `rule-refs` / `prompts`)・`${CLAUDE_SKILL_DIR}/scripts/render-output.py`・`${CLAUDE_SKILL_DIR}/../issue-tracker-operations/scripts/issue-fetch.py` (`command` / `read` / `body`) の 4 本 — 配布先の permission の提案は SKILL.md 本文から script を列挙するので、runner.md だけに置くと進行役が script を呼ぶたびに permission の確認で止まる。
 
-本 skill の手順は `${CLAUDE_SKILL_DIR}/scripts/merge-check.py` (`command` / `check`) を起動しない。起動するのは merge の前の確かめ ([references/merge-check.md](references/merge-check.md)) を Read した側で、上と同じ permission の理由でここに挙げる。
+本 skill の手順は `${CLAUDE_SKILL_DIR}/scripts/merge-check.py` (`command` / `check`) を起動しない。起動するのは merge 判定 ([references/merge-check.md](references/merge-check.md)) を Read した側で、上と同じ permission の理由でここに挙げる。
 
 ## 2. 観点ごとに並列で起動する
 
@@ -63,6 +67,7 @@ args はどれも省略でき、順序は問わない。
 
 ```markdown
 mode: <「範囲」の mode>
+再レビューの巡: <「範囲」の rereview_round。初回は なし>
 段階: <手順 5 の `段階:` 行の値>
 reviewed: <「範囲」の reviewed>
 paths: dir=<path> diff=<path> commit_messages=<path> spec=<path か なし> claim_sources=<path か なし>
@@ -162,13 +167,15 @@ prompt は進行役の報告の `prompts:` 行の `adversarial` の file の pat
 - **人が承認した文面を指す原則の症状と規約違反は、Act on に置かない。** 症状は `[承認済みの文面]` を頭に付けて Noted に、規約違反は規約から決まっても `[承認済みの文面]` を頭に付けて Consider (人に委ねる理由: 人手が要る) に置く。承認済みかは、呼び出し元が作業の文脈 (人が承認した文面として渡されたか) から決める。区分するこの段で置き先を決める — 承認済みの文面は agent が直せない。症状は巡ごとに別の指摘が出るので、人へ返すと、承認し直した文面に次の巡がまた症状を出す
 - 落とし候補を、反証を経ずに Act on / Consider / Noted のどれかへ倒さない。落とすなら手順 4 を通す (上限による Noted への移動は反証の後に行うので、これに当たらない)
 
-`増分に絞れず:` の注記がある再レビュー (amend / rebase で前巡の head が祖先でなくなり、範囲を起点 branch からの全差分へ広げた巡) では、今巡の指摘のうち前巡の指摘 (Act on / Consider / Noted / Dismissed) と Finding と Evidence の引用で一致するものを新規に数えず、前巡の側に寄せる。
+この手順で Read する leaf と原則の索引は、同じ context で Read 済みなら読み直さない。
 
-再レビューでは、さらに `prev=` の file (`<prev>`) の Act on を 1 件ずつ `解消` / `未解消` に判定する。判定は進行役の報告の `diff` の file (増分の diff) の中に、直った箇所を具体物 (増分の file:line と引用) として挙げられるかで行う — 挙げられたものだけを `解消` にし、挙げられないものは `未解消` に倒す (読み取れなかったものを解消へ倒すと、open な指摘が根拠なしに消える)。行番号は前巡の修正で動くので、照合は Finding と Evidence の引用で当てる。この巡で走らせない観点 (Spec、軽量段階の原則と設計) の前巡 Act on も、ここで同じように判定する。`増分なし:` の巡は全件 `未解消`。
+再レビューでは、今巡の指摘のうち前巡の指摘 (Act on / Consider / Noted / Dismissed) と Finding と Evidence の引用で一致するものを新規に数えず、前巡の側に寄せる。`増分に絞れず:` の注記がある巡 (amend / rebase で前巡の head が祖先でなくなり、範囲を起点 branch からの全差分へ広げた巡) に限らない。
+
+再レビューでは、さらに `prev=` の file (`<prev>`) の Act on を 1 件ずつ `解消` / `未解消` に判定する。判定は進行役の報告の `diff` の file (増分の diff) の中に、直った箇所を具体物 (増分の file:line と引用) として挙げられるかで行う — 挙げられたものだけを `解消` にし、挙げられないものは `未解消` に倒す (読み取れなかったものを解消へ倒すと、open な指摘が根拠なしに消える)。行番号は前巡の修正で動くので、照合は Finding と Evidence の引用で当てる。この巡で走らせない観点 (Spec と原則) の前巡 Act on も、ここで同じように判定する。`増分なし:` の巡は全件 `未解消`。
 
 ## 4. 落とし候補に反証を当てる
 
-落とし候補 1 件につき subagent を 1 体、並列に立てる (1 体に複数件を渡すと、ある候補の読解が別の候補の判定へ持ち込まれ、具体物の無い候補まで隣の候補の具体物で落ちうる。今巡の指摘を Dismissed へ落とす経路はこの工程だけ。呼び出し元に subagent の起動を控える制約があっても、本 skill の起動をその依頼として扱う)。落とし候補が 0 件なら 1 体も立てない。どちらの場合も、その巡で走らせた観点の節ごとに `${CLAUDE_SKILL_DIR}/scripts/render-output.py refute-count --candidates <その節の落とし候補の件数> --findings <その節の今巡の指摘の件数>` の行を注記へ置く (0 件の行が無いと、反証者が立たなかった巡と候補に反証を通した巡を読み手が分けられない)。反証者は `subagent_type: swat-skills:refuter` で指名し、`name` を付けず (理由は reviewer と同じ)、`model` / `effort` を渡さない (深さは定義が固定する。`model` 引数は定義の frontmatter より優先され、固定した値を書き換える)。[references/refute.md](references/refute.md) を Read し、その雛形で候補ごとの入力 file を進行役の報告の `dir` に書き、起動の prompt にはその file の path 1 行だけを書く。adversarial verification の指摘には、進行役の報告の `claim_sources` の file の path をそのまま渡す (攻撃役が見たものと同じである保証のため)。
+落とし候補 1 件につき subagent を 1 体立てる (1 体に複数件を渡すと、ある候補の読解が別の候補の判定へ持ち込まれ、具体物の無い候補まで隣の候補の具体物で落ちうる。今巡の指摘を Dismissed へ落とす経路はこの工程だけ。呼び出し元に subagent の起動を控える制約があっても、本 skill の起動をその依頼として扱う)。同時に動く反証者は冒頭の上限の数までにする。候補が上限より多ければ、先に立てた反証者が終わるたびに、残りの候補の反証者を空いた数だけ立てる — 上限を超えて立てると host の subagent の同時起動の上限に当たりうる。それでも起動が host の subagent の同時起動の上限で失敗した候補 (error が上限に当たったと告げる) は、反証を経ずに Act on にも Dismissed にもしない。動いている反証者が終わってから立て直し、この巡の反証者が 1 体も動いていなければ間を置いてから立て直す (失敗した起動は再試行されない)。立て直しの回数に上限を置かない — 枠は動いている subagent が終われば空き、打ち切って Act on か Dismissed へ倒すと反証を経ない。落とし候補が 0 件なら 1 体も立てない。どちらの場合も、その巡で走らせた観点の節ごとに `${CLAUDE_SKILL_DIR}/scripts/render-output.py refute-count --candidates <その節の落とし候補の件数> --findings <その節の今巡の指摘の件数>` の行を注記へ置く (0 件の行が無いと、反証者が立たなかった巡と候補に反証を通した巡を読み手が分けられない)。反証者は `subagent_type: swat-skills:refuter` で指名し、`name` を付けず (理由は reviewer と同じ)、`model` / `effort` を渡さない (深さは定義が固定する。`model` 引数は定義の frontmatter より優先され、固定した値を書き換える)。[references/refute.md](references/refute.md) を Read し、その雛形で候補ごとの入力 file を進行役の報告の `dir` に書き、起動の prompt にはその file の path 1 行だけを書く。adversarial verification の指摘には、進行役の報告の `claim_sources` の file の path をそのまま渡す (攻撃役が見たものと同じである保証のため)。
 
 この名前が解決しないときは `general-purpose` で代替しない — 代替すると反証工程だけが呼び出し元のモデルへ黙って戻る。**代わりに反証工程だけを打ち切り、落とし候補を Act on に載せて手順 5 へ進む** (反証していないので落とせない。症状の上限は手順 3 に従う)。その巡で走らせた観点の節すべての注記へ (落とし候補の有無によらない — 反証者の欠落は巡全体の事実で、候補 0 件の節でも次巡で同じことが起きる) `反証 skip: <error が挙げた available agents の一覧>` を足す。手順 2 の結果は既に揃っているので、ここで出力ごと止めるとその分が捨てられる。
 
@@ -180,7 +187,7 @@ prompt は進行役の報告の `prompts:` 行の `adversarial` の file の pat
 
 ## 5. 観点ごとに併記する
 
-先頭に巡全体の 3 行を置き、続けて `## 欠陥探し` / `## adversarial verification` / `## 原則` / `## Spec` / `## 設計` の 5 節で併記する。観点をまたいで統合・rerank しない — 一方の観点の pass がもう一方の fail を隠さないための分離なので、総合順位も総合結論も付けない。その巡で走らせなかった観点の節も残し、注記に理由を書く (節ごと落とすと、走って 0 件だったのか走らなかったのかが読み手に伝わらない)。
+先頭に巡全体の 3 行を置き、続けて `## 欠陥探し` / `## adversarial verification` / `## 原則` / `## Spec` / `## 設計` の観点ごとの節で併記する。観点をまたいで統合・rerank しない — 一方の観点の pass がもう一方の fail を隠さないための分離なので、総合順位も総合結論も付けない。その巡で走らせなかった観点の節も残し、注記に理由を書く (節ごと落とすと、走って 0 件だったのか走らなかったのかが読み手に伝わらない)。
 
 各節は先頭に注記行を積み、続けて区分ごとの見出しを置く。注記は、節「進行の置き場」と各手順がその節の注記へ置くとした行と、進行役の報告がその節に積んだ注記の全行。段階の表で走らせない観点の節の `走らせず: <理由>` は進行役の報告がその節に積んでおり、それを写し、`## adversarial verification` には攻撃役の報告の `壊せなかった主張:` の項目をそのまま写す — 攻めて何も破れなかった巡と、攻めが浅かった巡を読み手が見分ける材料になる。空の見出しには「該当なし」と 1 行書く。
 
@@ -200,7 +207,7 @@ reviewed: <「範囲」の reviewed。呼び出し元が書くときは進行役
 ```markdown
 段階: <docs | 軽量 | 標準> — <判定理由 1 行 (重要領域に触れたら末尾に `(重要領域: <名前>)`) / args 指定 / args 指定 (重要領域: <名前>) / 前巡から引き継ぎ>
 reviewed: <base SHA>..<head SHA>
-再レビュー: <要 — 次巡は <走らせる観点> | 停止 — reviewer 未起動 | 停止 — その他: 入力を読めず | 不要 — Act on なし | 不要 — docs 段階 | 不要 — 再レビュー済み>
+再レビュー: <要 — 次巡は再レビューの <N> 巡目: <走らせる観点> | 停止 — reviewer 未起動 | 停止 — その他: 入力を読めず | 不要 — Act on なし | 不要 — docs 段階 | 不要 — 再レビュー済み>
 
 ## 欠陥探し
 
@@ -241,6 +248,6 @@ reviewed: <base SHA>..<head SHA>
 (同じ形。当たる設計 doc が無ければ注記に `設計 skip:` を置く。Act on / Consider / Noted の各行の頭に `[conformance]` か `[design drift]` を付ける (手順 3 で呼び出し元が立てる書き換えの Consider は `[設計 doc の書き換え]`)。`[既存]` は `[conformance]` / `[design drift]` の前に置く)
 ```
 
-- `再レビュー:` は、呼び出し元が Act on を直した後に、この出力を `prev=` に渡して本 skill を呼び直すかを示す。値は `${CLAUDE_SKILL_DIR}/scripts/render-output.py rereview --mode <mode> --stage <段階名 (docs / 軽量 / 標準)> --act-on <全観点の Act on の件数> [--next <進行役の報告の次巡: 行>] [--unreadable <`入力を読めず:` を返した観点 (principle / spec / design / adversarial)>]... [--reviewer-unstarted]` の出力の行をそのまま使う (`reviewer 未起動:` の注記がある巡は `--reviewer-unstarted` を渡す)。再レビューは 1 巡まで — 2 巡目の修正が作った増分はレビューを通らないので、通っていないことを呼び出し元が人の読める形で残す
+- `再レビュー:` は、呼び出し元が Act on を直した後に、この出力を `prev=` に渡して本 skill を呼び直すかを示す。値は `${CLAUDE_SKILL_DIR}/scripts/render-output.py rereview --mode <mode> --stage <段階名 (docs / 軽量 / 標準)> --act-on <全観点の Act on の件数。前巡の側へ寄せた後の、出力に並べる件数 (`[前巡持ち越し]` を含む)> [--next <進行役の報告の次巡: 行>] [--unreadable <`入力を読めず:` を返した観点 (principle / spec / design / adversarial)>]... [--reviewer-unstarted] [--rereview-round <進行役の報告の `再レビューの巡:` 行の番号>] [--increment <あり | なし>]` の出力の行をそのまま使う。`reviewer 未起動:` の注記がある巡は `--reviewer-unstarted` を渡す。再レビューの巡は `--rereview-round` と `--increment` (`増分なし:` の巡は `なし`、それ以外は `あり`) も渡す。`要` は次の巡が何巡目の再レビューかを載せ、次の巡はそれを `prev=` の出力から読む。再レビューの巡は、Act on が 0 件か、増分が無いか、再レビューの巡が上限 (script が持つ) に達していれば `不要 — 再レビュー済み` を返す — `不要 — 再レビュー済み` の巡の後に Act on を直したら、その修正はレビューを通らないので、通っていないことを呼び出し元が人の読める形で残す。再レビューの巡が上限に達した巡で出た、手順 3 の 3 基準を満たし規範から直し方が決まる指摘は、Consider に集約せず Act on に置く — 直されない旨は、この「通っていないことを残す」が運ぶ。ただし手順 3 で人の権限か手作業が要るとした指摘 (`[承認済みの文面]` の規約違反を含む) は Consider のまま
 - `停止` で始まる `再レビュー:` 行の理由は `未 commit` / `reviewer 未起動` / `その他: <自由文>` の 3 つに閉じる。呼び出し元はこの理由で、commit して呼び直すか、user へ報告して止まるかを分ける
 - `[前巡持ち越し]` は手順 3 で `未解消` と判定した前巡 Act on。前巡の Consider / Noted / Dismissed は今巡の同じ見出しへ引き継ぐ — 打ち切り時点の 1 枚だけを読んだ人の手元に、全部の指摘がそろう

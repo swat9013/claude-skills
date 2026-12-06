@@ -5,12 +5,13 @@
 # ///
 """review-stage の巡の入力を一時ディレクトリへそろえ、path を JSON で stdout へ出す。
 
-2 回に分けて呼ぶ。`collect` は差分と commit 一覧を取得し、file ごとの insertions と commit message・
+2 回に分けて呼ぶ。`collect` は差分と commit 一覧を取得し、commit message・
 PR 本文の issue ref を返す。呼び出し元が段階を判定した後の `prompts` は、段階と巡から走らせる観点を
-導き、rubric の読み込み・issue 本文の取得 (tracker の種類は remote の host から決める)・規約の収集
-(CLAUDE.md・`paths` が当たる `.claude/rules/`・宣言された規約)・観点ごとの prompt の組み立てを行う。
-実行されるコードかと重要領域の判定 (段階の判定)・issue の置き場の解決・当たる設計 doc の決定・
-指摘の区分・反証者の prompt は読解が要るので本 script は持たない。
+導き、rubric の読み込み・規約の収集 (CLAUDE.md・`paths` が当たる `.claude/rules/`・宣言された規約)・
+観点ごとの prompt の組み立てを行う。issue 本文は呼び出し元が取得して `--issue-file` で渡し、本 script は
+tracker を撃たない。実行されるコードかと重要領域の判定 (段階の判定)・issue の置き場の解決・issue 本文の取得と
+ref が issue か pull request かの見分け・当たる設計 doc の決定・指摘の区分・反証者の prompt は、読解か
+tracker の資格情報が要るので本 script は持たない。
 
 invariant:
 
@@ -24,18 +25,21 @@ invariant:
 7. git の失敗・入力の欠けは exit 非 0 で、stderr の 1 行目に要約を出す
 8. `.gitattributes` が生成物と宣言した file (`linguist-generated` / `gitlab-generated`) は diff の file
    から除き、除いた path を notes と観点ごとの prompt に残す。numstat と変更 file の一覧からは除かない
-9. insertions は binary の file を 0 行とし、rename は移動先の path に数える
-10. issue ref は作業 branch の merge でない commit (first-parent) の message と PR 本文の `#N` と `<置き場>#N` (置き場は `/` 区切り) だけを引き、
+9. issue ref は作業 branch の merge でない commit (first-parent) の message と PR 本文の `#N` と `<置き場>#N` (置き場は `/` 区切り) だけを引き、
     MR の参照 (`!N`) は引かない
-11. 段階と巡から観点の組が決まらない組み合わせ (docs 段階の再レビュー) は exit 非 0
-12. remote の host から tracker の種類を決められない ref は止めずに取得の失敗として notes へ残す
-13. `rule-refs` は、差分が設計規則の行 (番号か文) を変えた置き場ごとに、変えた番号を引く head の tree の行を並べる。
-    設計規則は置き場の `domain.puml` の note の、行頭 (字下げを除く) が `(<数字>)` の行で、merge-base と head の
-    note を番号ごとに比べて (番号で始まらない note の行は直前の規則の続き)、文が変わった・足された・消された番号を
-    「変えた番号」にし、一覧の先頭に変える前と変えた後の文を並べる。差分が触れた置き場に `domain.puml` が無ければ、
-    一覧を作れない旨を `notes` に返す。行を拾う規則は次のとおり
-    (番号と中身の対応は推論でしか決まらないので、拾うのは字面だけで、照らすのは設計の観点に任せる)
-    - その置き場の中の file (`domain.puml` を除く): 接頭辞の無い `(<数字>)` はどれも設計規則の番号として読む
+10. 段階と巡から観点の組が決まらない組み合わせ (docs 段階の再レビュー) は exit 非 0
+11. issue 本文は `--issue-file` で渡された file だけから読み、tracker の CLI を撃たない
+12. Spec 源から除外した ref (`--issue-excluded`) は本文を持たず、欠落 (Spec 源欠落・出どころ欠落) に数えず、
+    Spec を走らせる巡で Spec の notes に `Spec 源から除外: <ref>: <理由>` を 1 件 1 行で残す
+13. `rule-refs` は、差分が設計規則の行 (番号か本文) を変えた置き場ごとに、変えた番号を引く head の tree の行を並べる。
+    設計規則は置き場の `README.md` の設計規則の表 (見出しの行の 1 つ目の欄が `設計規則` で始まり、`検査` の欄を持つ表)
+    の、1 つ目の欄が `(<数字>)` の行で、merge-base と head の表の `本文` の欄を番号ごとに比べて、本文が変わった・
+    足された・消された番号を「変えた番号」にし、一覧の先頭に変える前と変えた後の本文を並べる。merge-base に
+    `README.md` が無ければ、head の設計規則はすべて足された番号にする。差分が触れた置き場の head に `README.md` が
+    無いときと、どちらかの側の設計規則の表に `本文` の欄が無いときは、一覧を作れない旨を `notes` に返す
+    (本文の欄の無い表を読む互換は持たない)。行を拾う規則は次のとおり
+    (番号と中身の対応は推論でしか決まらないので、拾うのは字面だけで、突き合わせるのは設計の観点に任せる)
+    - その置き場の中の file (`README.md` の設計規則の表の行を除く): 接頭辞の無い `(<数字>)` はどれも設計規則の番号として読む
       (設計 doc の中で接頭辞の無い番号は設計規則だけが使う。ほかの設計 doc の番号を引く行も拾い、見分けは設計の観点に任せる)
     - 置き場の外の file: `設計規則` か `domain.puml` の後ろ 40 字以内 (`|` を越えない) に続く `(<数字>)` の並び
       (`・` `、` `,` で並べたものと、`〜` の範囲) と、`設計規則 7` のような括弧の無い番号を読む。ほかの置き場の中の file では、行がその置き場の名前
@@ -77,14 +81,13 @@ STAGES = ("docs", "軽量", "標準")
 # docs 段階の再レビューは来ない (docs 段階の出力は再レビューを要さない)
 PERSPECTIVE_TABLE: dict[str, tuple[tuple[str, ...], tuple[str, ...] | None]] = {
     "docs": (("principle", "spec", "design"), None),
-    "軽量": (("defect", "adversarial", "principle", "spec", "design"), ("defect", "adversarial")),
-    "標準": (("defect", "adversarial", "principle", "spec", "design"), ("defect", "adversarial", "principle", "design")),
+    "軽量": (("defect", "principle", "spec"), ("defect",)),
+    "標準": (("defect", "adversarial", "principle", "spec", "design"), ("defect", "adversarial", "design")),
 }
 # 出力の節の順と名前
 SECTION_NAMES = {
     "defect": "欠陥探し", "adversarial": "adversarial verification", "principle": "原則", "spec": "Spec", "design": "設計",
 }
-ISSUE_REF = re.compile(r"(?:(?P<host>github|gitlab):)?(?P<placement>.+)#(?P<number>\d+)")
 # commit message と PR 本文の issue ref。前が英数字・`/`・`!`・`#` の `#N` (URL の断片・MR の `!N`) と、
 # 後ろに英数字が続くもの (色の `#123abc`) は引かない
 # \w は ASCII に絞る: 日本語の助詞が続く `#12を閉じる` や前に付く `対応#3` も引く
@@ -93,20 +96,18 @@ RE_REVIEW_ITEM_HEAD = (
     "- この差分は前巡のレビューへの修正で、読む範囲は <diff> に写っているものだけです。base より前の commit や、"
     "増分に写っていないコード・文書の file を追加で読まないでください (それ以前は前巡が読み終えています)。"
 )
-RE_REVIEW_ITEM_TAIL = {
-    "principle": "<rules>・<declared-rules> の file は読んでかまいません。<commit-messages> の file は前巡までの commit を含み、全部読んでかまいません",
-    "design": "<design-docs> の設計 doc は読んでかまいません",
-}
+RE_REVIEW_ITEM_TAIL = "<design-docs> の設計 doc は読んでかまいません"
 # GitHub と GitLab が PR・MR の差分で生成物として畳む属性
 GENERATED_ATTRIBUTES = ("linguist-generated", "gitlab-generated")
 EXCLUDED_FILE = "excluded-generated.txt"
 RE_REVIEW_LINE = "この差分は前巡のレビューへの修正です。修正が既存の主張を壊していないかを攻めてください"
 RULE_REFS_FILE = "rule-refs.txt"
-RULE_DIAGRAM = "domain.puml"
-NOTE_OPEN = re.compile(r"^\s*note\b")
-NOTE_INLINE = re.compile(r"^\s*note\b[^:]*:")
-NOTE_CLOSE = re.compile(r"^\s*end\s*note\b")
-RULE_LINE = re.compile(r"^\s*\((\d+)\)\s*(.*)")
+RULE_TABLE_DOC = "README.md"
+RULE_TABLE_HEAD = "設計規則"
+RULE_CHECK_COLUMN = "検査"
+RULE_BODY_COLUMN = "本文"
+RULE_NUMBER_CELL = re.compile(r"^\((\d+)\)$")
+CELL_SEPARATOR = re.compile(r"(?<!\\)\|")
 REF_ANCHOR = re.compile(r"設計規則|domain\.puml")
 BARE_AFTER_ANCHOR = re.compile(r"\s*(\d+)(?![\d)]|\s*[つ件本個])")
 NEXT_BARE = re.compile(r"\s*([・、,〜～])\s*(\d+)(?![\d)]|\s*[つ件本個])")
@@ -143,22 +144,6 @@ def _generated_paths(base: str, head: str) -> list[str]:
     return sorted({path.decode() for path, _, value in triples if value in (b"set", b"true")})
 
 
-def _insertions(base: str, head: str) -> dict[str, int]:
-    """file ごとの insertions。binary の行 (`-`) は 0 行、rename は移動先の path に数える。"""
-    # -z は rename を「insertions\tdeletions\t」の後に移動元と移動先を NUL 区切りで並べる
-    fields = iter(_git("diff", "--numstat", "-z", f"{base}...{head}").decode(errors="replace").split("\0"))
-    result: dict[str, int] = {}
-    for field in fields:
-        if not field:
-            continue
-        added, _, path = field.split("\t", 2)
-        if not path:  # rename / copy: 次の 2 つが移動元と移動先
-            next(fields, None)
-            path = next(fields, "")
-        result[path] = 0 if added == "-" else int(added)
-    return result
-
-
 def issue_refs(text: str) -> list[str]:
     """本文から issue ref (`#N` / `<置き場>#N`) を出現順に重複なく引く。"""
     return list(dict.fromkeys(f"{placement or ''}#{number}" for placement, number in TEXT_ISSUE_REF.findall(text)))
@@ -180,7 +165,6 @@ def collect(base: str, head: str, log_base: str | None, pr_body: str | None = No
         (out / name).write_bytes(_git(*git_args))
         result[key] = str(out / name)
     (out / EXCLUDED_FILE).write_text("".join(f"{p}\n" for p in generated))
-    result["insertions"] = _insertions(base, head)
     # commit message はレビュー対象 repo に、PR 本文はその PR が載った置き場に載った文面 (置き場の読み方が違う)。
     # 作業 branch の commit だけから引く (first-parent の merge でない commit): 取り込んだ branch の commit と
     # `Merge pull request #N` の番号は別の PR のもので、この差分の issue ではない
@@ -200,44 +184,6 @@ class Issue:
     failure: str | None = None
 
 
-def _remote_tracker() -> tuple[str | None, str]:
-    """remote の host から tracker の種類 (github / gitlab) を決める。決められなければ (None, 理由)。"""
-    names = _git("remote").decode().split()
-    kinds = set()
-    for name in names:
-        url = _git("remote", "get-url", name).decode().strip()
-        host = re.sub(r"^[\w+.-]+://", "", url).split("/")[0].split("@")[-1].split(":")[0].lower()
-        kinds.add("github" if "github" in host else "gitlab" if "gitlab" in host else f"不明な host {host}")
-    if len(kinds) == 1 and (kind := next(iter(kinds))) in ("github", "gitlab"):
-        return kind, ""
-    found = "・".join(sorted(kinds)) if kinds else "remote が無い"
-    return None, f"remote の host から tracker を決められない ({found}) — github: か gitlab: を付けて渡す"
-
-
-def _fetch_issue(ref: str) -> Issue:
-    m = ISSUE_REF.fullmatch(ref)
-    if m is None:
-        raise ValueError(f"--issue の形が違う: {ref} ([github:|gitlab:]<置き場>#<番号>)")
-    number, placement, host = m["number"], m["placement"], m["host"]
-    if host is None:
-        host, failure = _remote_tracker()
-        if host is None:
-            return Issue(ref, None, failure)
-    if host == "github":
-        argv, key = ["gh", "issue", "view", number, "-R", placement, "--json", "body"], "body"
-    else:
-        argv, key = ["glab", "issue", "view", number, "-R", placement, "--output", "json"], "description"
-    try:
-        proc = subprocess.run(argv, check=True, capture_output=True, text=True)
-        body = json.loads(proc.stdout).get(key)
-    except subprocess.CalledProcessError as e:
-        lines = (e.stderr or "").strip().splitlines()
-        return Issue(ref, None, lines[0] if lines else f"exit {e.returncode}")
-    except (OSError, json.JSONDecodeError) as e:
-        return Issue(ref, None, f"{type(e).__name__}: {e}")
-    return Issue(ref, body) if body and body.strip() else Issue(ref, None, "本文が空")
-
-
 def _read_issue_file(spec: str) -> Issue:
     ref, sep, path = spec.partition("=")
     if not sep:
@@ -247,6 +193,13 @@ def _read_issue_file(spec: str) -> Issue:
     except (OSError, UnicodeDecodeError) as e:
         return Issue(ref, None, f"{type(e).__name__}: {e}")
     return Issue(ref, body) if body.strip() else Issue(ref, None, "本文が空")
+
+
+def _split_ref_reason(option: str, spec: str) -> tuple[str, str]:
+    ref, sep, reason = spec.partition("=")
+    if not sep or not ref or not reason:
+        raise ValueError(f"{option} の形が違う: {spec} (<ref>=<理由>)")
+    return ref, reason
 
 
 def _spec_text(issues: list[Issue]) -> str:
@@ -315,13 +268,13 @@ def _rule_files(repo_root: Path, changed: list[str]) -> tuple[list[str], list[st
 
 
 def _perspectives(stage: str, round_: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """段階と巡から、この巡に走らせる観点と、次巡 (再レビュー) に走らせる観点。"""
+    """段階と巡から、この巡に走らせる観点と、次巡 (再レビュー) に走らせる観点。再レビューの次巡も再レビューで、同じ観点を走らせる。"""
     first, again = PERSPECTIVE_TABLE[stage]
     if round_ == "first":
         return first, again or ()
     if again is None:
         raise ValueError(f"{stage} 段階に再レビューの巡は無い (--stage {stage} --round {round_})")
-    return again, ()
+    return again, again
 
 
 def _section_line(names: tuple[str, ...]) -> str:
@@ -350,9 +303,10 @@ def prompts(args: argparse.Namespace) -> dict:
     if "design" in run and bool(args.design_doc) == bool(args.design_skip):
         raise ValueError("設計を走らせる巡は --design-doc か --design-skip のどちらか一方が要る")
 
-    issues = [_fetch_issue(ref) for ref in args.issue] + [_read_issue_file(s) for s in args.issue_file]
-    issues += [Issue(ref, None, reason) for ref, _, reason in (s.partition("=") for s in args.issue_missing)]
+    issues = [_read_issue_file(s) for s in args.issue_file]
+    issues += [Issue(ref, None, reason) for ref, reason in (_split_ref_reason("--issue-missing", s) for s in args.issue_missing)]
     missing = "; ".join(f"{i.ref}: {i.failure}" for i in issues if i.body is None)
+    excluded_refs = [_split_ref_reason("--issue-excluded", s) for s in args.issue_excluded]
     spec = _spec_text(issues)
     notes: dict[str, list[str]] = {name: [] for name in SECTION_NAMES}
     result: dict = {
@@ -370,7 +324,10 @@ def prompts(args: argparse.Namespace) -> dict:
     if missing and "adversarial" in run:
         notes["adversarial"].append(f"出どころ欠落: {missing}")
     if "spec" in run:
-        if not issues:
+        notes["spec"] += [f"Spec 源から除外: {ref}: {reason}" for ref, reason in excluded_refs]
+        if not issues and excluded_refs:
+            notes["spec"].append("Spec skip: Spec 源の ref をすべて除外した")
+        elif not issues:
             notes["spec"].append("Spec skip: issue ref が無い")
         elif not spec:
             notes["spec"].append(f"Spec skip: 本文を取得できなかった: {missing}")
@@ -385,9 +342,7 @@ def prompts(args: argparse.Namespace) -> dict:
     ) if excluded else ""
     common = {"DIFF": str(diff), "COMMITS": str(commits), "EXCLUDED_LINE": excluded_line}
     adoption = (PROMPTS_DIR / "adoption-rules.md").read_text().rstrip("\n")
-
-    def re_review_item(name: str) -> str:
-        return RE_REVIEW_ITEM_HEAD + RE_REVIEW_ITEM_TAIL[name] if args.round == "re-review" else ""
+    re_review_item = RE_REVIEW_ITEM_HEAD + RE_REVIEW_ITEM_TAIL if args.round == "re-review" else ""
 
     texts: dict[str, str] = {}
     if "principle" in run:
@@ -401,7 +356,7 @@ def prompts(args: argparse.Namespace) -> dict:
             "DIFF": str(diff), "EXCLUDED_LINE": excluded_line, "COMMIT_MESSAGES": str(commit_messages),
             "RUBRIC": str(out / "rubric.md"), "RULE_FILES": "\n".join(rule_files) or "なし",
             "DECLARED_RULES": "\n".join(declared) or "なし",
-            "ADOPTION_RULES": adoption, "RE_REVIEW_ITEM": re_review_item("principle"),
+            "ADOPTION_RULES": adoption,
         })
     if "spec" in run and spec:
         texts["spec"] = _render("spec", {**common, "SPEC": result["spec"], "ADOPTION_RULES": adoption})
@@ -414,7 +369,7 @@ def prompts(args: argparse.Namespace) -> dict:
             raise ValueError(f"{CONFORMANCE_LEAF} が無い")
         texts["design"] = _render("design", {
             **common, "DESIGN_DOCS": "\n".join(args.design_doc), "CONFORMANCE_LEAF": str(CONFORMANCE_LEAF),
-            "ADOPTION_RULES": adoption, "RE_REVIEW_ITEM": re_review_item("design"),
+            "ADOPTION_RULES": adoption, "RE_REVIEW_ITEM": re_review_item,
             "RULE_REFS_ITEM": RULE_REFS_ITEM.format(path=args.rule_refs) if args.rule_refs else "",
         })
         if args.rule_refs:
@@ -438,21 +393,35 @@ def prompts(args: argparse.Namespace) -> dict:
     return result
 
 
-def _design_rules(text: str) -> dict[int, str]:
-    """domain.puml の note の設計規則 (番号 → 文)。番号で始まらない note の行は、直前の規則の続きとして読む。"""
+def _cells(line: str) -> list[str] | None:
+    """Markdown の表の行の欄 (`\\|` は欄の区切りに数えない)。表の行でなければ None。"""
+    stripped = line.strip()
+    if not stripped.startswith("|"):
+        return None
+    return [cell.strip() for cell in CELL_SEPARATOR.split(stripped.strip("|"))]
+
+
+def _design_rules(text: str) -> tuple[dict[int, str], set[int]] | None:
+    """README の設計規則の表の、番号 → 本文と、表の行の行番号。設計規則の表に本文の欄が無ければ None。"""
     rules: dict[int, str] = {}
-    in_note, current = False, None
-    for line in text.splitlines():
-        if not in_note:
-            in_note, current = bool(NOTE_OPEN.match(line)) and not NOTE_INLINE.match(line), None
-        elif NOTE_CLOSE.match(line):
-            in_note = False
-        elif m := RULE_LINE.match(line):
-            current = int(m[1])
-            rules[current] = m[2].strip()
-        elif current is not None and line.strip():
-            rules[current] += " " + line.strip()
-    return rules
+    rows: set[int] = set()
+    in_table, body = False, None
+    for lineno, line in enumerate(text.splitlines(), 1):
+        cells = _cells(line)
+        if cells is None:
+            in_table = False
+            continue
+        if not in_table:  # 表の 1 行目は見出し
+            in_table, body = True, None
+            if cells[0].startswith(RULE_TABLE_HEAD) and RULE_CHECK_COLUMN in cells:
+                if RULE_BODY_COLUMN not in cells:
+                    return None
+                body = cells.index(RULE_BODY_COLUMN)
+            continue
+        if body is not None and (m := RULE_NUMBER_CELL.match(cells[0])):
+            rules[int(m[1])] = cells[body] if body < len(cells) else ""
+            rows.add(lineno)
+    return rules, rows
 
 
 def _show(rev: str, path: str) -> str | None:
@@ -460,22 +429,35 @@ def _show(rev: str, path: str) -> str | None:
     return proc.stdout.decode(errors="replace") if proc.returncode == 0 else None
 
 
-def _changed_rules(merge_base: str, head: str, places: list[str]) -> tuple[dict[str, dict[int, tuple[str, str]]], list[str]]:
-    """置き場 → 変えた番号 → (変える前の文, 変えた後の文) と、差分が触れたのに設計規則を読めない置き場の注記。"""
+def _changed_rules(
+    merge_base: str, head: str, places: list[str]
+) -> tuple[dict[str, dict[int, tuple[str, str]]], dict[str, set[int]], list[str]]:
+    """置き場 → 変えた番号 → (変える前の本文, 変えた後の本文) と、置き場 → head の設計規則の表の行番号と、
+    差分が触れたのに設計規則を読めない置き場の注記。"""
     diffed = _git("diff", "--name-only", "--no-renames", "-z", f"{merge_base}...{head}").decode().split("\0")
-    changed, notes = {}, []
+    changed, table_rows, notes = {}, {}, []
     for place in places:
         if not any(path == place or path.startswith(place + "/") for path in diffed if path):
             continue
-        diagram = f"{place}/{RULE_DIAGRAM}"
-        new_text = _show(head, diagram)
+        doc = f"{place}/{RULE_TABLE_DOC}"
+        new_text = _show(head, doc)
         if new_text is None:
-            notes.append(f"番号を引く行の一覧を作れず: {place} に {RULE_DIAGRAM} が無く、設計規則の行を読めない")
+            notes.append(f"番号を引く行の一覧を作れず: {place} に {RULE_TABLE_DOC} が無く、設計規則の表を読めない")
             continue
-        old, new = _design_rules(_show(merge_base, diagram) or ""), _design_rules(new_text)
-        if rules := {n: (old.get(n, "なし"), new.get(n, "なし")) for n in sorted(old.keys() | new.keys()) if old.get(n) != new.get(n)}:
+        old_text = _show(merge_base, doc)
+        new, old = _design_rules(new_text), ({}, set()) if old_text is None else _design_rules(old_text)
+        unread = [side for side, parsed in (("merge-base", old), ("head", new)) if parsed is None]
+        if unread:
+            notes.append(f"番号を引く行の一覧を作れず: {doc} の設計規則の表に{RULE_BODY_COLUMN}の欄が無い ({'・'.join(unread)})")
+            continue
+        (old_rules, _), (new_rules, rows) = old, new
+        table_rows[place] = rows
+        if rules := {
+            n: (old_rules.get(n, "なし"), new_rules.get(n, "なし"))
+            for n in sorted(old_rules.keys() | new_rules.keys()) if old_rules.get(n) != new_rules.get(n)
+        }:
             changed[place] = rules
-    return changed, notes
+    return changed, table_rows, notes
 
 
 def _candidate_lines(head: str) -> list[tuple[str, int, str]]:
@@ -527,9 +509,9 @@ def _mentions(place: str, text: str, *, as_path: bool = False) -> bool:
     return re.search(rf"(?<![\w-]){re.escape(PurePosixPath(place).name)}{tail}", text, re.ASCII) is not None
 
 
-def _cited(place: str, path: str, text: str, places: list[str]) -> set[int]:
-    """行が place の設計規則として引く番号。"""
-    if RECORD_NAME.match(PurePosixPath(path).name) or path == f"{place}/{RULE_DIAGRAM}":
+def _cited(place: str, path: str, lineno: int, text: str, places: list[str], rows: set[int]) -> set[int]:
+    """行が place の設計規則として引く番号。rows は place の設計規則の表の行番号で、規則そのものの行なので拾わない。"""
+    if RECORD_NAME.match(PurePosixPath(path).name) or (path == f"{place}/{RULE_TABLE_DOC}" and lineno in rows):
         return set()
     inside = [p for p in places if path.startswith(p + "/")]
     home = max(inside, key=len) if inside else None
@@ -549,7 +531,7 @@ def rule_refs(base: str, head: str, design_docs: list[str], out_dir: str | None)
     places = list(dict.fromkeys(d.split("|")[0].strip().strip("`").rstrip("/") for d in design_docs))
     head_sha = _git("rev-parse", "--verify", f"{head}^{{commit}}").decode().strip()
     merge_base = _git("merge-base", base, head_sha).decode().strip()
-    changed, notes = _changed_rules(merge_base, head_sha, places)
+    changed, table_rows, notes = _changed_rules(merge_base, head_sha, places)
     result: dict = {"changed": {p: list(rules) for p, rules in changed.items()}, "refs": None, "count": 0, "notes": notes}
     if not changed:
         return result
@@ -557,7 +539,10 @@ def rule_refs(base: str, head: str, design_docs: list[str], out_dir: str | None)
     sections = []
     for place, rules in changed.items():
         header = [f"# {place} の設計規則"] + [f"- ({n}) 変える前: {old} / 変えた後: {new}" for n, (old, new) in rules.items()]
-        listed = [f"{path}:{lineno}: {text.strip()}" for path, lineno, text in hits if _cited(place, path, text, places) & rules.keys()]
+        listed = [
+            f"{path}:{lineno}: {text.strip()}" for path, lineno, text in hits
+            if _cited(place, path, lineno, text, places, table_rows[place]) & rules.keys()
+        ]
         sections.append("\n".join(header + listed) + "\n")
     out = Path(out_dir) if out_dir else Path(tempfile.mkdtemp(prefix="review-stage-"))
     text = "\n".join(sections)
@@ -583,9 +568,9 @@ def main(argv: list[str]) -> int:
     p.add_argument("--dir", required=True, help="collect が返した dir")
     p.add_argument("--stage", choices=STAGES, required=True, help="この巡の段階。走らせる観点はこれと --round から決まる")
     p.add_argument("--round", choices=ROUNDS, required=True, help="re-review-widened は `増分に絞れず:` の巡")
-    p.add_argument("--issue", action="append", default=[], help="[github:|gitlab:]<置き場>#<番号>。host を省くと remote の host で決める")
-    p.add_argument("--issue-file", action="append", default=[], help="<ref>=<本文の file>。CLI で取れない tracker の本文")
+    p.add_argument("--issue-file", action="append", default=[], help="<ref>=<本文の file>。呼び出し元が取得した issue の body")
     p.add_argument("--issue-missing", action="append", default=[], help="<ref>=<理由>。呼び出し元が本文を取得できなかった ref")
+    p.add_argument("--issue-excluded", action="append", default=[], help="<ref>=<理由>。Spec 源から外した ref (pull request を指す番号など)")
     p.add_argument("--design-doc", action="append", default=[], help="<置き場> | <索引>")
     p.add_argument("--design-skip", help="設計を走らせる巡で、当たる設計 doc が無い理由")
     p.add_argument("--critical-areas", help="攻撃役へ渡す重要領域の名前")

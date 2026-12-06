@@ -1,7 +1,7 @@
 ---
 name: issue-tracker-operations
 user-invocable: false
-description: issue tracker への操作 (本文の書き換え・状態の label の付け替え・close / reopen・親子の関係の記録) の手順と、issue 置き場・CL 置き場の解決順と、issue 本文の要素と、tracker ごとの issue の取得結果の鍵の正本。Use when「issue 本文を書き換える」「issue 本文の要素を確かめる」「issue の label を付け替える」「issue を close / reopen する」「子 issue を親に結ぶ」「issue 置き場・CL 置き場を決める」「issue の取得結果 (JSON) を tracker の形で読む」.
+description: issue tracker への操作 (本文の書き換え・状態の label の付け替え・close / reopen・親子の関係の記録・依存先の記録) の手順と、issue 置き場・CL 置き場の解決順と、issue 本文の要素と、tracker ごとの issue の取得結果の鍵の正本。Use when「issue 本文を書き換える」「issue 本文の要素を確かめる」「issue の label を付け替える」「issue を close / reopen する」「子 issue を親に結ぶ」「issue の依存先を記録する」「issue 置き場・CL 置き場を決める」「issue の取得結果 (JSON) を tracker の形で読む」.
 ---
 
 # issue-tracker-operations
@@ -17,6 +17,7 @@ skill の手順が issue tracker に行う操作の手順と、操作を撃つ�
 | [state-label](references/state-label.md) | issue の状態の label を付け替えるとき |
 | [close-reopen](references/close-reopen.md) | issue を close / reopen するとき |
 | [parent-child](references/parent-child.md) | 子 issue を親 issue に結ぶとき・issue を子に分けたとき |
+| [dependency](references/dependency.md) | issue の依存先を記録するとき・記録済みかを確かめるとき・記録を消すとき |
 | [filing-criteria-defaults](references/filing-criteria-defaults.md) | 対象 repo の「follow-up issue の起票」節の基準の箇条を、既定の値の見出し語と照らすとき |
 
 gh と glab の issue の取得コマンド・取得結果の検査・共通の鍵への正規化・本文の切り出しは `${CLAUDE_SKILL_DIR}/scripts/issue-fetch.py` (subcommand `command` / `read` / `body`) で行い、表の fetch-result-keys はその鍵の対応の正本として読む。

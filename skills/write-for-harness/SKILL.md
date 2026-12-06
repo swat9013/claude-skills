@@ -115,14 +115,20 @@ ${CLAUDE_SKILL_DIR}/scripts/build-review-prompts.py structure --target <対象 f
 
 - `--agent-ref`: 手順 3 の条件で agent の reference も Read したとき
 - `--range`: 手順 3 で診断した行範囲 (パッチを当てた後の file の行番号。例: `<file>=64-68,81-86`。空白を入れるなら値ごと引用する)。file 全体の見直しの依頼・新規作成で全行を診断した file には渡さない — 診断していない行への指摘は手順 5 で Noted にしかならず、人が読む量だけを増やす
-- `--design-later` / `--design-doc`: 下の、`設計 doc は後段` の宣言を扱う段落で決める
+- `--design-later` / `--design-doc`: 下の、`設計 doc は後段` の宣言を扱う箇所で決める
 - structure の一覧 (path + component) は script が全件埋めるので、手で足さない。今回新しく書いた未追跡の file と git 管理外の `~/.claude/` 系 path も、`--target` に渡せば一覧に入る
 
 返答で期待する JSON の鍵は、検証 subagent が `findings`、構造 reviewer が `structural_proposals`。未実施行はその鍵の位置に置く (読み方とやり直しは下の「返答の読み方」)。
 
-呼び出し元が invoke 直前の同じ turn で `設計 doc は後段` と宣言していれば、設計 doc を決めずに `--design-later` を渡し、手順 5 の報告に対象の file ごとの `設計 skip: <file>: 呼び出し元の宣言` と書く。宣言が無ければ、起動前に main agent がレビュー対象の file ごとに当たる設計 doc を決める。file を持つ git repo の `docs/agents/domain.md` に節「設計 doc の置き場」があれば、原則 leaf `${CLAUDE_SKILL_DIR}/../principle-index/references/leaves/principle-design-conformance.md` を Read し、その「設計 doc の置き場の引き方」で当たる行を決める。当たる行が 1 つでもあれば、規範の優先順位の leaf `${CLAUDE_SKILL_DIR}/../principle-index/references/leaves/principle-norm-precedence.md` も Read する (2 つの leaf は手順 5 の区分に使う)。当たる行ごとに `--design-doc <置き場の絶対 path> <索引列の file の絶対 path (空なら '')> <その行の適用範囲に当たるレビュー対象の絶対 path (複数なら , 区切り)>` を渡す — 適用範囲の外の file に設計 doc を当てると、その file に当たらない指摘が出る。置き場か索引の file が無い行は渡さず、その行の適用範囲に当たる file ごとに手順 5 の報告へ `設計 skip: <file>: 設計 doc 不在: <path>` と書く。domain.md の行に 1 つも当たらない file は、手順 5 の報告に `設計 skip: <file>: <理由>` (git repo の外 / `docs/agents/domain.md` か節が無い / 節が設計 doc を案内しない / 当たる行が無い) と書く — 置き場の宣言は repo ごとに無いことが正常なので、止めずに文面の検証だけを走らせる。
+呼び出し元が invoke 直前の同じ turn で `設計 doc は後段` と宣言していれば、設計 doc を決めずに `--design-later` を渡し、手順 5 の報告に対象の file ごとの `設計 skip: <file>: 呼び出し元の宣言` と書く。
+宣言が無ければ、起動前に main agent がレビュー対象の file ごとに当たる設計 doc を決める。
+- file を持つ git repo の `docs/agents/domain.md` に節「設計 doc の置き場」があれば、原則 leaf `${CLAUDE_SKILL_DIR}/../principle-index/references/leaves/principle-design-conformance.md` を Read し、その「設計 doc の置き場の引き方」で当たる行を決める。
+- 当たる行が 1 つでもあれば、規範の優先順位の leaf `${CLAUDE_SKILL_DIR}/../principle-index/references/leaves/principle-norm-precedence.md` も Read する (2 つの leaf は手順 5 の区分に使う)。
+- 当たる行ごとに `--design-doc <置き場の絶対 path> <索引列の file の絶対 path (空なら '')> <その行の適用範囲に当たるレビュー対象の絶対 path (複数なら , 区切り)>` を渡す — 適用範囲の外の file に設計 doc を当てると、その file に当たらない指摘が出る。
+- 置き場か索引の file が無い行は渡さず、その行の適用範囲に当たる file ごとに手順 5 の報告へ `設計 skip: <file>: 設計 doc 不在: <path>` と書く。
+- domain.md の行に 1 つも当たらない file は、手順 5 の報告に `設計 skip: <file>: <理由>` (git repo の外 / `docs/agents/domain.md` か節が無い / 節が設計 doc を案内しない / 当たる行が無い) と書く — 置き場の宣言は repo ごとに無いことが正常なので、止めずに文面の検証だけを走らせる。
 
-**返答の読み方** (検証 subagent と構造 reviewer に共通): 最終メッセージを作業ツリーの外の file に書き、次の script に渡す。やり直した後の返答なら `--retried` を付ける。script は前後の文を外して JSON を読み、期待した鍵があるかを `判定` の行に出す。`判定` が `得た` 以外なら `${CLAUDE_SKILL_DIR}/references/review-retry.md` を Read し、その手順で、やり直すか `<検証|構造>レビュー未実施:` 行を書くかを決める。ほかの行は手順 5 で使う。
+**返答の読み方** (検証 subagent と構造 reviewer に共通): 最終メッセージを作業ツリーの外の file に書き、次の script に渡す。subagent が非同期で返る場合は、完了通知の本文を最終メッセージとして同じ手順で file に書いてから渡す。やり直した後の返答なら `--retried` を付ける。script は前後の文を外して JSON を読み、期待した鍵があるかを `判定` の行に出す。`判定` が `得た` 以外なら `${CLAUDE_SKILL_DIR}/references/review-retry.md` を Read し、その手順で、やり直すか `<検証|構造>レビュー未実施:` 行を書くかを決める。ほかの行は手順 5 で使う。
 
 ```bash
 ${CLAUDE_SKILL_DIR}/scripts/classify-review-reply.py <検証|構造> <最終メッセージの file> [--retried]
@@ -142,11 +148,19 @@ findings を 1 件ずつ次の区分に分け、Act on だけを対象ファイ�
 
 指摘はどれもこの 3 区分のどれかに置き、外したい指摘も Consider に理由を添えて置く — 指摘を落とせるのは反証だけで、本 skill は反証の工程を持たない。
 
-**反映後、本 skill を終える返答に diff と、区分名を付けて 1 件ずつ並べた findings を載せる** (呼び出し元が人間でも skill でも、反映を人間の目に載せる唯一の面がここになる。後の turn へ回すと、呼び出し元の作業に紛れて出ないまま終わる)。返答の後も作業を続ける呼び出し元は、この返答を自分の最終報告へ逐語で運ぶ (契約の「返答を呼び出し元の報告へ運ぶ」) ので、契約 (`${CLAUDE_SKILL_DIR}/references/caller-contract.md`) の同節を Read し、同節が挙げる項目ごとに見出しを付けて別立てに並べる — 1 つの段落に混ぜると、写すときに項目ごと落ちる。`classify-review-reply.py` が `未レビュー` の行に出した file は、どちらのレビューで読めなかったかを添えて未レビューとして別に挙げる。findings や `structural_proposals` が 0 件でも、その file はそのレビューを通っていない。`判断材料を欠いた file` の行の file は、構造提案の判断材料を欠いた file として未レビューとは分けて挙げる。
+**反映後、本 skill を終える返答に、次の項目を項目ごとに見出しを付けて別立てに載せる** (呼び出し元が人間でも skill でも、反映を人間の目に載せる唯一の面がここになる。後の turn へ回すと、呼び出し元の作業に紛れて出ないまま終わる。1 つの段落に混ぜると、写すときに項目ごと落ちる)。返答の後も作業を続ける呼び出し元は、この返答を自分の最終報告へ逐語で運ぶ (契約の「返答を呼び出し元の報告へ運ぶ」) ので、契約 (`${CLAUDE_SKILL_DIR}/references/caller-contract.md`) の同節を Read し、同節が挙げる項目を落とさない。呼び出し元と実行 session が同じときは、反映を終えたあとのこの invoke の最後の message が返答に当たり、全項目をそこに置く。
 
-diff の提示に続けて、パッチごとに 1 行ずつ「種別・対象 file・対象 file の文字数の前後差」を書く (例: `書き換え / skills/payment/SKILL.md / 15227→15305 (+78)`。数え方と数える対象は手順 3 の「文字数の計測」) — 人間が指示文の増え方を採否の材料にできるようにするため。追加には、どの既存概念にも吸収できなかった理由を添える。報告だけにしたパッチは、前後差の代わりに案を書く。分割と Computational 化の案には、patches.md の種別表が報告に求めるものを含める。直さなかった検査の当たりは、`検査の当たり:` の行で 1 件ずつ続ける。
+- diff
+- 区分名を付けて 1 件ずつ並べた findings
+- パッチごとの 1 行: 「種別・対象 file・対象 file の文字数の前後差」(例: `書き換え / skills/payment/SKILL.md / 15227→15305 (+78)`。数え方と数える対象は手順 3 の「文字数の計測」)。人間が指示文の増え方を採否の材料にできるようにするため。追加には、どの既存概念にも吸収できなかった理由を添える。報告だけにしたパッチは、前後差の代わりに案を書く。分割と Computational 化の案には、patches.md の種別表が報告に求めるものを含める
+- `検査の当たり:` の行: 直さなかった検査の当たりを 1 件ずつ
+- 契約の同節が挙げる、上に無い項目
+- 未レビューの file: `classify-review-reply.py` が `未レビュー` の行に出した file を、どちらのレビューで読めなかったかを添えて挙げる。findings や `structural_proposals` が 0 件でも、その file はそのレビューを通っていない
+- 構造提案の判断材料を欠いた file: `判断材料を欠いた file` の行の file を、未レビューとは分けて挙げる
+- `structural_proposals`: findings へ混ぜず別立てで報告する (severity と impact / migration_cost は別の評価軸)。提案ごとに、`classify-review-reply.py` が `構造提案` の行に出した採用候補かの判定を添える。構造 reviewer は目安で絞らずに全件返すので、採否はここで決める。目安は `${CLAUDE_SKILL_DIR}/references/structure.md` の「impact / migration_cost の 2 軸」が持つ。`判定不能` の提案は、値が schema の外であることを添えて返す。採用候補とした提案も編集せず案として返す — 当てる先は手順 1 の書き換える対象の外にあり、反映は呼び出し元の判断になる
+- 未実施行: 起動できなかった側と JSON を得られなかった側の、手順 4 で書いた `<検証|構造>レビュー未実施:` 行をそのまま
 
-起動できなかった側と JSON を得られなかった側は、手順 4 で書いた `<検証|構造>レビュー未実施:` 行をそのまま報告する。`structural_proposals` は findings へ混ぜず別立てで報告する (severity と impact / migration_cost は別の評価軸)。提案ごとに、`classify-review-reply.py` が `構造提案` の行に出した採用候補かの判定を添える。構造 reviewer は目安で絞らずに全件返すので、採否はここで決める。目安は `${CLAUDE_SKILL_DIR}/references/structure.md` の「impact / migration_cost の 2 軸」が持つ。`判定不能` の提案は、値が schema の外であることを添えて返す。採用候補とした提案も編集せず案として返す — 当てる先は手順 1 の書き換える対象の外にあり、反映は呼び出し元の判断になる。**検証は 1 ラウンドで終える** — 反映後に subagent を起動し直す再検証ループは回さない。
+**検証は 1 ラウンドで終える** — 反映後に subagent を起動し直す再検証ループは回さない。
 
 #### 反映を終えられなかったとき
 

@@ -26,6 +26,7 @@ stdout は 1 個の JSON で、exit 0 は答えた、exit 1 は止まった。`s
 | `select-prompt-candidates` | 手入力 prompt のうち読むべき候補はどれか (長さ・repo・正規形で絞った slice。`repo` の既定は実行中の dir の repo で、`all` で全 repo) |
 | `overhead` | cwd の repo の session に載った静的コンテキストの量と、memory file が注入された session 数と、compaction で捨てた token |
 | `last-reply` | 名指しした subagent の最後の返答の本文は何か (条件: `agent_id` — Agent tool の結果が返した agent id。本文は行の `reply` が整形せずに持ち、既知の形の秘密は `***` に伏せてある) |
+| `human-words` | 名指しした main の session で、人が手入力した発話と AskUserQuestion への答えの本文は何か (条件: `session_id` — 読む main の session の id。行は読み順で、`ref` が行を指し、本文は `text` が整形せずに持つ。人の言葉として逐語で写す本文なので、秘密の形も伏せない) |
 | `read-sessions` | 名指しした repo 内の文書ごとに、cwd の repo の session のうち窓の中でその文書を Read した session はいくつか (条件: `paths` — repo root からの相対 path のカンマ区切り) |
 
 ```bash

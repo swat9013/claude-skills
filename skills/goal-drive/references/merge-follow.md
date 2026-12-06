@@ -1,0 +1,29 @@
+# 完了報告と merge への追従
+
+`cl-agents.md` で CL 計画の全行が CL 到達か見送りになった後の完了報告と、CL の merge への追従の手順。語 (`${CLAUDE_SKILL_DIR}`・「親」・「判断待ちに積む」) は SKILL.md の「references の語」に従う。
+
+merge するかと issue close は、CL の repo の `docs/agents/issue-tracker.md` の「auto-merge」節が auto-merge を入れていなければ人が決め、入れていれば、条件を満たした CL を親が頼まれずに merge する (`${CLAUDE_SKILL_DIR}/references/delegated-merge.md` の「auto-merge」)。人が merge を明示に頼んだときは、親が「完了報告」の推奨順で merge を代行し (source branch の扱いは「完了報告」と「merge に追従する」)、それ以外は merge の合図を待つ。親は merge の後に後始末 (target の付け替え・conflict 解消の指示・merge 済みの branch の削除・worktree の片付け) をする。
+
+## 完了報告
+
+CL の repo が GitHub なら merge で head branch を自動で消す設定の出力を file に保存し (取得のコマンドは `${CLAUDE_SKILL_DIR}/scripts/cl-state.py command --auto-delete --repo <CL の repo>` が出す)、`${CLAUDE_SKILL_DIR}/scripts/cl-state.py auto-delete <file>` で読む — `確かめられなかった` は有効として扱う (無効と扱うと、実際は有効な repo で人に守れない指示を出す)。GitLab は設定を引かない (project の設定は MR ごとの既定を変えるだけで、MR ごとに外せる)。引いた結果 (有効 / 無効 / 確かめられなかった) を応答テキストに書く (会話の圧縮や再開の後も読めるように残す)。続けて CL に到達した行の CL に `delegated-merge.md` の「auto-merge」を当ててから、次を人に報告し、SKILL.md の手順「証拠をそろえる」へ進む — 全行が揃う前に前段を merge すると、まだ CL を出していない後続の target が merged の前段 branch のまま残る:
+
+- CL に到達した行を `CL <名前> → <参照> <URL>` の形で列挙し、stack 構造 (どの CL がどの branch を target にしているか) を添える。auto-merge した CL と、auto-merge で人へ返した CL は分けて挙げる
+- merge の推奨順: `${CLAUDE_SKILL_DIR}/scripts/cl-plan.py check-merge-order <計画の記録> <CL に到達した行の名前>... --done <CL が merged の行の名前>...` が出す `recommended` (ここでは `violations` と exit 1 は見ない)
+- 見送った行とその理由。報告の 2 行目以降があれば、そのまま添える
+- 人に残る作業: merge したら、親へ「<CL> を merge した」と一言伝える。親に merge を頼んでもよい (親が推奨順で代行する)。merge を伴わない branch 削除はしない。merge で source branch を消すかは、上で引いた自動削除の設定で分ける:
+  - 自動削除が無効な GitHub の repo と GitLab: CL は source branch を消さずに merge する (`gh pr merge` に `--delete-branch` を付けない・GitLab は MR の「source branch を削除」を外す)。branch は「merge に追従する」で親が後続の target を付け替えてから消す — 付け替えより先に消すと、後続の CL は close されうる
+  - 自動削除が有効な GitHub の repo: merge の時点で GitHub が source branch を消すので、消さずに merge するよう求めない (後続の扱いは「merge に追従する」)
+
+## merge に追従する
+
+人から merge の合図が届くたびと、親が merge (代行か auto-merge) を 1 本終えるたびと、SKILL.md の「手順」の節の turn を始めるたびに CL の状態を引く段落が、この節の項が当たる CL を見たときに通す。全 CL の状態を CL ごとに file へ引き (取得のコマンドは `${CLAUDE_SKILL_DIR}/scripts/cl-state.py command --tracker <gh|glab> --repo <CL の repo> <番号>...` が出す)、`${CLAUDE_SKILL_DIR}/scripts/cl-state.py classify <計画の記録> <file>...` で区分に分ける (区分の鍵と判定は `--help` が正本)。CL の tracker が gh でも glab でもないときは、cl-state.py を使わず、tracker の取得の出力を読み、`cl-state.py --help` の `classify` の項が挙げる鍵をすべて、同じ判定で CL ごとに決める。下の各項は、その項の鍵が true か値を持つ CL に当てる。`conflict` が null (未確定) の CL は、時間を置いて引き直し、確定するまで conflict の項にも merge の判断にも進めない。merge で source branch が消えたとき (GitHub の自動削除が有効な repo、GitLab で「source branch を削除」が付いたまま merge された MR) は、後続の付け替えを tracker の自動の付け替えに任せる — 自動の付け替えが届くのは、GitHub では同じ repo の open の PR、GitLab では merge と同時に消した source branch を target にしていた open の MR の 4 本までに限る。`auto_retargeted_to` が出た CL は、計画の記録のその行の `target` をその値へ直し、付け替えの後の確かめと auto-merge を当てる (直し方と確かめ方と理由は下の「merged の CL を target にしている open の CL」の項と同じ)。付け替わらなかった CL には `retarget_to` か `recover` が出るので、その項で扱う。merged の CL が増えたのを見たら、SKILL.md の「手元の既定 branch を進める」を行う。
+
+- **親が代行する merge** (人が merge を頼んだとき): merge の前に `delegated-merge.md` を Read し (会話の圧縮の後は読み直す)、その手順で頼まれた CL を 1 本ずつ merge する
+- **open で conflict している CL** (`conflict`): conflict の解消を用件にした応える役を `cl-agents.md` の「CL エージェントとの受け渡し」の形で起動し、`${CLAUDE_SKILL_DIR}/../playbook-conflict-resolution/SKILL.md` の絶対 path と、head (その CL の branch)・base (その CL の現在の target) を添える
+- **merged の CL を target にしていて closed になった CL** (`recover`。付け替えより先に branch が消えた: 人が消したか、merge で消えて自動の付け替えが効かなかった): 下の片付けより先に当てる。`${CLAUDE_SKILL_DIR}/references/recover-closed-cl.md` を Read し (会話の圧縮の後は読み直す)、その手順で merged の CL の source branch を push し直して closed の CL を reopen し、次の項の付け替えに回す。失敗して判断待ちに積んだら、答えが届くまで、その CL と source branch に下の項を当てず、完了にも数えない
+- **merged の CL を target にしている open の CL** (`retarget_to`): 親が `retarget_to` の branch へ付け替える (`gh pr edit <番号> -R <CL の repo> --base <付け替え先>` / `glab mr update <番号> -R <CL の repo> --target-branch <付け替え先>`)。CL エージェントは起動しない — 付け替えは 1 コマンドで済み、起動すると待ちと費用だけが増える。付け替えたら、計画の記録のその行の `target` を付け替え先へ直し (`base_branch` は起動時の値のまま残し、付け替えた後の target は依存先から導き直さない)、状態を引き直して、conflict していれば「open で conflict している CL」の項に回す。続けて `${CLAUDE_SKILL_DIR}/../review-stage/references/merge-check.md` の「target との分岐点がずれている」の項目を、同書の fetch と script の走らせ方を含めてその CL に当て、当たれば (前段が squash で merge されたときなど、付け替えで差分が増えた)、CL を draft に戻し (`gh pr ready <番号> -R <CL の repo> --undo` / `glab mr update <番号> -R <CL の repo> --draft`)、レビューの通し直しを、保存したレビュー出力を使わずに全差分で走らせ直す用件にした応える役を起動する。script が exit 0 で終わらなければ、当たったとも当たらないともせず、実行したコマンドと stderr を添えて判断待ちに積む。その CL は、`cl-agents.md` の「最終報告」の項で付け替えの後のレビュー出力を確かめるまで CL 到達に数えず、merge の判断へ進めない。当たらず、付け替え先が既定ブランチなら、`delegated-merge.md` の「auto-merge」をその CL に当てる。計画の修正で起動の入力に置く行は直した target を持つ — 古い target を置くと、応える役が merged の前段 branch へ付け替え直す
+- **merged か closed の CL の後片付け** (remote の source branch・worktree・ローカルの branch): CL ごとに `${CLAUDE_SKILL_DIR}/scripts/cleanup-merged-cl.sh [--keep-remote-branch] <CL の branch> <「経過」の起動の行に書いた worktree の絶対 path>` を、worktree の外の cwd (通常は main checkout) から呼ぶ。実行する規則 (消す順・`-d` が拒んだ branch の確かめ方・出力・exit code) は `--help` が正本で、ここには写さない。`--keep-remote-branch` なしで呼ぶのは `cleanable` が true の CL だけにする — script は既定で remote の source branch を消し、付け替えより先に消すと後続の CL は close されうる。merge の完了は script が remote で確かめ、既定ブランチに含まれない branch があれば何も消さずに exit 1 で返す。`open_dependents` か `recover_dependents` が残っていて付け替え前なら `--keep-remote-branch` を付けて呼び、付け替えてから状態を引き直し、`cleanable` が true になったら `--keep-remote-branch` なしでもう一度呼ぶ。merge されずに closed になった CL にも `--keep-remote-branch` を付ける。exit 1 で「残した」と報告された branch は、別のコマンドで消さずに残し、理由とともに人に伝える。exit 3 (worktree に未 commit の変更がある) は何も消えていないので、変更の内容を添えて扱いを判断待ちに積む
+- **既定ブランチへ merged になった CL を前提に、triage で停止した follow-up issue**: `cl-agents.md` の follow-up issue の項と同じく triage にかけ直す
+
+全 CL が merged か closed になり、triage の subagent が残っていなければ終える。

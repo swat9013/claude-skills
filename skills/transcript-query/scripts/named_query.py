@@ -200,6 +200,8 @@ class NamedQuery:
     subagent の file に絞る。劣化の件数も同じ範囲で数え、schema snapshot の照合だけは lake 全体で行う。
     `named_agent` は subagent の agent id を受ける条件の名前で、読む範囲をその id の subagent の transcript 1 つに
     絞る。当たる transcript が 1 つに決まらなければ答えずに止まる。劣化の件数と照合の範囲は `named_transcript` と同じ。
+    `named_session_id` は session id を受ける条件の名前で、その id の main の transcript を `named_transcript` と同じく
+    名指す。当たる transcript が 1 つに決まらなければ答えずに止まる。
     """
 
     sql: str = ""
@@ -209,3 +211,4 @@ class NamedQuery:
     build: Callable[[QueryRun], list[dict]] | None = None
     named_transcript: str | None = None
     named_agent: str | None = None
+    named_session_id: str | None = None

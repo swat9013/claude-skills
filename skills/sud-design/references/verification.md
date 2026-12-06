@@ -33,7 +33,7 @@ uv run ${CLAUDE_SKILL_DIR}/scripts/check-statechart.py <置き場>/statechart.pu
 
 ## 段 3: 文章の制約を状態機械に当てる (状態機械を持つ設計で必須)
 
-段 2 は `statechart.puml` の形だけを見るので、設計 doc の文章 (`domain.puml` の note の設計規則を含む、`statechart.puml` の外の全部) にしか無い制約と出来事は、どの検査にも掛からない。段 2 が exit 0 になったら、その文章を読み、次を順に確かめる。
+段 2 は `statechart.puml` の形だけを見るので、設計 doc の文章 (README の「設計規則と検査」の表を含む、`statechart.puml` の外の全部) にしか無い制約と出来事は、どの検査にも掛からない。段 2 が exit 0 になったら、その文章を読み、次を順に確かめる。
 
 1. **出来事**: 状態を変えうる出来事 (外部からの停止・削除・再接続を含む) が `statechart.puml` のイベントにあるか
 2. **規則**: 状態か遷移に関わる設計規則と保証を 1 文ずつ取り出し、状態と遷移の名で言い直す (例: 「返金済みの注文は請求しない」→「`Refunded` から `Charged` へ向かう遷移が無い」)。言い直すのに要る状態・guard・action が `statechart.puml` にあるか

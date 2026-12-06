@@ -3,7 +3,7 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""stacked-implement が merge に追従するときの、CL の状態の区分と、merge で head branch を消す設定を出す。
+"""goal-drive の並列の CL 実装が merge に追従するときの、CL の状態の区分と、merge で head branch を消す設定を出す。
 
 tracker の CLI はこの script の外で撃ち、その出力をそのまま保存した file を入力にする。撃つコマンドは `command` が出す
 (読む鍵の正本は下の GH_PR_FIELDS と normalize で、コマンドもそこから組み立てる)。

@@ -144,7 +144,7 @@ ${CLAUDE_SKILL_DIR}/scripts/scan-claude-md.py --repo-root .
 3. **informational**: bucket vocabulary の**どれにも該当しない**行の一覧と理由 (bucket vocabulary の適用先が不明な行 / 用途不明な行)。**汎用性が高く見える行もここに落とす** — 「(参考) global 昇格の余地あり — 判定は chezmoi 側で人間実施」と書き、bucket 候補としては出さない (global は本 skill の機能外)
 4. **観測範囲外 (人間確認へ回す)**: 参照実在検査が fail-safe で判断不能だった行 (`exists: null`) / `reach.missing_targets` が検査しない inline code span の path 参照 / observation JSON の穴 / **観測境界の外にある file** (サブディレクトリの `CLAUDE.local.md` 等、存在しても JSON に出ないもの) / 手順 1b・1c が取れなかった理由と、証拠に使えない返り値の値 / 手順 1c の `read-sessions` が数えていない経路 (`notes` の転記)。**bucket 判定の証拠として使わない**行をここに集める
 5. **meta 観測**: CLAUDE.md / `CLAUDE.local.md` 自体の物理計測 (行数 / 見出し階層 / @import 数)。observation JSON の `meta.root_meta` と `meta.local_meta` を**それぞれ転記**する (`meta` は root と local の 2 本立てで、subdirs / rules は含まない)。**`status = "missing"` の側は数値を転記せず「(無し)」と書く** — `summarize_meta` は不在時に全項目 0 を返すので、そのまま載せると「存在するが 0 行」と読めてしまう。閾値 enforce はしない — 「参考値」として提示のみ
-6. **summary 表**: 番号 × bucket × 対象 × scope × 採否。「3 と 7 だけ採用」と言える形。scope 列で `project` と `project-local` を区別する (適用手順が分岐するため)。採否列は手順 5・6 の結果 (反映済み / 見送り / 承認済み・未反映 / no-placement / `undecided` / 問わない bucket は `-`) を、手順 6 を終えた時点で書き込む。move-to-lint の行には、属する束の結果 (起票した issue の参照 / 見送り / `undecided` / 起票が止まった) を書き、束の中で外された行は見送りにする。起票が止まった束は、依頼文と、止まった操作と理由を候補 section に書く。承認済み・未反映・no-placement の候補は、手順 6 がレポートに残すとしたものを候補 section に書く。`undecided` があれば、表の下に件数と番号の一覧を 1 行書く
+6. **summary 表**: 番号 × bucket × 対象 × scope × 採否。「3 と 7 だけ採用」と言える形。scope 列で `project` と `project-local` を区別する (適用手順が分岐するため)。採否列は手順 5・6 の結果 (反映済み / 見送り / 承認済み・未反映 / no-placement / `undecided` / 問わない bucket は `-`) を、手順 6 を終えた時点で書き込む。move-to-lint の行には、属する束の結果 (起票済み (起票した issue の参照) / 見送り / `undecided` / 承認済み・未反映) を書き、束の中で外された行は見送りにする。承認済み・未反映の束は、手順 5 が残すとしたものを候補 section に書き、起票済みに数えない。承認済み・未反映・no-placement の候補は、手順 6 がレポートに残すとしたものを候補 section に書く。`undecided` があれば、表の下に件数と番号の一覧を 1 行書く
 7. **届き方の数**: 次の 5 つを、実行の前と後の 2 列の表で示す。上の 4 つは 0 を合格とし、合否と 0 でない数の該当の一覧は後の列 (後の列が空なら前の列) について表の下に書く。常時載る量には合否を付けない — 量だけでは行の要否が決まらない
     - 移す候補にも根拠つきの keep-inline にも、人が承認した書き換えにもなっていない、場面か path を絞る語を持つ行の数 (`reach.counts.uncovered_scoped_lines`)。手順 2 を終えたら、移す候補 (move-to-path-scoped / move-to-doc / move-to-skill) と根拠つきの keep-inline になった `reach.scoped_lines` の行の `text` を 1 行 1 件で `/tmp/inventory-claude-md/covered-before-<timestamp>.txt` に書き、手順 1 の script に `--covered <その file>` を足して起動し直した値を前の値にする (この起動の observation JSON が、後の値の `--before` になる)
     - どこからも辿れない agent 向け文書の数 (`reach.counts.unpointed_docs`)
@@ -200,7 +200,7 @@ reference の checklist を提案文面に**引用しない**。用語と判断�
 - **バッチ規約**: AskUserQuestion は 1 回あたり 4 問までなので、候補は **4 件ずつ**提示し、全候補を問い終えるまで繰り返す — 候補の多さを理由に本 skill が打ち切ると、問わなかった候補の採否を LLM が決めたことになる。人が提示を打ち切ったら、答えの出ていない候補 (示して答えが無い候補と、まだ示していない候補) を `undecided` とし、件数と一覧をレポートに残して、承認された候補だけで手順 6 へ進む
 - **判定を LLM が代行しない**。採用が明らかに見える候補も必ず問う
 
-採られた束は手順 6 の前に起票する。束ごとに依頼文を 1 つ作り、cwd の repo の issue の規範 (`docs/agents/issue-tracker.md` など) に従って起票する。依頼文は `${CLAUDE_SKILL_DIR}/../compact-skill/SKILL.md` の節「候補と設問ごとに承認を取る」を Read し、その依頼文の形に従って書く (移す対象は、束の行のうち人が外さなかったもの)。置き場を決められない・tracker が拒むなどで起票が終わらなければ、依頼文と、止まった操作と理由を言い換えずにレポートの候補 section と報告に残して、手順 6 へ進む。
+採られた束は手順 6 の前に起票する。束ごとに依頼文を 1 つ作り、cwd の repo の issue の規範 (`docs/agents/issue-tracker.md` など) に従って起票する。依頼文は `${CLAUDE_SKILL_DIR}/../compact-skill/SKILL.md` の節「候補と設問ごとに承認を取る」を Read し、その依頼文の形に従って書く (移す対象は、束の行のうち人が外さなかったもの)。置き場を決められない・tracker が拒むなどで起票が終わらなければ、その束を承認済み・未反映とし、依頼文・止まった操作 (起票)・tracker が返した文の逐語 (文が無ければ「文を返さずに終わった」) をレポートの候補 section と報告に残して、手順 6 へ進む。
 
 ### 6. 承認分の反映
 
@@ -226,9 +226,9 @@ reference の checklist を提案文面に**引用しない**。用語と判断�
 
 ## 返却 (統合の棚卸しから開かれたとき)
 
-`inventory-harness` の subagent として Read で開かれたときは、人に問わず、repo の file を書き換えない。手順 1〜4 を進め、手順 3 のレポートを採否の列と §7 の後の値の列を空けて書き、手順 5・6 は行わずに、最終報告で次を返す。
+`inventory-harness` の subagent として Read で開かれたときは、人に問わず、repo の file を書き換えない。手順 1〜4 を進め、手順 3 のレポートは file に書かず (書き出しは `inventory-harness` が持つ)、同じ形で採否の列と §7 の後の値の列を空けたまま組み立て、手順 5・6 は行わずに、最終報告で次を返す。
 
-- レポートの path と、§4「観測範囲外」の要旨と、§7 の前の値と、後の値を取るのに要るもの (起動し直す script の command と引数、前の値に使った `--covered` の file の path と、その観測の observation JSON の path (後の値の `--before`)。後の値は、手順 3 の項目 7 の後の値の段落に従って取る)
+- レポートの本文と、§4「観測範囲外」の要旨と、§7 の前の値と、後の値を取るのに要るもの (起動し直す script の command と引数、前の値に使った `--covered` の file の path と、その観測の observation JSON の path (後の値の `--before`)。後の値は、手順 3 の項目 7 の後の値の段落に従って取る)
 - 手順 5 が 1 件 = 1 問で問う対象の候補の一覧 (手順 5 の提示順)。1 件ごとに: レポートの番号 / bucket / `file:line-range` と対象テキストの冒頭 / est_tokens / scope (`project` / `project-local`) / 反映 (invoke ごとの反映先 file と当てるパッチの種別 — 手順 3 の適用手順の表。新しい rules は作成先と `paths:` の glob、move-to-doc は移動先の文書・索引行か Read させる行の文面・それを置く file と、移動先の文書を書く invoke では component を `claude-md` と宣言すること (新しい文書なら `新規: claude-md <目的>` と作成先)) / 削除の根拠 (delete の候補だけ: no-op / 環境を見れば分かる事実 / 参照切れ・陳腐化) / 添える制約 (6-1 の各項) / `共有化:` の候補は人への確認事項
 - move-to-lint の候補は、移し先の path ごとに束ねて「起票の設問」と付け、束ごとに移し先の path・既にあるか新しく作るか・手順 5 の決め方による推奨と注記 (推奨が「人が決める」の束だけ) と、行の一覧 (レポートの番号・`file:line-range` と対象テキストの冒頭・判定形式) と、手順 5 の形で作った依頼文 (束の全行を載せる。人が外した行を除くのは呼び出し元) を添えて返す。人に問うことと起票は呼び出し元が行う。move-to-lint の候補が無ければ「Computational 化の候補なし」と返す
 - 手順 5 が問わない候補のうち、新規 skill への move-to-skill・informational は「反映しない」と付け、レポートの番号・bucket・対象・証拠の要旨 1 行を返す。keep-inline は件数だけを返す

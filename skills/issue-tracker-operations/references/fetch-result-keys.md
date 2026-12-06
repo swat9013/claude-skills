@@ -16,7 +16,8 @@ gh と glab では、取得コマンドの組み立て・取得結果の file �
 | コメントの author | `comments[].author.login` | `Notes[].author.username` |
 | コメントの日時 | `comments[].createdAt` | `Notes[].created_at` |
 | 状態 | `state` (`OPEN` / `CLOSED`。`MERGED` は番号が PR を指したことを示し、script は `closed` と読む。ほかの値は null) | `state` (`opened` / `closed`) |
-| URL | `url` (番号が PR を指したときは `/pull/` を含む) | `web_url` |
+| URL | `url` (番号が PR を指したときは path が `/<owner>/<repo>/pull/<数字>` の形) | `web_url` |
+| 番号が指すものの種類 (script の `read` の `kind`) | `url` の path が `/<owner>/<repo>/pull/<数字>` の形か、`state` が `MERGED` なら `pull_request`、それ以外で `url` があれば `issue`、どちらでも決まらなければ null | 常に `issue` (`#<番号>` は issue だけを指し、merge request は `!<番号>` で書く) |
 | 依存先 (この issue を塞ぐ issue) | `blockedBy.nodes[].url` / `blockedBy.nodes[].state` (`blockedBy` を足して取得したときだけ) | 鍵なし (依存先が無いことを示さない) |
 | issue を閉じる CL | `closedByPullRequestsReferences` | 鍵なし (閉じる CL の見つけ方は `body-rewrite.md` の「open CL の確かめ」に従う) |
 

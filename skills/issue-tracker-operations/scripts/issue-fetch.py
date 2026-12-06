@@ -18,7 +18,10 @@ tracker の CLI (gh / glab) はこの script の外で撃つ。この script が
   コメントと、glab の `system` が true の note は除く)・`old_body_records` (除いた旧本文の記録のコメント。形は
   `comments` と同じ)・`closed_by` (gh の `closedByPullRequestsReferences` の
   値をそのまま。鍵が無い取得結果では null)・`state` (`open` / `closed`。gh の `MERGED` は `closed`、鍵が無いか値が未知なら null。null は状態が不明であることを示す)・
-  `url` (gh の `url` / glab の `web_url`。鍵が無ければ null)・`blocked_by` (gh の `blockedBy.nodes` をそのまま。glab と、
+  `url` (gh の `url` / glab の `web_url`。鍵が無ければ null)・`kind` (番号が指すものの種類。gh は `url` の path が
+  `/<owner>/<repo>/pull/<数字>` の形か、生の `state` が `MERGED` なら `pull_request`、それ以外で `url` があれば `issue`、
+  どちらでも決まらなければ null。glab は常に `issue` —
+  GitLab の `#<N>` は issue の番号の空間だけを指す)・`blocked_by` (gh の `blockedBy.nodes` をそのまま。glab と、
   鍵が無い取得結果では null)
 - `body <取得結果の file> --number <N> --out <file>`: `read` と同じ検査をし、本文の鍵の値を逐語で --out へ書く
 
@@ -36,15 +39,19 @@ invariant:
 5. `body` は本文の鍵の値を改行も含めて逐語で書く
 6. `read` の `state` は open / closed / null だけを出し、未知の値を closed と読まない
 7. 値が null の本文は空の文字列として読む
+8. `read` の `kind` は issue / pull_request / null だけを出し、gh の `url` が無い取得結果を issue と読まない。
+   gh の `pull_request` は `url` の owner/repo の後ろの segment が `pull` で番号が続くか、生の `state` が `MERGED` のときだけ
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import shlex
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 OLD_BODY_RECORD_HEADING = "旧本文の記録 (現行の仕様ではない)"
 GH_FIELDS = "number,title,body,labels,comments,closedByPullRequestsReferences,state,url"
@@ -63,6 +70,7 @@ OPTIONAL_KEYS = {
     "glab": {"state": "state", "url": "web_url"},
 }
 STATES = {"open": "open", "opened": "open", "closed": "closed", "merged": "closed"}
+GH_PULL_PATH = re.compile(r"/[^/]+/[^/]+/pull/\d+/?")
 
 
 class Refetch(Exception):
@@ -114,6 +122,17 @@ def _body(form: str, data: dict) -> str:
     return value
 
 
+def _kind(form: str, url: object, raw_state: object) -> str | None:
+    if form == "glab":
+        return "issue"
+    # owner か repo の名前が pull の issue を pull request と読まないよう、owner/repo の後ろの segment で見る
+    if isinstance(url, str) and GH_PULL_PATH.fullmatch(urlsplit(url).path):
+        return "pull_request"
+    if raw_state == "MERGED":
+        return "pull_request"
+    return "issue" if isinstance(url, str) else None
+
+
 def _is_old_body_record(body: str) -> bool:
     first = body.splitlines()[0] if body else ""
     return first.strip() == OLD_BODY_RECORD_HEADING
@@ -148,6 +167,7 @@ def normalize(form: str, data: dict) -> dict:
         "closed_by": closed_by,
         "state": _state(data.get(optional["state"])),
         "url": data.get(optional["url"]),
+        "kind": _kind(form, data.get(optional["url"]), data.get(optional["state"])),
         "blocked_by": (data.get(GH_BLOCKED_BY) or {}).get("nodes") if form == "gh" and GH_BLOCKED_BY in data else None,
     }
 

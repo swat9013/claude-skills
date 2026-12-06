@@ -3,7 +3,7 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""stacked-implement の入力の issue を読む: args の番号の展開・取得結果の分類・明示の依存の抜き出し。
+"""goal-drive の並列の CL 実装の入力の issue を読む: args の番号の展開・取得結果の分類・明示の依存の抜き出し。`expand` は goal-drive の手順からは呼ばれない (旧 stacked-implement の args の展開の名残で、振る舞いを変えないために残す)。
 
 取得結果の file は、issue-tracker-operations の `issue-fetch.py` の `command` で取得した出力を `read` に通した、
 共通の鍵の JSON (使うのは `title`・`body`・`state`・`url`・`blocked_by`)。`read` が exit 2 で終えた issue は stdout が
