@@ -3,17 +3,17 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""refuter の返答を、transcript の観測 (named query `last-reply`) の成果物から mailbox の行へ逐語で写し、行の番号を stdout へ出す。
+"""refuter の返答を、transcript の観測 (named query `last-reply`) の成果物から logbook の行へ逐語で写し、行の番号を stdout へ出す。
 
-    post-refuter-reply.py <mailbox> --artifact <last-reply の成果物の file> --candidate <候補の id>
+    post-refuter-reply.py <logbook> --artifact <last-reply の成果物の file> --candidate <候補の id>
 
-refuter は読み取り専用で mailbox に書けないので、親が打ち直さずに済むよう、この script が返答の本文を行にする。
+refuter は読み取り専用で logbook に書けないので、親が打ち直さずに済むよう、この script が返答の本文を行にする。
 成果物の `reply` は、観測が成果物に写すほかの列と同じ伏せ方で、既知の秘密の形に当たる文字列 (形は last-reply の data contract) を `***` に伏せた本文で、
 行の逐語はその伏せ字のうえでの逐語になる (伏せ字を戻さず、手を加えない)。
 行は書き手 `refuter` から宛先 `reviewer` への `reply` で、header は `{"candidate": <候補の id>, "agent_id": <agent id>}`。
-mailbox は書き手 `reviewer` と `refuter` を持つ (呼び出し元が先に作る)。出力は `refuter:<番号>` の 1 行。
+logbook は書き手 `reviewer` と `refuter` を持つ (呼び出し元が先に作る)。出力は `refuter:<番号>` の 1 行。
 
-exit code: 0 = 写した / 1 = 成果物が 1 行の返答を持たないか、mailbox に書けない (理由を stderr。行は書かない) / 2 = 引数の誤り。
+exit code: 0 = 写した / 1 = 成果物が 1 行の返答を持たないか、logbook に書けない (理由を stderr。行は書かない) / 2 = 引数の誤り。
 
 invariant:
 
@@ -34,15 +34,15 @@ WRITER = "refuter"
 READER = "reviewer"
 
 
-def _load_mailbox():
-    path = (Path(__file__).resolve().parent / "../../mailbox/scripts/mailbox.py").resolve()
-    spec = importlib.util.spec_from_file_location("swat_mailbox", path)
+def _load_logbook():
+    path = (Path(__file__).resolve().parent / "../../logbook/scripts/logbook.py").resolve()
+    spec = importlib.util.spec_from_file_location("swat_logbook", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
 
 
-mailbox = _load_mailbox()
+logbook = _load_logbook()
 
 
 class ArtifactError(Exception):
@@ -66,18 +66,18 @@ def read_reply(artifact: Path) -> tuple[str, str]:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("mailbox", type=Path)
+    p.add_argument("logbook", type=Path)
     p.add_argument("--artifact", type=Path, required=True)
     p.add_argument("--candidate", required=True)
     args = p.parse_args(argv)
     try:
         agent_id, reply = read_reply(args.artifact)
-        conn = mailbox.connect_standalone(args.mailbox)
+        conn = logbook.connect_standalone(args.logbook)
         try:
-            n = mailbox.post(conn, WRITER, READER, "reply", reply, {"candidate": args.candidate, "agent_id": agent_id})
+            n = logbook.post(conn, WRITER, READER, "reply", reply, {"candidate": args.candidate, "agent_id": agent_id})
         finally:
             conn.close()
-    except (ArtifactError, mailbox.MailboxError, sqlite3.Error) as e:
+    except (ArtifactError, logbook.LogbookError, sqlite3.Error) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     print(f"{WRITER}:{n}")

@@ -23,6 +23,9 @@
   合意と受け入れは押した後に confirmation を 1 回挟み、差し戻しは入力した理由の文と一緒に 1 回で送る。送った言葉に acknowledgement が付くまで
   送ったことと届くのを待っていることを示して同じ待ちの操作を受けず、acknowledgement が付いたのに当てられなかった言葉は、当てられなかった
   ことを示して操作を戻す。取り下げと契約の案の直しの求めは受けない
+- dashboard が書いた行のうち、goal を進めるセッションの acknowledgement が UNDELIVERED_AFTER 秒を超えて付かないものを、未達の待ちとして
+  対応待ちに出す (記録には書かない)。goal を進めるセッションが取り消した問いと依頼は対応待ちに出さず、取り消した問いは、答えた判断待ちの
+  列に理由と一緒に出す。入力の途中に対応待ちから外れて操作を受けなくなった card は、入力した文を read-only で残し、「閉じる」で消せる
 - 人に宛てた依頼には、人が「確認した」を押したときに acknowledgement を書き、「済んだ」か入力した文で応える行を書く。応える行を
   書くときに acknowledgement が無ければ、一緒に書く。表示しただけでは書かない
 - 対話用のセッションが書いた人に宛てた知らせには、人が「確認した」を押したときに acknowledgement だけを書き、応える行は書かない。
@@ -45,6 +48,7 @@ invariant:
 6. issue と CL の状態は求められるたびに tracker から引き、引けなければ引けないと返す
 7. log に token を書かない
 8. 記録の読み直し (`/state`) は tracker を引かない (5 秒ごとの読み直しが tracker の回数の制限に当たらない)
+9. acknowledgement の付いた行と、書かれてから UNDELIVERED_AFTER 秒以内の行を、未達の待ちとして返さない
 """
 
 from __future__ import annotations
@@ -60,6 +64,7 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -159,6 +164,10 @@ def load_goals(root: Path) -> tuple[list[dict], list[dict]]:
     return goals, unreadable
 
 
+# dashboard が書いた行を、未達の待ちとして出すまでの秒 (goal を進めるセッションは、長い turn の途中では行を読まない)
+UNDELIVERED_AFTER = 300
+
+
 def _goal_view(g: dict) -> dict:
     """画面に出す object (goal・判断待ち・答え・証拠・issue の参照・起きたこと) だけを残した goal の姿。
 
@@ -169,12 +178,14 @@ def _goal_view(g: dict) -> dict:
         "result": g["contract"]["result"] if g["contract"] else None,
         "issues": g["issues"],
         "questions": [
-            {**{k: q.get(k) for k in ("qid", "at", "question", "options", "recommendation", "raised_by", "open", "item")},
+            {**{k: q.get(k) for k in ("qid", "at", "question", "options", "recommendation", "raised_by", "open", "item", "canceled")},
              "can_recommend": record.has_recommendation(q),
              "answers": [{k: a.get(k) for k in ("via", "at", "text", "acknowledged")} for a in q["answers"]],
              "set_aside": [{k: a.get(k) for k in ("via", "ref", "at", "text")} for a in q["set_aside"]],
              "bulk": [{k: b.get(k) for k in ("via", "ref", "at", "text")} for b in q["bulk"]],
-             "readings": [{k: r[k] for k in ("at", "option", "source", "reason", "kind")} for r in q["readings"]]}
+             # 選択肢を持つ当てはめ (`on` を持つ) のうち、問い直しの行より前の行に応えたものは、問いへの答えに数えないので出さない
+             "readings": [{k: r[k] for k in ("at", "option", "source", "reason", "kind")} for r in q["readings"]
+                          if r.get("on", q["rows"][-1]) == q["rows"][-1]]}
             for q in g["questions"]
         ],
         "requests": [{k: r[k] for k in ("ref", "kind", "from", "session", "issue", "at", "text", "acknowledged", "open")}
@@ -194,6 +205,10 @@ def _waits(g: dict) -> list[dict]:
     if g["state"] == "受け入れ待ち":
         out.append({"kind": "受け入れ", "to": None})
     out += [{"kind": "対話", "to": r.get("to")} for r in g["requests"] if not r["replied"]]
+    # 未達: dashboard で送ったのに、goal を進めるセッションの acknowledgement が UNDELIVERED_AFTER 秒を超えて付かない行
+    now = datetime.fromisoformat(record.now())
+    out += [{"kind": "未達", "to": u["ref"], "what": u["what"], "at": u["at"]} for u in g["undelivered"]
+            if (now - datetime.fromisoformat(u["at"])).total_seconds() > UNDELIVERED_AFTER]
     return out
 
 
@@ -294,7 +309,8 @@ def write_bulk(root: Path, questions: dict[str, list[str]], text: str | None) ->
                     written[goal] = record.answer_all_with_recommendation(conn, qids)
                 else:
                     record.bulk_answer(conn, qids, text)
-                    written[goal] = list(qids)
+                    gone = record.canceled_questions(conn)
+                    written[goal] = [q for q in qids if q not in gone]
         except record.RecordError as e:
             errors[goal] = str(e)
     return {"written": written, "errors": errors}
@@ -788,8 +804,8 @@ function bulkState(q) {
   }
   return sent ? {sent: sent, unresolved: false} : null;
 }
-// answer-unresolved の card に載せるもの: 問い 1 つへの答えから決まらなかった当てはめのうち最後のものの、理由と時刻と元の答え。
-// 答えの無い問いで、その当てはめより後に dashboard で送った一括の答えの行が無い間だけ (後にあれば一括の答えの状態に進む。
+// answer-unresolved の card に載せるもの: 問い直しの行 (問い 1 つへの答えから決まらなかったときの行) のうち最後のものの、理由と時刻と元の答え。
+// 答えの無い問いで、その行より後に dashboard で送った一括の答えの行が無い間だけ (後にあれば一括の答えの状態に進む。
 // bulkState と同じく dashboard の一括の答えだけを見る。components.md (C38)・(C41)・(C42))
 function answerUnresolved(q) {
   if (!q.open) return null;
@@ -797,16 +813,16 @@ function answerUnresolved(q) {
   if (!r || q.bulk.some(function (b) { return b.via === "dashboard" && b.at > r.at; })) return null;
   return {reason: r.reason, at: r.at, answer: q.set_aside.find(function (a) { return a.ref === r.source; }) || null};
 }
-// 問いに付いた答え: 問い 1 つへの人の答えと、選択肢を持つ答えの当てはめと、問い 1 つへの答えから決まらなかった当てはめ
-// (どちらもシステムの読み。決まらなかった当てはめは理由の文を text に持つ)
+// 問いに付いた答え: 問い 1 つへの人の答えと、選択肢を持つ答えの当てはめと、問い直しの行
+// (後の 2 つはシステムの読み。問い直しの行は理由の文を text に持つ)
 function answersOf(q) {
   return q.answers.concat(q.readings.filter(function (r) { return r.option !== null || r.kind === "answer-unresolved"; }).map(function (r) {
     return r.option !== null ? {via: "reading", at: r.at, text: r.option, source: r.source}
       : {via: "reading", at: r.at, text: r.reason, source: r.source, unresolved: true};
   })).sort(byTime(function (a) { return a.at; }));
 }
-// 答えを書いた問いの card を出し直すか: 答えを書けた時刻 (writtenAt) 以降に、決まらなかった当てはめが書かれたときだけ。
-// 書く前に取得した /state の応答にある古い当てはめでは出し直さない (同じ問いに 2 回答えさせない)
+// 答えを書いた問いの card を出し直すか: 答えを書けた時刻 (writtenAt) 以降に、問い直しの行が書かれたときだけ。
+// 書く前に取得した /state の応答にある古い問い直しの行では出し直さない (同じ問いに 2 回答えさせない)
 function reshowsWritten(q, writtenAt) {
   const u = answerUnresolved(q);
   return Boolean(u && writtenAt !== null && u.at >= writtenAt);
@@ -815,6 +831,7 @@ function reshowsWritten(q, writtenAt) {
 function cardFacts(q) { return {bulk: bulkState(q), unresolved: answerUnresolved(q)}; }
 function cardState(c) {
   if (c.sending) return "sending";
+  if (c.unreadable) return "inactive";
   if (c.elsewhere) return "answered-elsewhere";
   if (c.failed) return "write-failed";
   if (c.unresolved) return "answer-unresolved";
@@ -1196,6 +1213,7 @@ function makeCard(goal, q, isNew) {
     err: h("p", {class: "fielderror", id: id + "-error"}),
     newLabel: h("span", {class: "newlabel"}, "新しい"),
     answerBtn: h("button", {class: "primary", type: "button"}, "答える"),
+    closeBtn: h("button", {class: "secondary", type: "button"}, "閉じる"),
     recBtn: hasRecommendation(q) ? h("button", {class: "secondary", type: "button"}, "推奨で答える") : null};
   c.update = function () { updateCard(c); };
   const quick = hasRecommendation(q) ? h("button", {class: "secondary", type: "button"}) : null;
@@ -1207,7 +1225,7 @@ function makeCard(goal, q, isNew) {
     hasRecommendation(q) ? h("div", {}, h("strong", {}, "推奨:"), md(q.recommendation)) : null,
     c.status);
   c.footEl = h("div", {class: "cardfoot"}, h("label", {for: id}, "答え"), ta, c.err,
-    h("div", {class: "actions"}, c.answerBtn, c.recBtn,
+    h("div", {class: "actions"}, c.answerBtn, c.recBtn, c.closeBtn,
       hasRecommendation(q) ? h("span", {class: "recline"}, "推奨: " + firstLine(q.recommendation)) : null));
   c.el = h("article", {class: "card"}, head, c.bodyEl, c.footEl);
   c.el.card = c;
@@ -1215,6 +1233,8 @@ function makeCard(goal, q, isNew) {
   c.el.addEventListener("focusin", function () { if (c.isNew) { c.isNew = false; updateCard(c); } });
   ta.addEventListener("input", function () { updateCard(c); });
   c.answerBtn.addEventListener("click", function () { send(c, {text: ta.value}); });
+  // 操作を受けない card の出口 (screens.md「書き込みと接続」(C57)・(C58))。記録には書かない
+  c.closeBtn.addEventListener("click", function () { ui.cards.delete(key(c.goal, c.qid)); drop(c); });
   if (c.recBtn) c.recBtn.addEventListener("click", function () { send(c, {answer: "recommendation"}); });
   updateCard(c);
   return c;
@@ -1238,12 +1258,14 @@ function updateCard(c) {
     c.recBtn.textContent = c.sending === "recommendation" ? "書いている…" : "推奨で答える";
     c.recBtn.setAttribute("aria-busy", String(c.sending === "recommendation"));
   }
-  c.ta.readOnly = c.sending !== null;
-  c.ta.disabled = c.unreadable;
+  // 操作を受けない card は、入力した文を写せるよう read-only で残す (disabled の入力欄は文を選べないことがある)
+  c.ta.readOnly = c.sending !== null || c.unreadable;
+  c.closeBtn.hidden = !c.unreadable;
   c.ta.setAttribute("aria-invalid", String(c.failed !== null));
   c.err.textContent = c.failed ? "書けなかった: " + c.failed : "";
-  patch(c.status, {e: c.elsewhere, f: c.failed, b: c.elsewhere ? null : c.bulk, u: c.elsewhere ? null : c.unresolved}, function (v) {
+  patch(c.status, {e: c.elsewhere, f: c.failed, b: c.elsewhere ? null : c.bulk, u: c.elsewhere ? null : c.unresolved, x: c.unreadable}, function (v) {
     return [
+      v.x ? alertBox("info", null, "この問いは対応待ちから外れた (取り消された・goal が終わった・記録が読めない)。入力した文は残してある。写したら「閉じる」で消せる。") : null,
       v.u ? alertBox("warning", null, [
         v.u.answer ? h("div", {}, h("div", {class: "meta"}, "送った答え (" + (VIA[v.u.answer.via] || v.u.answer.via) + " " + v.u.answer.at + "):"),
           plain(v.u.answer.text)) : null,
@@ -1310,6 +1332,7 @@ function makeRequestCard(goal, r, isNew) {
     ackLabel: h("span", {class: "badge st-success"}, icon("check-circle"), "確認済み"),
     doneBtn: h("button", {class: "primary", type: "button"}),
     replyBtn: h("button", {class: "secondary", type: "button"}),
+    closeBtn: h("button", {class: "secondary", type: "button"}, "閉じる"),
     ackBtn: h("button", {class: "secondary", type: "button"})};
   // 依頼だけが持つ要素 (応えの入力と、済んだ・応える)。知らせは持たない
   // quick は、畳んだ行に出す操作 (components.md「対応待ちの component」(C41))。開いた card の同じ操作を押す
@@ -1317,12 +1340,13 @@ function makeRequestCard(goal, r, isNew) {
     : {head: " / 人への依頼 / ", field: [h("label", {for: id}, "応え"), ta], actions: [c.doneBtn, c.replyBtn], quick: c.doneBtn};
   const from = r.from === "dialog" ? "対話用のセッション" + (r.session ? " " + r.session : "") : "goal を進めるセッション";
   c.quickOf = own.quick;
+  c.isNotice = r.kind === "notice";
   c.spent = function () { return own.quick === c.ackBtn && c.acked; };  // 確かめた知らせには、残る操作が無い
   c.update = function () { updateRequestCard(c); };
   const quick = h("button", {class: "secondary", type: "button"});
   const head = cardHead(c, goal + own.head + from, [c.newLabel, c.ackLabel], r.text, r.at, quick);
   c.bodyEl = h("div", {class: "cardbody"}, r.issue ? h("p", {class: "meta"}, "issue: " + r.issue) : null, md(r.text), c.status);
-  c.footEl = h("div", {class: "cardfoot"}, own.field, c.err, h("div", {class: "actions"}, own.actions, c.ackBtn));
+  c.footEl = h("div", {class: "cardfoot"}, own.field, c.err, h("div", {class: "actions"}, own.actions, c.ackBtn, c.closeBtn));
   c.el = h("article", {class: "card"}, head, c.bodyEl, c.footEl);
   c.el.card = c;
   quick.addEventListener("click", function () { c.quickOf.click(); });
@@ -1331,6 +1355,7 @@ function makeRequestCard(goal, r, isNew) {
   c.doneBtn.addEventListener("click", function () { sendRequest(c, "done"); });
   c.replyBtn.addEventListener("click", function () { sendRequest(c, "reply"); });
   c.ackBtn.addEventListener("click", function () { sendRequest(c, "ack"); });
+  c.closeBtn.addEventListener("click", function () { ui.rcards.delete(reqKey(c.goal, c.ref)); drop(c); });
   updateRequestCard(c);
   return c;
 }
@@ -1357,12 +1382,13 @@ function updateRequestCard(c) {
   c.quick.hidden = open || c.quickOf.hidden;
   c.quick.disabled = c.quickOf.disabled;
   c.quick.setAttribute("aria-busy", c.quickOf.getAttribute("aria-busy"));
-  c.ta.readOnly = c.sending !== null;
-  c.ta.disabled = c.unreadable;
+  c.ta.readOnly = c.sending !== null || c.unreadable;
+  c.closeBtn.hidden = !c.unreadable;
   c.ta.setAttribute("aria-invalid", String(c.failed !== null));
   c.err.textContent = c.failed ? "書けなかった: " + c.failed : "";
-  patch(c.status, {f: c.failed}, function (v) {
-    return [v.f ? alertBox("error", "exclamation-triangle", "依頼への行を書けなかった: " + v.f) : null];
+  patch(c.status, {f: c.failed, x: c.unreadable}, function (v) {
+    return [v.x ? alertBox("info", null, "この依頼は対応待ちから外れた (別の経路で応えが付いた・取り消された・goal が終わった)。入力した文は残してある。写したら「閉じる」で消せる。") : null,
+      v.f ? alertBox("error", "exclamation-triangle", "依頼への行を書けなかった: " + v.f) : null];
   });
 }
 async function sendRequest(c, action) {
@@ -1402,6 +1428,7 @@ async function sendRequest(c, action) {
 const WAIT_TEXT = {
   "merge": "人の merge を待っている CL がある",
   "対話": "対話用のセッションが、人との対話を待っている",
+  "未達": "dashboard で送った言葉に、goal を進めるセッションの acknowledgement がまだ無い (届いていないか、扱いの途中)。続くならセッションを確かめる",
 };
 // WaitingItem: 状態から組み立てた待ちのうち merge と対話。行き先を読むだけで、答える操作を持たない
 // (合意と受け入れの待ちは DecisionCard で出す。components.md「対応待ちの component」(C10)・(C36))
@@ -1410,6 +1437,7 @@ function renderWaits(waits) {
   patch(document.getElementById("waits"), rows, function (list) {
     return list.map(function (x) {
       const to = x.w.kind === "merge" ? [" ", extLink(x.w.to, x.w.to ? x.w.to.split("/").pop() : "?"), " (tracker を引いた時刻: " + x.w.at + ")"]
+        : x.w.kind === "未達" ? " (" + x.w.what + " / 書いた時刻: " + x.w.at + ")"
         : x.w.to ? " (" + x.w.to + ")" : null;
       return h("li", {}, h("span", {class: "badge st-warning"}, x.w.kind), " ", h("strong", {}, x.goal), ": ", WAIT_TEXT[x.w.kind] || x.w.kind, to);
     });
@@ -1495,7 +1523,7 @@ function updateDecisionCard(c) {
   const off = !ui.connected || c.sending !== null || waiting;
   c.actRow.hidden = c.confirming;
   c.confirmBox.hidden = !c.confirming;
-  c.actBtn.disabled = off;
+  c.actBtn.disabled = off || Boolean(c.lingering);
   c.okBtn.disabled = off;
   c.okBtn.textContent = c.sending === c.kind ? "書いている…" : "確定する";
   c.okBtn.setAttribute("aria-busy", String(c.sending === c.kind));
@@ -1535,6 +1563,7 @@ function renderDecisions(goals, freshKeys) {
     if (midDecision(c) || focusedIn(c.el)) {
       // 残した card の送った言葉は、待ちと一緒に済んでいる。材料と版は描いたままにする (送れば、書く時点の照らしで理由が出る)
       c.command = null;
+      c.lingering = true;  // 待ちが無いので、新しい confirmation は始めさせない
       updateDecisionCard(c);
       continue;
     }
@@ -1550,6 +1579,7 @@ function renderDecisions(goals, freshKeys) {
       box.insertBefore(c.el, prev ? prev.el.nextSibling : box.firstChild);
     }
     c.command = g.decision.command;
+    c.lingering = false;
     fillDecisionBody(c, g, g.decision);
     updateDecisionCard(c);
     prev = c;
@@ -1601,7 +1631,8 @@ function renderCards(open, reqs, goals, freshKeys) {
     if (c.sending !== null) continue;
     // 対応待ちから外れた行 (応えが付いた・用が済んだ・goal が読めなくなった)。入力か focus があれば、操作を受けない
     // answered-elsewhere の card として残す (components.md (C19))
-    if (!c.ta.value.trim() && !focusedIn(c.el)) { drop(c); ui.rcards.delete(k); continue; }
+    // 知らせは入力を持たないので、focus があっても消す
+    if (!c.ta.value.trim() && (c.isNotice || !focusedIn(c.el))) { drop(c); ui.rcards.delete(k); continue; }
     c.unreadable = true;
     updateRequestCard(c);
   }
@@ -1615,13 +1646,16 @@ function renderCards(open, reqs, goals, freshKeys) {
       continue;
     }
     if (c.sending !== null) continue;
-    // 入力の無い問いに答えが付いたら消す (screens.md「自動の読み直し」(C10))。読めなくなった goal の card は、focus があれば残す
-    if (!c.ta.value.trim() && (g || !focusedIn(c.el))) { drop(c); ui.cards.delete(k); continue; }
+    // 入力の無い問いは、答えが付いても、答えの付かないまま外れても消す。focus がある間は残す
+    // (screens.md「自動の読み直し」(C10)・(C29)・(C60))
+    if (!c.ta.value.trim() && !focusedIn(c.el)) { drop(c); ui.cards.delete(k); continue; }
     const q = g && g.questions.find(function (x) { return x.qid === c.qid; });
     // 答えの付かないまま外れた問い (goal が終わったなど) は、別の経路の答えとせず操作を受けない card にする
     const answers = q ? answersOf(q) : [];
-    c.unreadable = !g || (Boolean(q) && !answers.length);
-    if (answers.length) c.elsewhere = answers;
+    // 取り消した問いは、後から答えが付いても操作を受けないままにする (送っても記録が拒む)
+    const canceled = Boolean(q && q.canceled);
+    c.unreadable = !g || (Boolean(q) && (!answers.length || canceled));
+    if (answers.length && !canceled) c.elsewhere = answers;
     else if (q) c.elsewhere = null;
     updateCard(c);
   }
@@ -1809,6 +1843,7 @@ function fillSection(s, g) {
 // 人の答えが答えの当てはめに勝つ (人の答えがあれば、その受け取りで見出しを決める)。運んだ答えの受け取りを先に見せる
 function answeredMark(q) {
   const carried = q.answers.filter(function (a) { return a.via !== "session"; });
+  if (q.canceled) return h("span", {class: "badge st-muted"}, "取り消し");
   if (carried.some(function (a) { return !a.acknowledged; })) return h("span", {class: "badge st-warning"}, icon("envelope"), "未読");
   if (carried.length) return h("span", {class: "badge st-success"}, icon("check-circle"), "受け取り済み");
   if (q.answers.length) return h("span", {class: "badge st-success"}, icon("chat-bubble-left"), "セッションで受けた");
@@ -1831,11 +1866,13 @@ function answerLine(a, q) {
 }
 function fillAnswered(d, q) {
   const answers = answersOf(q);
-  patch(d.markPart, [q.qid, q.answers, q.readings], function (v) {
-    return [h("strong", {}, v[0]), " ", answeredMark(q), " ", h("span", {class: "meta"}, answers[answers.length - 1].at)];
+  patch(d.markPart, [q.qid, q.answers, q.readings, q.canceled], function (v) {
+    return [h("strong", {}, v[0]), " ", answeredMark(q), " ", h("span", {class: "meta"}, q.canceled ? q.canceled.at : answers[answers.length - 1].at)];
   });
-  patch(d.bodyPart, [q.question, answers, q.bulk, q.set_aside], function (v) {
-    return [md(v[0]), h("ul", {class: "plain"}, v[1].map(function (a) { return answerLine(a, q); }))];
+  patch(d.bodyPart, [q.question, answers, q.bulk, q.set_aside, q.canceled], function (v) {
+    return [md(v[0]),
+      q.canceled ? h("div", {}, h("div", {class: "meta"}, q.canceled.at + " / goal を進めるセッション / 取り消した理由"), md(q.canceled.reason)) : null,
+      h("ul", {class: "plain"}, v[1].map(function (a) { return answerLine(a, q); }))];
   });
 }
 

@@ -104,25 +104,25 @@ refuted: <true / false>
 説明: <1〜3 行>
 ```
 
-返答は、親が打ち直さずに mailbox の行へ写す — 打ち直すと逐語でなくなり、script が読めない形の返答を読める形に直した保存物が反証の結果に混ざる。named query が返す返答は既知の形の秘密を `***` に伏せてあり、行の本文はその伏せ字のうえでの逐語になる。Agent tool の結果から伏せ字を戻すと打ち直しになり、invoke の後も消さない mailbox に秘密が残るので、戻さない。写し方は次のとおり。
+返答は、親が打ち直さずに logbook の行へ写す — 打ち直すと逐語でなくなり、script が読めない形の返答を読める形に直した保存物が反証の結果に混ざる。named query が返す返答は既知の形の秘密を `***` に伏せてあり、行の本文はその伏せ字のうえでの逐語になる。Agent tool の結果から伏せ字を戻すと打ち直しになり、invoke の後も消さない logbook に秘密が残るので、戻さない。写し方は次のとおり。
 
-1. 手順 4 の始めに (候補が 0 件でも)、この invoke 用の mailbox を、`mktemp -d` で作業ツリーの外に作ったディレクトリの中に作る (`${CLAUDE_SKILL_DIR}/../mailbox/scripts/mailbox.py create <mailbox> --writer reviewer --writer refuter`)。invoke を終えても消さない — 行を読んだかを後から mailbox で確かめられるようにする
+1. 手順 4 の始めに (候補が 0 件でも)、この invoke 用の logbook を、`mktemp -d` で作業ツリーの外に作ったディレクトリの中に作る (`${CLAUDE_SKILL_DIR}/../logbook/scripts/logbook.py create <logbook> --writer reviewer --writer refuter`)。invoke を終えても消さない — 行を読んだかを後から logbook で確かめられるようにする
 2. refuter が返るたびに、Skill tool で `swat-skills:transcript-query` を invoke し、named query `last-reply` を問う。条件 `agent_id` には Agent tool の結果が返した agent id を、`--consumer` には `ready-for-agent-review` を渡す
-3. 返った成果物の path を `${CLAUDE_SKILL_DIR}/scripts/post-refuter-reply.py <mailbox> --artifact <成果物の path> --candidate <候補の id>` に通し、stdout の 1 行 (`refuter:<番号>`) をそのまま manifest のその候補の `reply` にする
+3. 返った成果物の path を `${CLAUDE_SKILL_DIR}/scripts/post-refuter-reply.py <logbook> --artifact <成果物の path> --candidate <候補の id>` に通し、stdout の 1 行 (`refuter:<番号>`) をそのまま manifest のその候補の `reply` にする
 4. 次のどれかに当たった候補は、行を写さずに `reply` を null にし、`reply_error` に括弧の中の理由を書く — 返答の代わりを作らない
    - subagent が error を返した (error)
    - named query が `agent_transcript_unavailable` か `reply_unfinished` で止まった (`stopped` と、あれば `cause`)
    - named query か script が `stopped` の JSON なしに 0 以外で終えた (stderr)
    - named query がほかの `stopped` で止まり、transcript-query の返り値の読み方に従って直して問い直しても答えが無い (`stopped`)
 
-全候補の返答がそろったら、mailbox の path と、入力の issue 番号の全件と、全 issue の候補の一覧を作業ツリーの外の manifest に書いて `${CLAUDE_SKILL_DIR}/scripts/sort-refutations.py <manifest>` に通す (候補が 0 件でも通す)。manifest の形と振り分けの規則は `sort-refutations.py --help` (docstring) で確かめる。出力の `disposition` ごとに次へ置く (`swat-skills:refuter` が解決できないときは通さず、手順 4 の末尾の段落の停止に従う)。
+全候補の返答がそろったら、logbook の path と、入力の issue 番号の全件と、全 issue の候補の一覧を作業ツリーの外の manifest に書いて `${CLAUDE_SKILL_DIR}/scripts/sort-refutations.py <manifest>` に通す (候補が 0 件でも通す)。manifest の形と振り分けの規則は `sort-refutations.py --help` (docstring) で確かめる。出力の `disposition` ごとに次へ置く (`swat-skills:refuter` が解決できないときは通さず、手順 4 の末尾の段落の停止に従う)。
 
 - `落とす`: 反証の具体物とともに `### 落とした候補` — 承認する人が、どの候補をどの具体物で落としたかを確かめられる
 - `未反証`: `reason` を理由に、その issue のブロックの「未反証 — 承認材料にしない」の節 — 反証を経ない指摘が反証済みの指摘と並ぶと、承認する人がどれを確かめ直すべきか見分けられない
 - `残す`: `### 指摘`。`裁定しない形へ替える` は深掘り対話へ回す形に、`区分を替える` は反証が示した区分の形に替えて `### 指摘`
 - `軸 ① へ替える`: その読み方に照らした軸 ① の候補に替え、手順 4 の雛形で軸 ① として refuter を新しく立てて反証を当て直す。返答を同じ手順で新しい行に写し、manifest のその候補の行を `axis: "1"`・`ruled` と `from_norm_disagreement` は false・`design_division` は設計 doc に照らす候補なら true・新しい `reply` の値 (写せなかったときは上の 4 のとおり null と `reply_error`) に書き替えて、全候補をもう一度通す。書き替える前の `reply` の値は、acknowledgement の対象として控える — 衝突が消えても、指定がその読み方に反するかの問いは残る
 
-振り分けを終えたら、返答の行に acknowledgement を書く (`${CLAUDE_SKILL_DIR}/../mailbox/scripts/mailbox.py ack <mailbox> --reader reviewer <行の番号>...`)。対象は manifest の null でない `reply` と、当て直す前に控えた値で、同じ値は 1 回だけ渡す。対象が 1 つも無ければ書かない。
+振り分けを終えたら、返答の行に acknowledgement を書く (`${CLAUDE_SKILL_DIR}/../logbook/scripts/logbook.py ack <logbook> --reader reviewer <行の番号>...`)。対象は manifest の null でない `reply` と、当て直す前に控えた値で、同じ値は 1 回だけ渡す。対象が 1 つも無ければ書かない。
 
 `swat-skills:refuter` が解決できないときは、どの issue にも提案を返さずに停止する。issue ごとに手順 5 の停止の形で、停止理由 (error が挙げた available agents)、その issue の候補一覧 (「未反証 — 承認材料にしない」と見出しに明記する)、次の手順 (swat-skills plugin の agent が読み込まれる状態にしてから再実行する) の 3 つを返す。`general-purpose` で代わりにすると、反証が指名した agent 定義の読み方を通らないまま、通ったように見える。
 

@@ -21,7 +21,7 @@
     "./skills/claude-config-reference",
     "./skills/dev-env-best-practices",
     "./skills/issue-tracker-operations",
-    "./skills/mailbox",
+    "./skills/logbook",
     "./skills/dialogue",
     "./skills/explainer",
     "./skills/fitness-function-audit",

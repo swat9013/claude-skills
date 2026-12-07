@@ -6,14 +6,19 @@
 """goal の記録 (goal 1 つにつき 1 つの SQLite の file) を読み書きする。
 
 goal を進めるセッション・対話用のセッション・dashboard (goal-dashboard.py が module として読む) が同じこの script を通す。
-goal の状態の行 (契約・状態・issue・問い・証拠・起きたこと) は `driver_rows` に、goal を進めるセッションだけが書く。
-依頼・知らせ・人の答えと acknowledgement は、同じ file の中の goal の mailbox に書く (読み書きは knowledge の mailbox の
-`mailbox.py` を module として読んで行う)。mailbox の書き込み先は書き手ごとに分かれ、`driver` は goal を進めるセッション、
+goal の状態の行 (契約・状態・issue・証拠・起きたこと) は `driver_rows` に、goal を進めるセッションだけが書く。
+依頼・知らせ・問い・人の答え・答えの当てはめ・取り消しと acknowledgement は、同じ file の中の goal の logbook に書く (読み書きは knowledge の logbook の
+`logbook.py` を module として読んで行う)。logbook の書き込み先は書き手ごとに分かれ、`driver` は goal を進めるセッション、
 `dialog` は対話用のセッション、`dashboard` は dashboard だけが書く。subcommand の群 (`driver` / `dialog`) が書き手を決める。
 依頼は種類が request、知らせは notice、dashboard が書く人の答えと Command Message (人が画面で送った合意・受け入れ・差し戻しの言葉。
 どの言葉かを header の `command` に、画面に出した記録の版を header の `basis` に持つ) は reply の message にする。本文は文面だけで、goal が要る欄
 (依頼の宛先の名前・問いの番号) は message の header に置く。知らせが応える依頼の行は、header ではなく message の応える先
-(mailbox の `reply_to`) に置く。
+(logbook の `reply_to`) に置く。
+問いは、goal を進めるセッションが dashboard に宛てて書く request で、問いの番号 `qid`・選択肢と推奨・問いを上げた作業を header に持つ。
+問い直しの行は、問い 1 つへの dashboard の答えから答えが決まらなかったときに書く、同じ問いの番号を持つ新しい request で、
+決まらなかった理由を本文に、決まらなかった答えの行を header の `unresolved` に持つ。問いの今の行は、問い直しの行があれば最後の
+問い直しの行、無ければ問いの行。問い 1 つへの答え (dashboard の答え・人の答えを運ぶ知らせ・session で受けた答え) と、選択肢を持つ
+答えの当てはめは、問いの今の行に応える行にする。行は `<書き手>:<行の番号>` で指す (`driver:3` など)。
 どの行も追記だけで、書き換えも消しもしない。今の状態 (goal の状態・goal が引く issue・答えの無い判断待ち) は行から組み立てる。
 
 `<db>` は記録の file の path。記録の形の版 (`meta` の `version`) が VERSION と違う file は、どの subcommand も読まない。
@@ -30,9 +35,9 @@ goal を進めるセッション (`driver`):
   当てなかったことと理由を起きたことに書く。どちらも同じ transaction で、その行に acknowledgement を書く。stdout に、当てたか
   `applied`・今の状態 `state`・当てなかった理由 `reason` を JSON で出す。Command Message でない行と、acknowledgement の付いた行は exit 1
 - `driver issue <db> <add|remove> <置き場>#<N> --reason <文>`: goal が引く issue を足し引きする
-- `driver question <db> --file <JSON>`: 判断待ちに問いを積み (`question`・`options`・`recommendation`・`raised_by`)、番号 `Q<n>` を出す。
+- `driver question <db> --file <JSON>`: 判断待ちに問いを、dashboard に宛てた request の行として積み (`question`・`options`・`recommendation`・`raised_by`)、番号 `Q<n>` を出す。
   CL の説明文の人が判断する件から積む問いは、任意の鍵 `item` に `{"cl": <CL の tracker の page の URL>, "number": <件の番号 (1 から)>}` を
-  持つ。同じ `item` の問いが既にあれば、答えの有無によらず積まずに exit 1 (同じ件を重ねて積まない)
+  持つ。同じ `item` の問いが既にあれば、答えの有無によらず積まずに exit 1 (同じ件を重ねて積まない)。取り消した問いは数えない
 - `driver request <db> --to <対話セッションの名前> --file <依頼文の file>`: 対話用のセッションへの依頼の行を書き、行の番号を出す
 - `driver human-request <db> [--issue <置き場>#<N>] --file <依頼文の file>`: 人に宛てた依頼の行 (人手でしか進まない作業) を書き、行の番号を出す。
   受け手は dashboard で、人が画面で確かめたと操作したときに acknowledgement が、応えたときに応える行 (このセッションに宛てた返答) が付く。
@@ -55,31 +60,40 @@ goal を進めるセッション (`driver`):
 - `driver close-request <db> <依頼の行の番号> --rehanded-to <渡し直した依頼の行の番号>`: 宛先の対話用のセッションが残っていない
   依頼を新しい依頼として渡し直したら、元の依頼に、渡し直した先の依頼の行の番号 (header の `rehanded_to` と本文) を持つ応える行を
   書く。渡し直した先が依頼の行でなければ exit 1
+- `driver close-request <db> <依頼の行の番号> --questions-settled Q<n>...`: 宛先の対話用のセッションが残っておらず、依頼が挙げた問い
+  (`--questions-settled` に番号をすべて並べる) に答えの無い問いが残っていない依頼に、そのことを記す決まった文の応える行 (header の
+  `settled` に問いの番号) を書く。並べた問いに答えの無い問いがあれば exit 1。依頼の行は問いの番号を持たないので、script が確かめるのは
+  並べた問いだけで、並べた問いが依頼の挙げた問いのすべてかは呼ぶ側が保証する
 - `driver session-reply <db> --request <依頼の行の番号> --words-file <file>`: 人が goal を進めるセッションで言った、人に宛てた依頼への応えを、
   人の言葉の逐語で、その依頼に応える行として書き、行の番号を出す (dashboard を起こせないときと、人がセッションで応えたとき)。
   応える行が既にあれば exit 1
 - `driver session-answer <db> --question Q<n>... --words-file <file>`: 人が goal を進めるセッションで言った判断待ちへの答えを、
   人の言葉の逐語で書き、行の番号を出す (session で受けた答え)。`--question` には、その言葉が答える問いの番号をすべて並べる。
-  2 つ以上を並べた行は、問いごとに分けない一括の答えになる。mailbox には載せない
-- `driver reading <db> <dashboard|session>:<行の番号> --question Q<n> (--option <n> | --unresolved) [--reason-file <file>]`: 一括の答えの行 (dashboard が
+  問い 1 つなら問いの今の行に応える行に、2 つ以上を並べた行は、問いごとに分けず応える先も持たない一括の答えになる。goal を進める
+  セッションが自分で書いて読んだ行なので、同じ transaction で acknowledgement も書く (`unread` と `wait` に出さない)
+- `driver reading <db> <dashboard|driver>:<行の番号> --question Q<n> (--option <n> | --unresolved) [--reason-file <file>]`: 一括の答えの行 (dashboard が
   「まとめて答える」で書いた行か、問いの番号を 2 つ以上持つ session で受けた答え) を問い 1 つに当てた読み (答えの当てはめ) を書き、行の番号を出す。
-  `--option` は問いの選択肢の何番目 (1 から) かで、行には選択肢の文を逐語で写す。選択肢が 1 つに決まらなければ `--unresolved` に
-  する。その問いだけへの人の答え (問い 1 つへの dashboard の答えの行・知らせ・session で受けた答えのうち、下の決まらなかった当てはめで
-  数えなくなったものを除く) がある問いと、元の行が番号を持たない問いには書かずに exit 1。一括の答えの行に `--reason-file` を付けると exit 1。
-  元が問い 1 つへの dashboard の答えの行 (header にその問いの番号を持つ行で、答えに数えるもの) なら、その行から答えが決まらなかったことを記す当てはめだけを書く:
-  `--unresolved` と、決まらなかった理由の文の file `--reason-file` (空は exit 1) が要り、`--option` は exit 1。この当てはめが付いた答えの行と、
-  それより前に書かれた同じ問いへの人の答えは、問い 1 つへの人の答えに数えないので、問いは答えの無い問いに戻る。知らせと session で
-  受けた答えは元にしない。同じ元と問いの当てはめが既にあれば、同じ読み (選択肢と理由) なら書かずにその行の番号を出し、違う読みなら exit 1
-- `driver relay <db> <dashboard|dialog|session|reading>:<行の番号> --out <file> --question-out <file> [--ack]`: 問い 1 つへの人の答え
+  `--option` は問いの選択肢の何番目 (1 から) かで、行には選択肢の文を逐語で写し、問いの今の行に応える行にする。選択肢が 1 つに
+  決まらなければ `--unresolved` にし、元の一括の答えの行に応える行にする (問いは答えの無い問いのまま)。その問いだけへの人の答え
+  (問いの今の行に応えた dashboard の答えの行・知らせ・session で受けた答え) がある問いと、元の行が番号を持たない問いには書かずに
+  exit 1。一括の答えの行に `--reason-file` を付けると exit 1。
+  元が問い 1 つへの dashboard の答えの行 (問いの今の行に応えた行) なら、その行から答えが決まらなかったときの問い直しの行だけを書く:
+  `--unresolved` と、決まらなかった理由の文の file `--reason-file` (空は exit 1) が要り、`--option` は exit 1。問い直しの行が問いの
+  今の行になるので、それより前の行に応えた答えと当てはめは問いへの答えに数えず、問いは答えの無い問いに戻る。知らせと session で
+  受けた答えは元にしない。問いの今の行に、読んでいない人の答え (acknowledgement の無い行) がほかにあれば exit 1。同じ元と問いの読みが既にあれば、同じ読み (選択肢と理由) なら書かずにその行の番号を出し、違う読みなら exit 1
+- `driver relay <db> <dashboard|dialog|driver>:<行の番号> --out <file> --question-out <file> [--ack]`: 問い 1 つへの人の答え
   (dashboard の答えの行・知らせ・session で受けた答え) か、選択肢を持つ答えの当てはめの本文 (当てはめなら選択肢の文) を、`--out` の
   file へ逐語で写し、答えた問いの選択肢と推奨を `--question-out` の file へ JSON (`options` と `recommendation` は記録にある問いの
   値の逐語) で写す (答えを運ぶ役が本文を打ち直さないため)。file が既にあれば上書きする。stdout には、写した答えの file の絶対 path
   `file` と、答えの出典 `source` (`goal` は記録の file の名前から拡張子を除いた goal の識別子・`question` は問いの番号・`row` は
   写した行・`question_file` は選択肢と推奨を写した file の絶対 path。当てはめなら `bulk` に元の一括の答えの行) を JSON で出す。
-  写せる行でないとき (決まらなかったことを記した当てはめが付いた答えの行と、それより前の同じ問いへの答えを含む) と、どちらかの
+  写せる行でないとき (問い直しの行より前の行に応えた答えと当てはめを含む) と、どちらかの
   file に書けないときは exit 1。`--ack` を付けると、2 つの file を写し終えた後に同じ操作で
   写した行に acknowledgement を書く (どちらかの file に書けなければ書かず、行は `unread` に残る)。`--ack` が無ければ記録は読むだけで、行は `unread` に残る。
-  acknowledgement を受けない行 (session で受けた答え・答えの当てはめ) と、acknowledgement の付いた行に `--ack` を付けると、写さずに exit 1
+  goal を進めるセッションが自分で書いた行 (session で受けた答え・答えの当てはめ) と、acknowledgement の付いた行に `--ack` を付けると、写さずに exit 1
+- `driver cancel <db> (--question Q<n> | --request <依頼の行の番号>) --reason-file <file>`: 待つ理由の無くなった問いか、人に宛てた依頼を 1 つ
+  取り消し、行の番号を出す。問いは答えの無い問いから、依頼は dashboard の対応待ちから外れる。取り消したことと理由を起きたことにも残す。
+  理由の文が空・対象が無い・答えか応える行が既に付いている・既に取り消しているなら exit 1。どちらも logbook の取り消しの行 (宛先は dashboard) に書き、問いは問いの今の行を取り消す
 - `driver ack <db> <dashboard|dialog>:<行の番号>...`: 読んだ行に acknowledgement を書く。宛てた行でない・既に付いている行と、
   Command Message (`driver apply-command` で扱う) は exit 1
 - `driver wait <db> [--held <dashboard|dialog>:<行の番号>...] [--interval <秒>]`: goal を進めるセッションに宛てた行のうち、
@@ -89,9 +103,10 @@ goal を進めるセッション (`driver`):
 - `driver wait-ack <db> <依頼の行の番号> --timeout <秒>`: 依頼の行に対話用のセッションの acknowledgement が付けば exit 0、
   付かないまま時間が切れたら exit 3
 - `driver show <db> [--question Q<n>]`: 行から組み立てた記録の全体を JSON で出す。`--question` を付けると、その問い 1 件
-  (問い・選択肢と推奨・問いを上げた作業・問い 1 つへの人の答え `answers`・決まらなかった当てはめで数えなくなった人の答え `set_aside`・
-  その問いを含む一括の答え `bulk`・答えの当てはめ `readings` (決まらなかった理由の文 `reason` と、元の行の種類 `kind` を含む。`kind` は
-  一括の答えの行を元にしたものが `bulk`、問い 1 つへの答えから決まらなかったものが `answer-unresolved`)・答えの無い問いか `open`) だけを出す。
+  (問い・選択肢と推奨・問いを上げた作業・問いの行の番号 `rows` (最後が今の行)・問い 1 つへの人の答え `answers`・問い直しの行より前の
+  行に応えたので数えない人の答え `set_aside`・その問いを含む一括の答え `bulk`・システムの読み `readings` (`kind` は、一括の答えの行を
+  元にした答えの当てはめが `bulk`、問い直しの行が `answer-unresolved`。問い直しの行は決まらなかった理由の文を `reason` に、選択肢を
+  持つ当てはめは応えた問いの行の番号を `on` に持つ)・答えの無い問いか `open`) だけを出す。
   無い問いは exit 1
 - `driver list <置き場の root>`: root の下の database file (`.db`) の記録を 1 件 1 行の JSON で出す (`path`・`state`、読めない file は
   `unreadable` に理由)
@@ -101,7 +116,8 @@ goal を進めるセッション (`driver`):
 - `dialog read <db> <依頼の行の番号>`: 依頼の宛先と依頼文を出す
 - `dialog ack <db> <依頼の行の番号>`: 依頼を読んだ acknowledgement を書く。既に付いていれば exit 1
 - `dialog notice <db> --request <依頼の行の番号> [--question Q<n>] --file <知らせの file>`: 知らせを書く。人の答えを運ぶ知らせは
-  `--question` に問いの番号を付け、file に人の言葉を逐語で書く
+  `--question` に問いの番号を付け、file に人の言葉を逐語で書く。この知らせは問いの今の行に応える行になり、受けた依頼は閉じない。
+  `--question` の無い知らせは、受けた依頼に応える行になり、依頼を閉じる (依頼が挙げた問いをすべて決めた後に書く)
 - `dialog human-notice <db> --request <依頼の行の番号> --file <知らせの file>`: 人に宛てた知らせの行 (人がこのセッションに打つ 1 行) を書き、
   行の番号を出す。受け手は dashboard で、人が確かめたと操作したときに acknowledgement が付く。応える行は付かない。
   `--request` は、このセッションが受けた依頼の行 (画面に出す書き手の名前を、その宛先の名前から引く。その依頼に応える行が付くと、dashboard は知らせを出さなくなる)。
@@ -122,11 +138,11 @@ invariant:
 6. `unread` と `wait` が挙げるのは goal を進めるセッションに宛てた行 (答えと知らせ) のうち acknowledgement の無いものだけで、
    `wait` は起動した時点で既にある行でも終わる (起こし直す前後に書かれた行を落とさない)
 7. 既にある file に `create` しない (前の goal の記録を消さない)。作りかけの file を置き場に残さない
-8. 知らせが応える依頼の行は message の応える先に置き、header に置かない
-9. 一括の答えは問いごとに分けず 1 行で持ち、それだけでは問いを答えの無い問いから外さない。答えの無い問いは、問い 1 つへの人の答えも
-   選択肢を持つ答えの当てはめも無い問い。答えの当てはめは人の答えの行と別の行 (`driver_rows`) にし、選択肢の文は問いの選択肢の逐語に
-   する。問い 1 つへの人の答えがある問いには、一括の答えの当てはめを書かない。問い 1 つへの dashboard の答えの行を元にした当てはめは、
-   答えが決まらなかったことと理由の文だけを持ち、付いた答えの行とそれより前の同じ問いへの人の答えを、問い 1 つへの人の答えに数えなくする
+8. 知らせが応える行 (受けた依頼か、人の答えを運ぶ知らせなら問いの今の行) は message の応える先に置き、header に置かない
+9. 一括の答えは問いごとに分けず、応える先を持たない 1 行で持ち、それだけでは問いを答えの無い問いから外さない。答えの無い問いは、
+   問いの今の行に、応える行も取り消しの行も無い問い。答えの当てはめは人の答えの行と別の行にし、選択肢の文は問いの選択肢の逐語に
+   する。問い 1 つへの人の答えがある問いには、一括の答えの当てはめを書かない。問い直しの行は、問いの今の行に応えた dashboard の
+   答えの行だけを元にし、理由の文を持つ。問い直しの行より前の行に応えた答えと当てはめは、問いへの答えに数えない
    (数えない答えは問いを上げた作業へ写さない)
 10. 人に宛てた依頼と知らせの acknowledgement と、依頼に応える行は、dashboard の書き込み先に、人が画面で操作したときにだけ書く。
     例外は、人が goal を進めるセッションで言った応えで、そのセッションが人の言葉の逐語で自分の書き込み先に応える行を書く
@@ -136,6 +152,9 @@ invariant:
     いず、その goal に acknowledgement の無い Command Message が無いときにだけ書く。本文は、合意と受け入れでは決まった文、差し戻しでは
     人が入力した文 (空なら書かない) にする。goal を進めるセッションは、書かれた後に状態も契約の案も証拠も書き換わっていない Command Message
     だけを当て、当てるか当てなかったことを残すのと同じ transaction で acknowledgement を書く
+12. 取り消しは、goal を進めるセッションだけが、答えの無い問いか応える行の無い人に宛てた依頼の 1 つに、理由の文を添えて 1 回だけ書く。
+    取り消した問いは答えの無い問いから、取り消した依頼は dashboard の対応待ちから外れる。取り消した問いには、問い 1 つへの dashboard の
+    答えと答えの当てはめを、取り消した依頼には応える行を書かない。一括の答えの行は取り消した問いの番号を持てるが、その問いには当てない。持つ問いがどれも取り消されていれば、行を書かない
 """
 
 from __future__ import annotations
@@ -160,10 +179,10 @@ def _load(name: str, path: Path):
     return mod
 
 
-mailbox = _load("swat_mailbox", (HERE / "../../mailbox/scripts/mailbox.py").resolve())
+logbook = _load("swat_logbook", (HERE / "../../logbook/scripts/logbook.py").resolve())
 
-VERSION = "3"
-# goal の mailbox の書き手 (書き込み先は書き手ごと)
+VERSION = "4"
+# goal の logbook の書き手 (書き込み先は書き手ごと)
 WRITERS = ("driver", "dialog", "dashboard")
 SCHEMA = [
     "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
@@ -189,7 +208,7 @@ QUESTION_KEYS = ("question", "options", "recommendation", "raised_by")
 ITEM_KEYS = ("cl", "number")
 CL_URL_RE = re.compile(r"https?://\S+")
 EVIDENCE_KEYS = ("condition", "target", "checked_at", "fact")
-# mailbox の message の種類 → この script の出力での行の kind (dashboard が書く人の答えは返答の message)
+# logbook の message の種類 → この script の出力での行の kind (dashboard が書く人の答えは返答の message)
 ROW_KIND = {"reply": "answer"}
 # Command Message の言葉 → (遷移の元の状態, 先の状態, 本文の決まった文。差し戻しは人が入力した文なので None)
 COMMANDS = {
@@ -207,18 +226,19 @@ BASIS_KINDS = ("state", "contract", "evidence")
 CHANGED = "、goal の状態・契約の案・証拠のどれかが書き換わった"
 ISSUE_REF_RE = re.compile(r"[^\s#]+#[0-9]+")
 QUESTION_ID_RE = re.compile(r"Q([0-9]+)")
-# goal を進めるセッションが driver_rows に書く、人の言葉の行とシステムの読みの行の kind
-SESSION_ANSWER = "session_answer"
-READING = "reading"
-# 答えの当てはめの種類 (元の行で決まる): 一括の答えの行を問い 1 つに当てたもの / 問い 1 つへの答えから決まらなかったことを記したもの
+# 問いの行の header に置く鍵 (本文は問いの文。問いの番号 qid と、任意の item も header に置く)
+QUESTION_HEADER_KEYS = ("options", "recommendation", "raised_by")
+# この script の出力での、システムの読みの種類: 一括の答えの行を問い 1 つに当てた答えの当てはめ / 問い 1 つへの答えから決まらず書いた問い直しの行
 READING_BULK = "bulk"
 READING_ANSWER_UNRESOLVED = "answer-unresolved"
+# 決まらなかったことを記した答えの当てはめの本文
+BULK_UNDECIDED = "一括の答えから、問い {} の選択肢が 1 つに決まらなかった"
 
 
-# 記録の規則に反する操作か、読めない記録。message が理由。mailbox の拒否も同じ型で受ける
-RecordError = mailbox.MailboxError
-now = mailbox.now
-_write = mailbox.transaction
+# 記録の規則に反する操作か、読めない記録。message が理由。logbook の拒否も同じ型で受ける
+RecordError = logbook.LogbookError
+now = logbook.now
+_write = logbook.transaction
 
 
 def connect(db: Path) -> sqlite3.Connection:
@@ -230,9 +250,9 @@ def connect(db: Path) -> sqlite3.Connection:
         row = conn.execute("SELECT value FROM meta WHERE key = 'version'").fetchone()
         if row is not None and row[0] == VERSION:
             conn.execute("SELECT 1 FROM driver_rows LIMIT 1")
-            missing = set(WRITERS) - set(mailbox.writers(conn))
+            missing = set(WRITERS) - set(logbook.writers(conn))
             if missing:
-                raise sqlite3.DatabaseError(f"mailbox の書き込み先が無い: {', '.join(sorted(missing))}")
+                raise sqlite3.DatabaseError(f"logbook の書き込み先が無い: {', '.join(sorted(missing))}")
     except sqlite3.Error as e:
         conn.close()
         raise RecordError(f"goal の記録として読めない ({db}: {e})") from e
@@ -243,7 +263,7 @@ def connect(db: Path) -> sqlite3.Connection:
 
 
 def create(db: Path, issue_repo: str, cl_repo: str, tracker: str) -> None:
-    """goal の mailbox と goal の状態の表を、1 つの file に作る (作りかけの file を置き場に残さないのは mailbox の create が持つ)。"""
+    """goal の logbook と goal の状態の表を、1 つの file に作る (作りかけの file を置き場に残さないのは logbook の create が持つ)。"""
     def goal_tables(conn: sqlite3.Connection) -> None:
         for stmt in SCHEMA:
             conn.execute(stmt)
@@ -253,7 +273,7 @@ def create(db: Path, issue_repo: str, cl_repo: str, tracker: str) -> None:
         )
         _append(conn, "state", {"state": "合意前"})
 
-    mailbox.create(db, WRITERS, extra=goal_tables)
+    logbook.create(db, WRITERS, extra=goal_tables)
 
 
 def _append(conn: sqlite3.Connection, kind: str, body: dict) -> int:
@@ -278,10 +298,11 @@ def rows(conn: sqlite3.Connection, kind: str | None = None) -> list[dict]:
     return [{"id": i, "at": at, "kind": k, **json.loads(b)} for i, at, k, b in conn.execute(sql + " ORDER BY id", args)]
 
 
-def _row(m: dict) -> dict:
-    """mailbox の message を、この script が出す行の形 (書き手・番号・header の欄・文面の `text`) にする。
+def _row(m: dict, row_qid: dict[int, str] | None = None) -> dict:
+    """logbook の message を、この script が出す行の形 (書き手・番号・header の欄・文面の `text`) にする。
 
-    header の `qid`・`to` が文字列でない行は、header を捨てて `malformed` に理由を付けて返す (行は残り、読み手が扱いを決める)。"""
+    header の `qid`・`to` が文字列でない行は、header を捨てて `malformed` に理由を付けて返す (行は残り、読み手が扱いを決める)。
+    row_qid (問いの行の番号 → 問いの番号) を渡すと、問いの行に応える行に、その問いの番号を `qid` として足す。"""
     header = m["header"]
     qids = header.get("qids", [])
     if not all(isinstance(header.get(k, ""), str) for k in ("qid", "to")) or not (
@@ -289,10 +310,63 @@ def _row(m: dict) -> dict:
             "command" in header and not _is_command(m)):
         header = {"malformed": "header が goal の記録の形でない"}
     kind = "command" if _is_command(m) else ROW_KIND.get(m["kind"], m["kind"])
-    return {
+    out = {
         **header, "text": m["body"],
         "table": m["writer"], "id": m["id"], "at": m["at"], "kind": kind, "reply_to": m["reply_to"],
     }
+    target = _question_target(m, row_qid) if row_qid else None
+    if target is not None:
+        out["qid"] = row_qid[target]
+    return out
+
+
+def _is_question_row(m: dict) -> bool:
+    """goal を進めるセッションが dashboard に宛てて書いた問いの行 (問いの行か、問い直しの行) か。"""
+    return (m["writer"] == "driver" and m["to"] == "dashboard" and m["kind"] == "request"
+            and isinstance(m["header"].get("qid"), str))
+
+
+def _question_rows(conn: sqlite3.Connection) -> dict[str, list[dict]]:
+    """問いの番号 → その問いの行 (問いの行と、その後の問い直しの行) を書いた順に。最後が問いの今の行。"""
+    out: dict[str, list[dict]] = {}
+    for m in logbook.messages(conn, writer="driver", recipient="dashboard"):
+        if _is_question_row(m):
+            out.setdefault(m["header"]["qid"], []).append(m)
+    return out
+
+
+def _row_qid(conn: sqlite3.Connection) -> dict[int, str]:
+    """問いの行の番号 → 問いの番号。"""
+    return {m["id"]: qid for qid, ms in _question_rows(conn).items() for m in ms}
+
+
+def _question_target(m: dict, row_qid: dict[int, str]) -> int | None:
+    """行 m が応える問いの行の番号。問いの行に応えていなければ None。"""
+    if not m["reply_to"]:
+        return None
+    writer, _, number = m["reply_to"].partition(":")
+    return int(number) if writer == "driver" and int(number) in row_qid else None
+
+
+def _current_row(conn: sqlite3.Connection, qid: str) -> tuple[str, int]:
+    """問い qid の今の行 (問い直しの行があれば最後の問い直しの行)。問いが無ければ RecordError。"""
+    found = _question_rows(conn).get(qid)
+    if not found:
+        raise RecordError(f"問い {qid} が無い")
+    return "driver", found[-1]["id"]
+
+
+def _question_defs(conn: sqlite3.Connection) -> list[dict]:
+    """問いごとに、問いの文・選択肢と推奨・問いを上げた作業と、その問いの行の番号 (`rows`。最後が今の行)。"""
+    out = []
+    for qid, ms in _question_rows(conn).items():
+        first = ms[0]
+        q = {"id": first["id"], "at": first["at"], "kind": "question", "qid": qid, "question": first["body"],
+             **{k: first["header"].get(k) for k in QUESTION_HEADER_KEYS}, "rows": [m["id"] for m in ms]}
+        if "item" in first["header"]:
+            q["item"] = first["header"]["item"]
+        out.append(q)
+    return out
 
 
 def _is_command(m: dict) -> bool:
@@ -368,7 +442,7 @@ def basis_of(read: list[dict]) -> int:
 
 
 def _commands(conn: sqlite3.Connection) -> list[dict]:
-    return [m for m in mailbox.messages(conn, writer="dashboard", recipient="driver") if _is_command(m)]
+    return [m for m in logbook.messages(conn, writer="dashboard", recipient="driver") if _is_command(m)]
 
 
 def command(conn: sqlite3.Connection, word: str, seen: int, text: str | None = None) -> int:
@@ -390,11 +464,11 @@ def command(conn: sqlite3.Connection, word: str, seen: int, text: str | None = N
             raise RecordError("goal 契約の案が無いまま合意を送れない")
         if basis(conn) != seen:
             raise RecordError(f"画面に出した後に{CHANGED}。読み直してから送る")
-        acks = mailbox.acknowledged(conn, "driver")
+        acks = logbook.acknowledged(conn, "driver")
         for m in _commands(conn):
             if ("dashboard", m["id"]) not in acks:
                 raise RecordError(f"届くのを待っている Command Message がある (dashboard:{m['id']})")
-        return mailbox.post(conn, "dashboard", "driver", "reply", body, {"command": word, "basis": seen})
+        return logbook.post(conn, "dashboard", "driver", "reply", body, {"command": word, "basis": seen})
 
 
 def apply_command(conn: sqlite3.Connection, mid: int) -> dict:
@@ -404,7 +478,7 @@ def apply_command(conn: sqlite3.Connection, mid: int) -> dict:
         if not found:
             raise RecordError(f"dashboard:{mid} は Command Message の行でない")
         m = found[0]
-        if ("dashboard", mid) in mailbox.acknowledged(conn, "driver"):
+        if ("dashboard", mid) in logbook.acknowledged(conn, "driver"):
             raise RecordError(f"dashboard:{mid} は扱い終えている (acknowledgement が既にある)")
         word = m["header"]["command"]
         _, dst, _ = COMMANDS[word]
@@ -414,7 +488,7 @@ def apply_command(conn: sqlite3.Connection, mid: int) -> dict:
             _append(conn, "event", {"text": f"dashboard:{mid} の {word} の Command Message を当てなかった: {reason}"})
         else:
             _set_state(conn, dst, m["body"], m["body"] if word == "差し戻し" else None, f"dashboard:{mid}")
-        mailbox.ack(conn, "driver", [("dashboard", mid)])
+        logbook.ack(conn, "driver", [("dashboard", mid)])
         return {"applied": reason is None, "state": current_state(conn), "reason": reason}
 
 
@@ -428,16 +502,23 @@ def _item(item: object) -> dict:
 
 
 def add_question(conn: sqlite3.Connection, question: object) -> str:
-    """問いを積む。item のある問いは、同じ item の問いが答えの有無によらず既にあれば RecordError (同じ件を重ねて積まない)。"""
+    """問いを、dashboard に宛てた依頼の行として積む。item のある問いは、同じ item の問いが答えの有無によらず既にあれば RecordError (同じ件を重ねて積まない)。
+
+    取り消した問いは数えない (close で取り消した CL が reopen されたら、同じ件を積み直せる)。"""
     body = _require_keys(question, QUESTION_KEYS, "問い")
+    if not isinstance(body["question"], str) or not body["question"].strip():
+        raise RecordError("問いの文 (question) は空でない文字列にする")
+    header = {k: body[k] for k in QUESTION_HEADER_KEYS}
     if "item" in question:
-        body["item"] = _item(question["item"])
+        header["item"] = _item(question["item"])
     with _write(conn):
-        for q in rows(conn, "question"):
-            if "item" in body and q.get("item") == body["item"]:
-                raise RecordError(f"CL {body['item']['cl']} の件 {body['item']['number']} の問いは既にある ({q['qid']})")
-        qid = f"Q{len(rows(conn, 'question')) + 1}"
-        _append(conn, "question", {"qid": qid, **body})
+        canceled = canceled_questions(conn)
+        defs = _question_defs(conn)
+        for q in defs:
+            if "item" in header and q.get("item") == header["item"] and q["qid"] not in canceled:
+                raise RecordError(f"CL {header['item']['cl']} の件 {header['item']['number']} の問いは既にある ({q['qid']})")
+        qid = f"Q{len(defs) + 1}"
+        logbook.post(conn, "driver", "dashboard", "request", body["question"], {"qid": qid, **header})
     return qid
 
 
@@ -447,6 +528,7 @@ def answer(conn: sqlite3.Connection, qid: str, text: str) -> int:
         raise RecordError("答えが空")
     with _write(conn):
         _question(conn, qid)
+        _not_canceled(conn, qid, "問い")
         return _post_answer(conn, qid, text)
 
 
@@ -454,9 +536,36 @@ def answer_with_recommendation(conn: sqlite3.Connection, qid: str) -> int:
     """dashboard が、人が「推奨で答える」を押した問いに、推奨の文を逐語で答えの行として書く。"""
     with _write(conn):
         question = _question(conn, qid)
+        _not_canceled(conn, qid, "問い")
         if not has_recommendation(question):
             raise RecordError(f"問い {qid} には推奨が無い")
         return _post_answer(conn, qid, question["recommendation"])
+
+
+def _canceled(conn: sqlite3.Connection) -> dict[str, dict]:
+    """取り消した対象 (`Q<n>` か `driver:<n>`) → 取り消した時刻と理由。どちらも logbook の取り消しの行から引く。"""
+    row_qid = _row_qid(conn)
+    out = {}
+    for m in logbook.messages(conn, writer="driver"):
+        if m["cancels"]:
+            number = int(m["cancels"].partition(":")[2])
+            out[row_qid.get(number, m["cancels"])] = {"at": m["at"], "reason": m["body"]}
+    return out
+
+
+def canceled_questions(conn: sqlite3.Connection) -> set[str]:
+    """取り消した問いの番号。"""
+    return {target for target in _canceled(conn) if QUESTION_ID_RE.fullmatch(target)}
+
+
+def _not_canceled(conn: sqlite3.Connection, target: str, what: str) -> None:
+    """取り消した問いには問い 1 つへの dashboard の答えと答えの当てはめを、取り消した依頼には応える行を書かない。
+
+    読み直す前の画面から送られた行が、渡す先の無い行にならないようにする。一括の答えの行は、取り消した問いの番号を持っていても
+    書く (ほかの問いへの人の言葉を落とさない)。その問いには当てはめを書かないので、答えにはならない。"""
+    found = _canceled(conn).get(target)
+    if found:
+        raise RecordError(f"{what} {target} は取り消されている: {found['reason']}")
 
 
 def has_recommendation(question: dict) -> bool:
@@ -466,7 +575,18 @@ def has_recommendation(question: dict) -> bool:
 
 
 def _post_answer(conn: sqlite3.Connection, qid: str, text: str) -> int:
-    return mailbox.post(conn, "dashboard", "driver", "reply", text, {"qid": qid})
+    """dashboard が、問い 1 つへの人の答えを、問いの今の行に応える行として書く。答えた人は問いを読んでいるので、acknowledgement が無ければ書く。"""
+    target = _current_row(conn, qid)
+    _seen_by_human(conn, [target])
+    return logbook.post(conn, "dashboard", "driver", "reply", text, {}, target)
+
+
+def _seen_by_human(conn: sqlite3.Connection, targets: list[tuple[str, int]]) -> None:
+    """dashboard が、人が答えた問いの行のうち acknowledgement の無いものに、acknowledgement を書く。"""
+    acked = logbook.acknowledged(conn, "dashboard")
+    unseen = [t for t in dict.fromkeys(targets) if t not in acked]
+    if unseen:
+        logbook.ack(conn, "dashboard", unseen)
 
 
 def answer_all_with_recommendation(conn: sqlite3.Connection, qids: list[str]) -> list[str]:
@@ -498,107 +618,183 @@ def bulk_answer(conn: sqlite3.Connection, qids: list[str], text: str) -> int:
     with _write(conn):
         for qid in numbers:
             _question(conn, qid)
-        acks = mailbox.acknowledged(conn, "driver")
-        for m in mailbox.messages(conn, writer="dashboard"):
+        acks = logbook.acknowledged(conn, "driver")
+        for m in logbook.messages(conn, writer="dashboard"):
             if m["header"].get("qids") == numbers and m["body"] == text and ("dashboard", m["id"]) not in acks:
                 return m["id"]
-        return mailbox.post(conn, "dashboard", "driver", "reply", text, {"qids": numbers})
+        live = [qid for qid in numbers if qid not in canceled_questions(conn)]
+        if not live:
+            raise RecordError("一括の答えを向ける問いが、どれも取り消されている")
+        _seen_by_human(conn, [_current_row(conn, qid) for qid in live])
+        return logbook.post(conn, "dashboard", "driver", "reply", text, {"qids": numbers})
 
 
 def session_answer(conn: sqlite3.Connection, qids: list[str], text: str) -> int:
-    """goal を進めるセッションが、人がそのセッションで言った答えを逐語で書く (問いの番号が 2 つ以上なら一括の答え)。"""
+    """goal を進めるセッションが、人がそのセッションで言った答えを逐語で書く (問いの番号が 2 つ以上なら一括の答え)。
+
+    問い 1 つへの答えは問いの今の行に応える行に、一括の答えは応える先を持たない行にする。自分で書いて読んだ行なので
+    acknowledgement も書く (close_request の応える行と同じ形)。"""
     if not text.strip():
         raise RecordError("答えが空")
+    numbers = list(dict.fromkeys(qids))
     with _write(conn):
-        for qid in qids:
-            _question(conn, qid)
-        return _append(conn, SESSION_ANSWER, {"qids": list(dict.fromkeys(qids)), "text": text})
+        targets = [_current_row(conn, qid) for qid in numbers]
+        if len(numbers) == 1:
+            nid = logbook.post(conn, "driver", "driver", "notice", text, {"via": "session"}, targets[0])
+        else:
+            nid = logbook.post(conn, "driver", "driver", "notice", text, {"via": "session", "qids": numbers})
+        logbook.ack(conn, "driver", [("driver", nid)])
+        return nid
 
 
-def _answer_rows(conn: sqlite3.Connection) -> list[tuple[dict, list[str], bool]]:
-    """人の答えの行と、その行が答える問いの番号の列と、一括の答えか。
+def _answer_rows(conn: sqlite3.Connection) -> list[tuple[dict, list[str], bool, int | None]]:
+    """人の答えの行と、その行が答える問いの番号の列と、一括の答えかと、応えた問いの行の番号 (一括の答えは None)。
 
-    一括の答えは、dashboard が `qids` に番号を持たせて書いた行 (番号の数によらない) と、問いの番号を 2 つ以上持つ session で
-    受けた答え。それ以外 (dashboard の答え・問いの番号を持つ知らせ・問い 1 つの session で受けた答え) は問い 1 つへの答え。"""
-    acks = mailbox.acknowledged(conn, "driver")
+    問い 1 つへの答えは、問いの行に応える行 (dashboard の答え・対話用のセッションの知らせ・session で受けた答え)。一括の答えは、
+    応える先を持たず `qids` に番号を持つ行 (dashboard が書いた行は番号の数によらない。session で受けた答えは番号が 2 つ以上)。"""
+    acks = logbook.acknowledged(conn, "driver")
+    row_qid = _row_qid(conn)
     out = []
-    for r in addressed_to_driver(conn):
-        entry = {"via": r["table"], "row": r["id"], "ref": f"{r['table']}:{r['id']}", "at": r["at"], "text": r["text"],
-                 "acknowledged": (r["table"], r["id"]) in acks}
-        if r.get("qid"):
-            out.append((entry, [r["qid"]], False))
-        elif r["table"] == "dashboard" and r.get("qids"):
-            out.append((entry, r["qids"], True))
-    for s in rows(conn, SESSION_ANSWER):
-        entry = {"via": "session", "row": s["id"], "ref": f"session:{s['id']}", "at": s["at"], "text": s["text"]}
-        out.append((entry, s["qids"], len(s["qids"]) > 1))
+    for m in logbook.messages(conn, recipient="driver"):
+        session = m["writer"] == "driver" and m["header"].get("via") == "session"
+        if (m["writer"] == "driver" and not session) or _is_command(m):
+            continue  # goal を進めるセッションが書く答えの当てはめと依頼を閉じる行、Command Message は人の答えでない
+        entry = {"via": "session" if session else m["writer"], "row": m["id"], "ref": f"{m['writer']}:{m['id']}",
+                 "at": m["at"], "text": m["body"]}
+        if not session:
+            entry["acknowledged"] = (m["writer"], m["id"]) in acks
+        target = _question_target(m, row_qid)
+        qids = _row(m).get("qids")
+        if target is not None:
+            out.append((entry, [row_qid[target]], False, target))
+        elif qids and m["writer"] != "dialog":
+            out.append((entry, qids, True, None))
     return out
 
 
-def _written_no_later(a: dict, b: dict) -> bool:
-    """人の答えの行 a が、行 b より前か同じときに書かれたか。
+def _readings(conn: sqlite3.Connection, row_qid: dict[int, str]) -> dict[str, list[dict]]:
+    """問いの番号 → システムの読みの行 (答えの当てはめと問い直しの行)。
 
-    表 (dashboard・dialog・session) をまたいで比べられる値は書いた時刻 (秒まで) だけなので、時刻で決める。同じ時刻なら、同じ表では
-    行の番号で決め、表が違えば前後を決められないので前に書かれたものとする (当てはめを書いた役は、そのときまでの行を読んで、
-    答えが決まらないとしている)。"""
-    if a["at"] != b["at"]:
-        return a["at"] < b["at"]
-    return a["via"] != b["via"] or a["row"] <= b["row"]
+    `kind` は、一括の答えを元にした答えの当てはめが bulk、問い 1 つへの答えから決まらず書いた問い直しの行が answer-unresolved。
+    選択肢を持つ当てはめは、応えた問いの行の番号を `on` に持つ。"""
+    out: dict[str, list[dict]] = {}
+    for m in logbook.messages(conn, writer="driver"):
+        header, entry = m["header"], {"row": m["id"], "at": m["at"]}
+        if _is_question_row(m) and isinstance(header.get("unresolved"), str):
+            out.setdefault(header["qid"], []).append(
+                {**entry, "option": None, "source": header["unresolved"], "reason": m["body"], "kind": READING_ANSWER_UNRESOLVED})
+        elif m["kind"] == "notice" and isinstance(header.get("reading"), str):
+            target = _question_target(m, row_qid)
+            if target is not None:
+                out.setdefault(row_qid[target], []).append(
+                    {**entry, "option": m["body"], "source": header["reading"], "reason": None, "kind": READING_BULK, "on": target})
+        elif m["kind"] == "notice" and isinstance(header.get("undecided"), str) and m["reply_to"]:
+            out.setdefault(header["undecided"], []).append(
+                {**entry, "option": None, "source": m["reply_to"], "reason": None, "kind": READING_BULK})
+    return out
 
 
 def _questions(conn: sqlite3.Connection) -> list[dict]:
-    """問いごとに、問い 1 つへの人の答え・その問いを含む一括の答え・答えの当てはめと、答えの無い問いかを組み立てる。
+    """問いごとに、問い 1 つへの人の答え・その問いを含む一括の答え・システムの読みと、答えの無い問いかを組み立てる。
 
-    問い 1 つへの dashboard の答えの行を元にした、決まらなかったことと理由を記した答えの当てはめが付いた行と、その行より前に
-    書かれた同じ問いへの人の答えは、問い 1 つへの人の答えに数えない。数える答えを `answers` に、数えない答えを `set_aside` に置く。"""
+    数える答えは、問いの今の行に応えた行。前の行 (問い直しの行より前の行) に応えた人の答えは数えず、`set_aside` に置く。
+    答えの無い問いは、今の行に、応える行も取り消しの行も無い問い。"""
+    defs = _question_defs(conn)
+    current = {q["qid"]: q["rows"][-1] for q in defs}
     answers: dict[str, list[dict]] = {}
+    set_aside: dict[str, list[dict]] = {}
     bulk: dict[str, list[dict]] = {}
-    for entry, numbers, is_bulk in _answer_rows(conn):
+    for entry, numbers, is_bulk, target in _answer_rows(conn):
         for qid in numbers:
+            if qid not in current:
+                continue
             if is_bulk:
                 bulk.setdefault(qid, []).append({**entry, "qids": numbers})
             else:
-                answers.setdefault(qid, []).append(entry)
-    readings: dict[str, list[dict]] = {}
-    for r in rows(conn, READING):
-        # 元の行の種類: 一括の答えの行なら bulk、問い 1 つへの dashboard の答えの行なら answer-unresolved (理由を持つ決まらなかった当てはめ)
-        kind = READING_BULK if any(b["ref"] == r["source"] for b in bulk.get(r["qid"], [])) else READING_ANSWER_UNRESOLVED
-        readings.setdefault(r["qid"], []).append(
-            {"row": r["id"], "at": r["at"], "option": r["option"], "source": r["source"], "reason": r.get("reason"), "kind": kind})
+                (answers if target == current[qid] else set_aside).setdefault(qid, []).append(entry)
+    readings = _readings(conn, {row: q["qid"] for q in defs for row in q["rows"]})
+    canceled = _canceled(conn)
+    replied = logbook.replied(conn)
     out = []
-    for q in rows(conn, "question"):
-        given, rd = answers.get(q["qid"], []), readings.get(q["qid"], [])
-        unresolved = [a for a in given if any(r["kind"] == READING_ANSWER_UNRESOLVED and r["source"] == a["ref"] for r in rd)]
-        set_aside = [a for a in given if any(_written_no_later(a, u) for u in unresolved)]
-        counted = [a for a in given if a not in set_aside]
-        out.append({**q, "answers": counted, "set_aside": set_aside, "bulk": bulk.get(q["qid"], []), "readings": rd,
-                    "open": not counted and not any(r["option"] is not None for r in rd)})
+    for q in defs:
+        qid = q["qid"]
+        answered = ("driver", current[qid]) in replied
+        out.append({**q, "answers": answers.get(qid, []), "set_aside": set_aside.get(qid, []), "bulk": bulk.get(qid, []),
+                    "readings": readings.get(qid, []), "canceled": canceled.get(qid), "answered": answered,
+                    "open": not answered and qid not in canceled})
     return out
 
 
-def add_reading(conn: sqlite3.Connection, source: tuple[str, int], qid: str, option: int | None, reason: str | None = None) -> int:
-    """人の答えの行を問い 1 つに当てた読み (答えの当てはめ) を書く。option は選択肢の何番目 (1 から) か、決まらなければ None。
+def cancel_question(conn: sqlite3.Connection, qid: str, reason: str) -> int:
+    """goal を進めるセッションが、待つ理由の無くなった問いを、問いの今の行への取り消しの行で取り消す。
 
-    元は、一括の答えの行 (理由を持たない) か、問い 1 つへの答えに数える dashboard の答えの行。後者は答えが決まらなかったときだけ書き、
-    reason に決まらなかった理由の文が要る。"""
+    理由の文が空・問いが無い・答えが既に付いている・既に取り消しているなら RecordError。取り消したことと理由を「起きたこと」にも
+    残す。人の言葉ではないので、答えの行にしない。"""
+    if not reason.strip():
+        raise RecordError("取り消した理由が空")
+    with _write(conn):
+        question = next((q for q in _questions(conn) if q["qid"] == qid), None)
+        if question is None:
+            raise RecordError(f"問い {qid} が無い")
+        _not_canceled(conn, qid, "問い")
+        if question["answered"]:
+            raise RecordError(f"問い {qid} には答えが付いているので取り消さない")
+        row = logbook.cancel(conn, "driver", ("driver", question["rows"][-1]), reason)
+        _append(conn, "event", {"text": f"問い {qid} を取り消した: {reason}"})
+        return row
+
+
+def cancel_request(conn: sqlite3.Connection, rid: int, reason: str) -> int:
+    """goal を進めるセッションが、待つ理由の無くなった人に宛てた依頼を取り消す。
+
+    理由の文が空・依頼が無い・応える行が既に付いている・既に取り消しているなら RecordError。取り消したことと理由を「起きたこと」にも
+    残す。人の言葉ではないので、応える行にしない。"""
+    if not reason.strip():
+        raise RecordError("取り消した理由が空")
+    ref = f"driver:{rid}"
+    with _write(conn):
+        found = next((r for r in human_requests(conn) if r["ref"] == ref and r["kind"] == "request"), None)
+        if found is None:
+            raise RecordError(f"{ref} は人に宛てた依頼の行でない")
+        _not_canceled(conn, ref, "人に宛てた依頼")
+        if found["reply"] is not None:
+            raise RecordError(f"人に宛てた依頼 {ref} には応える行が付いているので取り消さない")
+        row = logbook.cancel(conn, "driver", ("driver", rid), reason)
+        _append(conn, "event", {"text": f"人に宛てた依頼 {ref} を取り消した: {reason}"})
+        return row
+
+
+def add_reading(conn: sqlite3.Connection, source: tuple[str, int], qid: str, option: int | None, reason: str | None = None) -> int:
+    """人の答えの行を問い 1 つに当てた読みを書く。option は選択肢の何番目 (1 から) か、決まらなければ None。
+
+    元が一括の答えの行 (理由を持たない) なら答えの当てはめを書く: 選択肢を持つ当てはめは問いの今の行に応える行、決まらなかった
+    当てはめは元の一括の答えの行に応える行。元が、問いの今の行に応えた dashboard の答えの行なら、答えが決まらなかったときだけ、
+    決まらなかった理由の文 reason を本文にした問い直しの行 (同じ問いの番号を持つ、dashboard に宛てた依頼の行) を書く。"""
     ref = f"{source[0]}:{source[1]}"
     with _write(conn):
         question = next((q for q in _questions(conn) if q["qid"] == qid), None)
         if question is None:
             raise RecordError(f"問い {qid} が無い")
+        _not_canceled(conn, qid, "問い")
+        written = [r for r in question["readings"] if r["source"] == ref]
         if any(b["ref"] == ref for b in question["bulk"]):
             if reason is not None:
                 raise RecordError(f"{ref} は一括の答えの行で、一括の答えの当てはめは理由を持たない。--reason-file を付けずに書く")
             if question["answers"]:
                 raise RecordError(f"問い {qid} には問い 1 つへの人の答えがあるので、答えの当てはめを書かない")
-        # 元にできるのは数える答え。数えない答え (set_aside) は、その行から既に書いた当てはめを書き直すときだけ通す
-        elif source[0] == "dashboard" and (any(a["ref"] == ref for a in question["answers"])
-                                           or any(r["kind"] == READING_ANSWER_UNRESOLVED and r["source"] == ref for r in question["readings"])):
+        # 元にできるのは数える答え。数えない答え (set_aside) は、その行から既に書いた問い直しの行を書き直すときだけ通す
+        elif source[0] == "dashboard" and (any(a["ref"] == ref for a in question["answers"]) or written):
             if option is not None:
                 raise RecordError(f"{ref} は問い {qid} への dashboard の答えの行で、選択肢を当てずにそのまま渡す。"
                                   "答えが決まらないときだけ --unresolved と --reason-file で書く")
             if reason is None or not reason.strip():
                 raise RecordError(f"{ref} から答えが決まらなかった理由の文 (--reason-file) が要る。人が何を答え直せばよいかが分かる文にする")
+            # 問い直しの行は、今の行に応えた答えをすべて数えなくする。読んでいない答えを、読まないまま数えなくしない
+            unread_others = [a["ref"] for a in question["answers"] if a["ref"] != ref and a.get("acknowledged") is False]
+            if unread_others and not written:
+                raise RecordError(f"問い {qid} には、読んでいない人の答え ({', '.join(unread_others)}) がほかにある。先にその答えを読み、"
+                                  f"その答えで決まるなら問い直しの行を書かずに {ref} へ driver ack を書く。その答えからも決まらなければ、"
+                                  "その答えに driver ack を書いてから、最後に届いた答えの行で問い直しの行を書く")
         else:
             raise RecordError(f"{ref} は問い {qid} を含む一括の答えの行でも、問い {qid} への答えに数える dashboard の答えの行でもない")
         text = None
@@ -607,39 +803,45 @@ def add_reading(conn: sqlite3.Connection, source: tuple[str, int], qid: str, opt
             if not isinstance(options, list) or not 1 <= option <= len(options) or not isinstance(options[option - 1], str):
                 raise RecordError(f"問い {qid} に {option} 番目の選択肢の文が無い")
             text = options[option - 1]
-        for r in question["readings"]:
-            if r["source"] == ref:
-                if (r["option"], r["reason"]) != (text, reason):
-                    raise RecordError(f"{ref} を問い {qid} に当てた読みは既にあり、違う読みになっている (行 {r['row']})")
-                return r["row"]
-        body = {"qid": qid, "source": ref, "option": text}
+        for r in written:
+            if (r["option"], r["reason"]) != (text, reason):
+                raise RecordError(f"{ref} を問い {qid} に当てた読みは既にあり、違う読みになっている (行 {r['row']})")
+            return r["row"]
         if reason is not None:
-            body["reason"] = reason
-        return _append(conn, READING, body)
+            return logbook.post(conn, "driver", "dashboard", "request", reason, {"qid": qid, "unresolved": ref})
+        if text is None:
+            nid = logbook.post(conn, "driver", source[0], "notice", BULK_UNDECIDED.format(qid), {"undecided": qid}, source)
+        else:
+            nid = logbook.post(conn, "driver", "driver", "notice", text, {"reading": ref}, ("driver", question["rows"][-1]))
+        if text is not None or source[0] == "driver":  # 自分に宛てて書いて読んだ行 (close_request の応える行と同じ形)
+            logbook.ack(conn, "driver", [("driver", nid)])
+        return nid
 
 
 def _question(conn: sqlite3.Connection, qid: str) -> dict:
-    found = [q for q in rows(conn, "question") if q["qid"] == qid]
+    found = [q for q in _question_defs(conn) if q["qid"] == qid]
     if not found:
         raise RecordError(f"問い {qid} が無い")
     return found[0]
 
 
 def addressed_to_driver(conn: sqlite3.Connection) -> list[dict]:
-    return [_row(m) for m in mailbox.messages(conn, recipient="driver")]
+    row_qid = _row_qid(conn)
+    return [_row(m, row_qid) for m in logbook.messages(conn, recipient="driver")]
 
 
 def unread(conn: sqlite3.Connection) -> list[dict]:
-    return [_row(m) for m in mailbox.unread(conn, "driver")]
+    row_qid = _row_qid(conn)
+    return [_row(m, row_qid) for m in logbook.unread(conn, "driver")]
 
 
 def open_requests(conn: sqlite3.Connection) -> list[dict]:
-    return [_row(m) for m in mailbox.open_requests(conn, "dialog")]
+    return [_row(m) for m in logbook.open_requests(conn, "dialog")]
 
 
 def _takes_driver_acknowledgement(target: tuple[str, int]) -> bool:
-    """goal を進めるセッションに宛てた mailbox の行 (dashboard か dialog の行) か。session で受けた答えと答えの当てはめは
-    mailbox に載らないので、acknowledgement を受けない。"""
+    """goal を進めるセッションが読んで acknowledgement を書く行 (dashboard か dialog の行) か。session で受けた答えと
+    答えの当てはめは自分で書いた行で、書いたときに acknowledgement が付いている。"""
     return target[0] in ("dashboard", "dialog")
 
 
@@ -647,32 +849,35 @@ def relay(conn: sqlite3.Connection, goal: str, target: tuple[str, int], out: Pat
     """問い 1 つへの人の答えか選択肢を持つ答えの当てはめの本文を out へ逐語で写し、答えた問いの選択肢と推奨を question_out へ
     JSON で写して、答えの file の path と出典 (選択肢と推奨を写した file の path を含む) を返す。
 
-    acknowledge なら、2 つの file を写し終えた後に同じ transaction で写した行に acknowledgement を書く。acknowledgement を
-    受けない行 (session で受けた答え・答えの当てはめ) と acknowledgement の付いた行は file を写す前に RecordError、どちらかの
+    acknowledge なら、2 つの file を写し終えた後に同じ transaction で写した行に acknowledgement を書く。goal を進めるセッションが
+    自分で書いた行 (session で受けた答え・答えの当てはめ) と acknowledgement の付いた行は file を写す前に RecordError、どちらかの
     file に書けなければ acknowledgement を書かない。acknowledge でなければ記録を読むだけにする。"""
     ref = f"{target[0]}:{target[1]}"
     if acknowledge and not _takes_driver_acknowledgement(target):
-        raise RecordError(f"{ref} は acknowledgement を受けない行 (session で受けた答え・答えの当てはめ)。--ack を付けずに写す")
+        raise RecordError(f"{ref} は goal を進めるセッションが自分で書いた行 (session で受けた答え・答えの当てはめ) で、"
+                          "acknowledgement は書いたときに付いている。--ack を付けずに写す")
     with _write(conn) if acknowledge else contextlib.nullcontext():
         found = None
         for q in _questions(conn):
             asked = {"options": q["options"], "recommendation": q["recommendation"]}
+            stale = (f"{ref} は問い {q['qid']} の問い直しの行 driver:{q['rows'][-1]} より前の行に応えた行で、答えに数えないので写さない。"
+                     "人が答え直した行を渡す")
             for a in q["answers"]:
                 if a["ref"] == ref:
                     found = (q["qid"], a["text"], (asked, {}))
             if any(a["ref"] == ref for a in q["set_aside"]):
-                unresolved = "・".join(f"reading:{r['row']}" for r in q["readings"] if r["kind"] == READING_ANSWER_UNRESOLVED)
-                raise RecordError(f"{ref} は問い {q['qid']} への答えに数えない行 (決まらなかったことを記した答えの当てはめ {unresolved} が"
-                                  "付いた答えの行か、それより前の答え) なので写さない。人が答え直した行を渡す")
+                raise RecordError(stale)
             for r in q["readings"]:
-                if target[0] == "reading" and r["row"] == target[1] and r["option"] is not None:
+                if target[0] == "driver" and r["row"] == target[1] and r["option"] is not None:
+                    if r["on"] != q["rows"][-1]:
+                        raise RecordError(stale)
                     if q["answers"]:
                         raise RecordError(f"{ref} の問い {q['qid']} には問い 1 つへの人の答えがあり、人の答えが答えの当てはめに勝つので写さない")
                     found = (q["qid"], r["option"], (asked, {"bulk": r["source"]}))
         if found is None:
             raise RecordError(f"{ref} は問い 1 つへの人の答えの行でも、選択肢を持つ答えの当てはめでもない")
         qid, body, (asked, extra) = found
-        if acknowledge and target in mailbox.acknowledged(conn, "driver"):
+        if acknowledge and target in logbook.acknowledged(conn, "driver"):
             raise RecordError(f"{ref} には acknowledgement が既にある。--ack を付けずに写す")
         for path, text in ((out, body), (question_out, json.dumps(asked, ensure_ascii=False))):
             try:
@@ -680,7 +885,7 @@ def relay(conn: sqlite3.Connection, goal: str, target: tuple[str, int], out: Pat
             except OSError as e:
                 raise RecordError(f"写す先に書けない ({path}: {e})") from e
         if acknowledge:
-            mailbox.ack(conn, "driver", [target])
+            logbook.ack(conn, "driver", [target])
     return {"file": str(out.resolve()),
             "source": {"goal": goal, "question": qid, "row": ref, **extra, "question_file": str(question_out.resolve())}}
 
@@ -692,14 +897,14 @@ def human_request(conn: sqlite3.Connection, text: str, header: dict) -> int:
     """goal を進めるセッションが、人に宛てた依頼の行を書く (受け手は dashboard)。"""
     if not text.strip():
         raise RecordError("依頼が空")
-    return mailbox.post(conn, "driver", "dashboard", "request", text, header)
+    return logbook.post(conn, "driver", "dashboard", "request", text, header)
 
 
 def human_notice(conn: sqlite3.Connection, text: str, header: dict) -> int:
     """対話用のセッションが、人に宛てた知らせの行を書く (受け手は dashboard)。応える行は付かない。"""
     if not text.strip():
         raise RecordError("知らせが空")
-    return mailbox.post(conn, "dialog", "dashboard", "notice", text, header)
+    return logbook.post(conn, "dialog", "dashboard", "notice", text, header)
 
 
 def dialog_human_notice(conn: sqlite3.Connection, rid: int, text: str) -> int:
@@ -708,9 +913,9 @@ def dialog_human_notice(conn: sqlite3.Connection, rid: int, text: str) -> int:
     rid に応える行が既にあるか、rid についての知らせが既にあれば RecordError (書いても対応待ちに出ないか、同じ用件で重なる)。"""
     with _write(conn):
         to = readable_request(conn, rid).get("to")
-        if ("driver", rid) in mailbox.replied(conn):
+        if ("driver", rid) in logbook.replied(conn):
             raise RecordError(f"依頼 {rid} には応える行が既にあり、人に宛てた知らせは対応待ちに出ない")
-        for m in mailbox.messages(conn, writer="dialog", recipient="dashboard"):
+        for m in logbook.messages(conn, writer="dialog", recipient="dashboard"):
             if m["kind"] == "notice" and m["header"].get("request") == rid:
                 raise RecordError(f"依頼 {rid} についての人に宛てた知らせが既にある (dialog:{m['id']})")
         return human_notice(conn, text, {"session": to, "request": rid})
@@ -745,9 +950,15 @@ def human_request_target(ref: str) -> tuple[str, int]:
 HUMAN_KINDS = ("request", "notice")
 
 
+def _is_human_row(m: dict) -> bool:
+    """dashboard に宛てた行のうち、人に宛てた依頼か知らせか (問いの行・問い直しの行と、決まらなかったことを記した答えの当てはめは除く)。"""
+    return (m["to"] == "dashboard" and m["kind"] in HUMAN_KINDS and not _is_question_row(m)
+            and "undecided" not in m["header"])
+
+
 def _human_row(conn: sqlite3.Connection, target: tuple[str, int], kinds: tuple[str, ...]) -> dict:
-    found = [m for m in mailbox.messages(conn, recipient="dashboard")
-             if (m["writer"], m["id"]) == target and m["kind"] in kinds]
+    found = [m for m in logbook.messages(conn, recipient="dashboard")
+             if (m["writer"], m["id"]) == target and m["kind"] in kinds and _is_human_row(m)]
     if not found:
         what = "人に宛てた依頼" if kinds == ("request",) else "人に宛てた依頼か知らせ"
         raise RecordError(f"{target[0]}:{target[1]} は{what}の行でない")
@@ -758,7 +969,7 @@ def human_ack(conn: sqlite3.Connection, target: tuple[str, int]) -> None:
     """dashboard が、人が確かめたと操作した依頼か知らせに acknowledgement を書く。"""
     with _write(conn):
         _human_row(conn, target, HUMAN_KINDS)
-        mailbox.ack(conn, "dashboard", [target])
+        logbook.ack(conn, "dashboard", [target])
 
 
 def _unanswered_human_request(conn: sqlite3.Connection, target: tuple[str, int], text: str) -> None:
@@ -766,7 +977,8 @@ def _unanswered_human_request(conn: sqlite3.Connection, target: tuple[str, int],
     if not text.strip():
         raise RecordError("応えが空")
     _human_row(conn, target, ("request",))
-    if target in mailbox.replied(conn):
+    _not_canceled(conn, f"{target[0]}:{target[1]}", "人に宛てた依頼")
+    if target in logbook.replied(conn):
         raise RecordError(f"人に宛てた依頼 {target[0]}:{target[1]} には応える行が既にある")
 
 
@@ -776,9 +988,9 @@ def human_reply(conn: sqlite3.Connection, target: tuple[str, int], text: str) ->
     応えた人は依頼を読んでいるので、acknowledgement が無ければ同じ transaction で書く。"""
     with _write(conn):
         _unanswered_human_request(conn, target, text)
-        if target not in mailbox.acknowledged(conn, "dashboard"):
-            mailbox.ack(conn, "dashboard", [target])
-        return mailbox.post(conn, "dashboard", target[0], "reply", text, {}, target)
+        if target not in logbook.acknowledged(conn, "dashboard"):
+            logbook.ack(conn, "dashboard", [target])
+        return logbook.post(conn, "dashboard", target[0], "reply", text, {}, target)
 
 
 def session_human_reply(conn: sqlite3.Connection, rid: int, text: str) -> int:
@@ -788,20 +1000,21 @@ def session_human_reply(conn: sqlite3.Connection, rid: int, text: str) -> int:
     with _write(conn):
         target = ("driver", rid)
         _unanswered_human_request(conn, target, text)
-        nid = mailbox.post(conn, "driver", "driver", "notice", text, {}, target)
-        mailbox.ack(conn, "driver", [("driver", nid)])
+        nid = logbook.post(conn, "driver", "driver", "notice", text, {}, target)
+        logbook.ack(conn, "driver", [("driver", nid)])
         return nid
 
 
 def human_requests(conn: sqlite3.Connection) -> list[dict]:
     """人に宛てた依頼と知らせごとに、種類・書き手・文・人が確かめたか・人の応えを組み立てる。"""
-    acks = mailbox.acknowledged(conn, "dashboard")
-    answered = mailbox.replied(conn)
+    acks = logbook.acknowledged(conn, "dashboard")
+    answered = logbook.replied(conn)
     # 応える行は、dashboard が書く人の応えか、goal を進めるセッションが書く session で受けた応え
-    replies = {m["reply_to"]: m for w in ("dashboard", "driver") for m in mailbox.messages(conn, writer=w) if m["reply_to"]}
+    replies = {m["reply_to"]: m for w in ("dashboard", "driver") for m in logbook.messages(conn, writer=w) if m["reply_to"]}
+    canceled = _canceled(conn)
     out = []
-    for m in mailbox.messages(conn, recipient="dashboard"):
-        if m["kind"] not in HUMAN_KINDS:
+    for m in logbook.messages(conn, recipient="dashboard"):
+        if not _is_human_row(m):
             continue
         ref = f"{m['writer']}:{m['id']}"
         session, issue, reply = m["header"].get("session"), m["header"].get("issue"), replies.get(ref)
@@ -810,12 +1023,13 @@ def human_requests(conn: sqlite3.Connection) -> list[dict]:
             "issue": issue if isinstance(issue, str) else None, "at": m["at"],
             "text": m["body"], "acknowledged": (m["writer"], m["id"]) in acks,
             "reply": {"at": reply["at"], "text": reply["body"]} if reply else None,
+            "canceled": canceled.get(ref),
             # 知らせは、書いたセッションが受けた依頼に応える行が付いたら、用が済んでいる
             "settled": m["kind"] == "notice" and isinstance(m["header"].get("request"), int)
             and ("driver", m["header"]["request"]) in answered,
         })
-        # dashboard が対応待ちに出すのは、人の応えの無い依頼と、用の済んでいない知らせ
-        out[-1]["open"] = not out[-1]["settled"] if m["kind"] == "notice" else out[-1]["reply"] is None
+        # dashboard が対応待ちに出すのは、人の応えも取り消しも無い依頼と、用の済んでいない知らせ
+        out[-1]["open"] = not out[-1]["settled"] if m["kind"] == "notice" else out[-1]["reply"] is None and ref not in canceled
     return out
 
 
@@ -826,6 +1040,22 @@ def open_human_requests(conn: sqlite3.Connection) -> list[dict]:
     return [r for r in human_requests(conn) if r["open"]]
 
 
+def undelivered(conn: sqlite3.Connection) -> list[dict]:
+    """dashboard が goal を進めるセッションに宛てて書いた行 (人の答え・人の応え・Command Message) のうち、acknowledgement の無いもの。
+
+    `what` は行の種類 (答え・応え・Command Message の言葉)。どれだけ待ったら未達とするかは、読む側 (dashboard) が `at` から決める。"""
+    acks = logbook.acknowledged(conn, "driver")
+    row_qid = _row_qid(conn)
+    out = []
+    for m in logbook.messages(conn, writer="dashboard", recipient="driver"):
+        if ("dashboard", m["id"]) in acks:
+            continue
+        answers_question = not m["reply_to"] or _question_target(m, row_qid) is not None
+        what = m["header"]["command"] if _is_command(m) else "答え" if answers_question else "応え"
+        out.append({"ref": f"dashboard:{m['id']}", "at": m["at"], "what": what})
+    return out
+
+
 def driver_ack(conn: sqlite3.Connection, targets: list[tuple[str, int]]) -> None:
     """読んだ行に acknowledgement を書く。Command Message は当てるか当てなかったことを残してから書くので、apply_command だけが書く。"""
     with _write(conn):
@@ -833,11 +1063,11 @@ def driver_ack(conn: sqlite3.Connection, targets: list[tuple[str, int]]) -> None
         for t in targets:
             if t in commands:
                 raise RecordError(f"{t[0]}:{t[1]} は Command Message なので、driver apply-command で扱う")
-        mailbox.ack(conn, "driver", targets)
+        logbook.ack(conn, "driver", targets)
 
 
 def request_row(conn: sqlite3.Connection, rid: int) -> dict:
-    found = [m for m in mailbox.messages(conn, writer="driver") if m["id"] == rid]
+    found = [m for m in logbook.messages(conn, writer="driver") if m["id"] == rid]
     if not found:
         raise RecordError(f"依頼の行 {rid} が無い")
     if found[0]["kind"] != "request" or found[0]["to"] != "dialog":
@@ -856,57 +1086,67 @@ def readable_request(conn: sqlite3.Connection, rid: int) -> dict:
 def dialog_ack(conn: sqlite3.Connection, rid: int) -> None:
     with _write(conn):
         readable_request(conn, rid)
-        mailbox.ack(conn, "dialog", [("driver", rid)])
+        logbook.ack(conn, "dialog", [("driver", rid)])
 
 
 def notice(conn: sqlite3.Connection, rid: int, qid: str | None, text: str) -> int:
+    """対話用のセッションが知らせを書く。人の答えを運ぶ知らせ (qid あり) は問いの今の行に、ほかの知らせは受けた依頼 rid に応える行にする。"""
     if not text.strip():
         raise RecordError("知らせが空")
-    header: dict = {}
     with _write(conn):
         readable_request(conn, rid)
-        if qid:
-            _question(conn, qid)
-            header["qid"] = qid
-        return mailbox.post(conn, "dialog", "driver", "notice", text, header, ("driver", rid))
+        target = _current_row(conn, qid) if qid else ("driver", rid)
+        return logbook.post(conn, "dialog", "driver", "notice", text, {}, target)
 
 
 CLOSED_BY_RELAYED_NOTICE = "対話用のセッションが知らせの行を書けず、人が知らせの全文を goal を進めるセッションに伝えた"
+CLOSED_WITH_QUESTIONS_SETTLED = "宛先の対話用のセッションが残っておらず、依頼が挙げた問いに答えの無い問いが残っていない"
 REHANDED = "宛先の対話用のセッションが残っていないので、依頼の行 {} へ渡し直した"
 
 
-def close_request(conn: sqlite3.Connection, rid: int, rehanded_to: int | None = None) -> int:
+def close_request(conn: sqlite3.Connection, rid: int, rehanded_to: int | None = None, settled: list[str] | None = None) -> int:
     """goal を進めるセッションが依頼に応える行を書く (自分で書いて読んだ行なので acknowledgement も書く)。
 
-    rehanded_to が無ければ、人が知らせの全文を伝えた依頼を閉じる行。あれば、宛先が残っていない依頼を渡し直した先を記す行。"""
+    rehanded_to があれば、宛先が残っていない依頼を渡し直した先を記す行。settled (依頼が挙げた問いの番号) があれば、宛先が残っておらず、
+    挙げた問いに答えの無い問いが残っていない依頼を閉じる行 (header の `settled` に番号を持つ)。答えの無い問いが 1 つでもあれば
+    RecordError。どちらでもなければ、人が知らせの全文を伝えた依頼を閉じる行。"""
     with _write(conn):
         readable_request(conn, rid)
-        if ("driver", rid) in mailbox.replied(conn):
+        if ("driver", rid) in logbook.replied(conn):
             raise RecordError(f"依頼の行 {rid} には応える行が既にある")
-        if rehanded_to is None:
+        if settled:
+            questions = {q["qid"]: q for q in _questions(conn)}
+            for qid in settled:
+                if qid not in questions:
+                    raise RecordError(f"問い {qid} が無い")
+                if questions[qid]["open"]:
+                    raise RecordError(f"問い {qid} は答えの無い問いなので、依頼の行 {rid} を閉じない。次の対話用のセッションへ渡し直す")
+            text, header = CLOSED_WITH_QUESTIONS_SETTLED, {"settled": list(dict.fromkeys(settled))}
+        elif rehanded_to is None:
             text, header = CLOSED_BY_RELAYED_NOTICE, {}
         else:
             if rehanded_to == rid:
                 raise RecordError(f"依頼の行 {rid} を自分自身へ渡し直したとは書けない")
             readable_request(conn, rehanded_to)
             text, header = REHANDED.format(rehanded_to), {"rehanded_to": rehanded_to}
-        nid = mailbox.post(conn, "driver", "driver", "notice", text, header, ("driver", rid))
-        mailbox.ack(conn, "driver", [("driver", nid)])
+        nid = logbook.post(conn, "driver", "driver", "notice", text, header, ("driver", rid))
+        logbook.ack(conn, "driver", [("driver", nid)])
         return nid
 
 
 def summarize(conn: sqlite3.Connection) -> dict:
     """行から記録の今の姿を組み立てる (dashboard と `driver show` が使う)。"""
     meta = dict(conn.execute("SELECT key, value FROM meta"))
-    driver_acks = mailbox.acknowledged(conn, "driver")
-    dialog_acks = mailbox.acknowledged(conn, "dialog")
-    answered = mailbox.replied(conn)
+    driver_acks = logbook.acknowledged(conn, "driver")
+    dialog_acks = logbook.acknowledged(conn, "dialog")
+    answered = logbook.replied(conn)
     issues: dict[str, bool] = {}
     for r in rows(conn, "issue"):
         issues[r["ref"]] = r["op"] == "add"
     read = rows(conn)
     states = [r for r in read if r["kind"] == "state"]
     contracts = [r for r in read if r["kind"] == "contract"]
+    row_qid = _row_qid(conn)
     return {
         "version": meta["version"],
         "issue_repo": meta["issue_repo"],
@@ -920,15 +1160,18 @@ def summarize(conn: sqlite3.Connection) -> dict:
         "questions": _questions(conn),
         "requests": [
             {**_row(m), "acknowledged": ("driver", m["id"]) in dialog_acks, "replied": ("driver", m["id"]) in answered}
-            for m in mailbox.messages(conn, writer="driver", recipient="dialog") if m["kind"] == "request"
+            for m in logbook.messages(conn, writer="driver", recipient="dialog") if m["kind"] == "request"
         ],
         "human_requests": human_requests(conn),
         "notices": [
-            {**_row(m), "acknowledged": (m["writer"], m["id"]) in driver_acks}
-            for m in mailbox.messages(conn, recipient="driver") if m["kind"] == "notice"
+            {**_row(m, row_qid), "acknowledged": (m["writer"], m["id"]) in driver_acks}
+            for m in logbook.messages(conn, recipient="driver")
+            # session で受けた答えと答えの当てはめは、問いの欄 (questions) に出す
+            if m["kind"] == "notice" and not {"via", "reading", "undecided"} & set(m["header"])
         ],
         "evidence": [r for r in read if r["kind"] == "evidence"],
         "events": rows(conn, "event"),
+        "undelivered": undelivered(conn),
         "basis": basis_of(read),
         "commands": [
             {"ref": f"dashboard:{m['id']}", "at": m["at"], "command": m["header"]["command"], "basis": m["header"]["basis"],
@@ -956,8 +1199,8 @@ def list_records(root: Path) -> list[dict]:
     return out
 
 
-def _signal_text(m: dict) -> str:
-    r = _row(m)
+def _signal_text(m: dict, row_qid: dict[int, str]) -> str:
+    r = _row(m, row_qid)
     if r.get("qid"):
         return f"{r['qid']} への答え"
     if r.get("qids"):
@@ -982,21 +1225,22 @@ def wait(db: Path, held: list[tuple[str, int]], interval: float) -> int:
         conn = connect(db)
         try:
             conn.execute("BEGIN")  # 未読と acknowledgement を同じ時点の記録から読む
-            pending = [m for m in mailbox.unread(conn, "driver") if (m["writer"], m["id"]) not in held]
+            row_qid = _row_qid(conn)
+            pending = [(m, _signal_text(m, row_qid)) for m in logbook.unread(conn, "driver") if (m["writer"], m["id"]) not in held]
             conn.execute("COMMIT")
         except sqlite3.Error as e:
             raise RecordError(f"goal の記録を読めない ({db}: {e})") from e
         finally:
             conn.close()
         if pending:
-            for m in pending:
-                print(f"未読の行 {m['writer']}:{m['id']} ({_signal_text(m)})", flush=True)
+            for m, what in pending:
+                print(f"未読の行 {m['writer']}:{m['id']} ({what})", flush=True)
             return 0
         time.sleep(interval)
 
 
 def wait_ack(db: Path, rid: int, timeout: float, interval: float = 1.0) -> bool:
-    return mailbox.wait_ack(db, "driver", rid, timeout, interval, connect=connect)
+    return logbook.wait_ack(db, "driver", rid, timeout, interval, connect=connect)
 
 
 def _read_json(path: str) -> object:
@@ -1077,7 +1321,15 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     s = d.add_parser("close-request")
     s.add_argument("db", type=Path)
     s.add_argument("request", type=int)
-    s.add_argument("--rehanded-to", type=int)
+    how = s.add_mutually_exclusive_group()
+    how.add_argument("--rehanded-to", type=int)
+    how.add_argument("--questions-settled", nargs="+", type=_qid)
+    s = d.add_parser("cancel")
+    s.add_argument("db", type=Path)
+    which = s.add_mutually_exclusive_group(required=True)
+    which.add_argument("--question", type=_qid)
+    which.add_argument("--request", type=int)
+    s.add_argument("--reason-file", required=True)
     s = d.add_parser("ack")
     s.add_argument("db", type=Path)
     s.add_argument("targets", nargs="+", type=_row_ref("dashboard|dialog"))
@@ -1091,7 +1343,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     s.add_argument("--words-file", required=True)
     s = d.add_parser("reading")
     s.add_argument("db", type=Path)
-    s.add_argument("source", type=_row_ref("dashboard|session"))
+    s.add_argument("source", type=_row_ref("dashboard|driver"))
     s.add_argument("--question", required=True, type=_qid)
     how = s.add_mutually_exclusive_group(required=True)
     how.add_argument("--option", type=int)
@@ -1099,7 +1351,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     s.add_argument("--reason-file")
     s = d.add_parser("relay")
     s.add_argument("db", type=Path)
-    s.add_argument("target", type=_row_ref("dashboard|dialog|session|reading"))
+    s.add_argument("target", type=_row_ref("dashboard|dialog|driver"))
     s.add_argument("--out", required=True, type=Path)
     s.add_argument("--question-out", required=True, type=Path)
     s.add_argument("--ack", action="store_true")
@@ -1172,7 +1424,7 @@ def run(a: argparse.Namespace) -> int:
         elif a.cmd == "question":
             print(add_question(conn, _read_json(a.file)))
         elif a.cmd == "request":
-            print(mailbox.post(conn, "driver", "dialog", "request", _read_text(a.file), {"to": a.to}))
+            print(logbook.post(conn, "driver", "dialog", "request", _read_text(a.file), {"to": a.to}))
         elif a.cmd == "human-request":
             print(driver_human_request(conn, _read_text(a.file), a.issue))
         elif a.cmd == "evidence":
@@ -1186,7 +1438,10 @@ def run(a: argparse.Namespace) -> int:
         elif a.cmd == "open-requests":
             _print_json(open_requests(conn))
         elif a.cmd == "close-request":
-            print(close_request(conn, a.request, a.rehanded_to))
+            print(close_request(conn, a.request, a.rehanded_to, a.questions_settled))
+        elif a.cmd == "cancel":
+            reason = _read_text(a.reason_file)
+            print(cancel_question(conn, a.question, reason) if a.question else cancel_request(conn, a.request, reason))
         elif a.cmd == "ack":
             driver_ack(conn, a.targets)
         elif a.cmd == "apply-command":

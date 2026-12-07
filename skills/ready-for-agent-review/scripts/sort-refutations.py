@@ -7,7 +7,7 @@
 
 入力は manifest の JSON file 1 本 (引数で path を渡す):
 
-    {"mailbox": "<返答を行にした mailbox の file の path>",
+    {"logbook": "<返答を行にした logbook の file の path>",
      "issues": [<N>, ...],
      "candidates": [{"id": "<候補の識別子>", "issue": <N>, "axis": "1" | "2" | "3",
                      "design_division": <bool。軸 ① で設計 doc の区分を付けた候補だけ true>,
@@ -16,7 +16,7 @@
                      "reply": "<返答の行の番号 (refuter:<番号>)>" | null}]}
 
 `issues` は入力の issue 番号 (整数) の全件で、必須。候補の無い issue も件数 0 で出力に載る。候補の `issue` は `issues` のどれか。
-返答は mailbox の行の本文を逐語で読む。行の header の `candidate` は候補の `id` と一致しなければならない。
+返答は logbook の行の本文を逐語で読む。行の header の `candidate` は候補の `id` と一致しなければならない。
 `reply` が null の候補は、反証の結果を得られなかったものとして扱う。理由は任意の `reply_error` (文字列) に書き、
 無ければ「subagent が error を返した」と読む。
 省いた bool は false と読む。
@@ -53,7 +53,7 @@ invariant:
 1. 返答の形が崩れた候補は落とさず、未反証にする
 2. 具体物が「なし」の `refuted: true` は落とさない
 3. 種類は返答の値だけで決め、説明の文から推さない
-4. manifest が読めない・形が違う (必須の鍵が無い・mailbox が読めない・axis が 1 / 2 / 3 でない・bool の鍵が bool でない・issue 番号が整数でないか `issues` に無い・
+4. manifest が読めない・形が違う (必須の鍵が無い・logbook が読めない・axis が 1 / 2 / 3 でない・bool の鍵が bool でない・issue 番号が整数でないか `issues` に無い・
    `reply` が `refuter:<番号>` か null でない・`reply_error` が文字列か null でない) ときは exit 1 で何も出さない
 """
 
@@ -88,24 +88,24 @@ NO_EVIDENCE = re.compile(r"なし(?:[。、.,:：\s(（」）)]|$)")
 BOOL_KEYS = ("design_division", "ruled", "from_norm_disagreement")
 
 
-def _load_mailbox():
-    path = (Path(__file__).resolve().parent / "../../mailbox/scripts/mailbox.py").resolve()
-    spec = importlib.util.spec_from_file_location("swat_mailbox", path)
+def _load_logbook():
+    path = (Path(__file__).resolve().parent / "../../logbook/scripts/logbook.py").resolve()
+    spec = importlib.util.spec_from_file_location("swat_logbook", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
 
 
-mailbox = _load_mailbox()
+logbook = _load_logbook()
 REPLY_WRITER = "refuter"
 
 
 def _is_reply_ref(value: object) -> bool:
-    """refuter の返答の行の番号 (`refuter:<番号>`) か。番号の形は mailbox の読み方に揃える。"""
+    """refuter の返答の行の番号 (`refuter:<番号>`) か。番号の形は logbook の読み方に揃える。"""
     if not isinstance(value, str):
         return False
     try:
-        writer, n = mailbox.message_ref(value)
+        writer, n = logbook.message_ref(value)
     except argparse.ArgumentTypeError:
         return False
     return writer == REPLY_WRITER and n >= 1 and value == f"{writer}:{n}"
@@ -139,7 +139,7 @@ def sort_candidate(c: dict, replies_by_ref: dict[str, dict]) -> tuple[str, str]:
         return UNREFUTED, f"反証の結果が無い ({c.get('reply_error') or 'subagent が error を返した'})"
     row = replies_by_ref.get(c["reply"])
     if row is None:
-        return UNREFUTED, f"返答の行 {c['reply']} が mailbox に無い"
+        return UNREFUTED, f"返答の行 {c['reply']} が logbook に無い"
     if row["header"].get("candidate") != c["id"]:
         return UNREFUTED, f"返答の行 {c['reply']} の header の candidate が候補 {c['id']} と違う"
     reply = parse_reply(row["body"])
@@ -178,8 +178,8 @@ def load_manifest(path: Path) -> tuple[list, list[dict], dict[str, dict]]:
         raise ManifestError(f"manifest を読めない ({path}: {e})") from e
     if not isinstance(data, dict) or not isinstance(data.get("candidates"), list):
         raise ManifestError("manifest に candidates の配列が無い")
-    if not isinstance(data.get("mailbox"), str):
-        raise ManifestError("manifest に mailbox の path が無い")
+    if not isinstance(data.get("logbook"), str):
+        raise ManifestError("manifest に logbook の path が無い")
     issues = data.get("issues")
     if not isinstance(issues, list) or not all(type(n) is int for n in issues):
         raise ManifestError("manifest の issues が issue 番号 (整数) の配列でない")
@@ -197,19 +197,19 @@ def load_manifest(path: Path) -> tuple[list, list[dict], dict[str, dict]]:
         if c["issue"] not in issues or type(c["issue"]) is not int:
             raise ManifestError(f"candidates[{i}] の issue {c['issue']!r} が issues に無い")
         out.append(dict.fromkeys(BOOL_KEYS, False) | c)
-    return issues, out, read_rows(Path(data["mailbox"]))
+    return issues, out, read_rows(Path(data["logbook"]))
 
 
 def read_rows(db: Path) -> dict[str, dict]:
-    """mailbox の message を行の番号 (`<書き手>:<番号>`) で引ける形にする。"""
+    """logbook の message を行の番号 (`<書き手>:<番号>`) で引ける形にする。"""
     try:
-        conn = mailbox.connect_standalone(db)
-    except mailbox.MailboxError as e:
-        raise ManifestError(f"mailbox を読めない ({e})") from e
+        conn = logbook.connect_standalone(db)
+    except logbook.LogbookError as e:
+        raise ManifestError(f"logbook を読めない ({e})") from e
     try:
-        return {f"{m['writer']}:{m['id']}": m for m in mailbox.messages(conn)}
+        return {f"{m['writer']}:{m['id']}": m for m in logbook.messages(conn)}
     except sqlite3.Error as e:
-        raise ManifestError(f"mailbox を読めない ({db}: {e})") from e
+        raise ManifestError(f"logbook を読めない ({db}: {e})") from e
     finally:
         conn.close()
 
