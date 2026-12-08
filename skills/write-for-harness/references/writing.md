@@ -4,7 +4,7 @@ Claude に渡す指示文の**文面**をどう書くかの決定規則。skill 
 
 責務境界:
 
-- **文書構成** (情報の 3 段梯子・外出しの branching test・pruning・term of art による圧縮・description の invocation 別書式) の正本は `swat-skills:writing-for-agents` (同 skill の leading word のうち、事前学習の知識に定着した語が term of art に当たる)。**文面 (指示の効かせ方) の正本は本書**で、両者が食い違ったら本書に従う。term of art による圧縮をどこまで当てるか (事実の知識と repo で作った語彙には当てない) は本書が持つ。term of art の選び方と表記は原則 leaf `principle-intention-revealing-names` が持つ
+- **文書構成** (情報の 3 段梯子・外出しの branching test・pruning・term of art による圧縮・description の invocation 別書式) の正本は `swat-skills:writing-for-agents` (同 skill の leading word のうち、事前学習の知識に定着した語が term of art に当たる)。**文面 (指示の効かせ方) の正本は本書**で、両者が食い違ったら本書に従う。term of art による圧縮をどこまで当てるか (事実の知識と repo で作った語彙には当てない) は本書が持つ。term of art の選び方と表記は原則 leaf `principle-intention-revealing-names` が持つ。skill 本文の行を残すかの判定は [components/skill.md](components/skill.md)「本文の行の種類」が持ち、writing-for-agents の pruning より優先する
 - **skill ファイルとしての作法** (frontmatter・invocability・配置・trigger 語彙・参照の実在) は [components/skill.md](components/skill.md) が正本。本書は「その本文に何をどう書くか」だけを扱う
 - **どのモデルを選ぶか** (能力帯・単価比・モデル ID・`model:` frontmatter の選定・long-context 現象) は [models.md](models.md) が正本
 - 対象モデルの差分は末尾のモデル別 reference に降りて読む。対象モデルの決め方は [models.md](models.md) の「文面の基準モデル」が正本
@@ -38,7 +38,7 @@ Claude に渡す指示文の**文面**をどう書くかの決定規則。skill 
 ## 何をどう書くか
 
 - **望む結果を具体的に書く。** 曖昧な指示からモデルが推測することに賭けない。判定基準は「その仕事の文脈を持たない同僚に渡して混乱するなら、モデルも混乱する」
-- **理由を添える。** 「なぜそうしてほしいか」があると、モデルは列挙しなかったケースへ一般化する。「省略記号を使うな」より「読み上げエンジンが発音できないので使うな」
+- **理由を添える (skill 本文を除く)。** 「なぜそうしてほしいか」があると、モデルは列挙しなかったケースへ一般化する。「省略記号を使うな」より「読み上げエンジンが発音できないので使うな」。skill 本文の理由をどこまで残すかは [components/skill.md](components/skill.md)「本文の行の種類」が決める
 - **肯定形で書く。** 望む振る舞いの正例が、禁止則より効く。禁止則は列挙漏れから破れる。「markdown を使うな」ではなく「流れる散文の段落で書け」
 - **量的制約より質的原則。** 「質問は 1 つまで」ではなく「質問攻めにしない」。数値は逸脱が数で測れるときだけ使う
 - **仕様は直交する規則で書く。** 条件をケースごとに箇条や表へ並べる前に、原則 leaf `principle-orthogonal-rules` (`../../principle-index/references/leaves/principle-orthogonal-rules.md`) を Read し、その規則で書く。例: 「変更の中の欠陥は直す / 外の欠陥は issue にする / 中の改善は直す / 外の改善は報告に 1 行」の 4 行は、「変更の中なら直す」と「外なら、欠陥は issue・改善は報告に 1 行」の 2 規則で書ける

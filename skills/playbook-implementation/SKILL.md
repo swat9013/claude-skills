@@ -1,6 +1,6 @@
 ---
 name: playbook-implementation
-description: 実装作業を、原則の索引 Read から PR を ready にするまでの番号付き step で通す. Use when 呼び出し元 (user / skill / spawn prompt) が実装の playbook を名指しで通すよう指示したとき.
+description: コード・設定・docs の変更で受け入れ条件が閉じる実装作業を、原則の索引 Read から PR を ready にするまでの番号付き step で通す. Use when 呼び出し元 (user / skill / spawn prompt) が実装の playbook を名指しで通すよう指示したとき.
 user-invocable: true
 metadata:
   deliverable: cl
@@ -10,6 +10,8 @@ metadata:
 # 実装の playbook
 
 コードを書き換えて PR へ出し、PR を ready にして作業を終えるまでの手順。ready は実装者の作業が完了し、PR の内容がもう変わらないことを示す。step の中でどの skill と原則を使うかを名前で置いてある。
+
+本 playbook を通す実行主体 (以下、委ねる側) は、受け入れ条件の確定・変更の形・検証・レビュー・PR を持ち、テストと実装 (レビュー工程で直すとした変更を含む) は書く役 `swat-skills:implementer` に委ねる。
 
 ## 使い方
 
@@ -28,10 +30,20 @@ metadata:
 
 4. 変更の形を決める。選択肢が複数あるなら `principle-design-derivation-order` (制約 → アーキテクチャ特性 → 構造の順で導く) と `principle-state-coupling-complexity-code` (状態 > 結合 > 複雑性 > コード量の順に比べ、波及を抑える案を取る) で選ぶ。自前実装と既製品が拮抗したら `principle-build-vs-buy`。決めた理由と退けた案を書き留める — step 7 の PR 説明文で使う。
 
-5. テストを先に書く。条件: 振る舞いを追加・修正し、その対象にテストを書くと `principle-test-thickness-by-property` が決めるとき。`principle-tdd-rhythm` で失敗するテストを先に置き、`principle-test-level-allocation` でレベルを決め、`principle-test-as-spec` で名前と構造を決める。振る舞いが変わらない作業 (文書・設定・構造だけのリファクタリング) と、テストを書かない性質の対象 (推論で効く文を含む) では通さない。
+5. テストと実装を書く役に委ねる。Agent tool で `subagent_type: swat-skills:implementer` を `name` も `isolation` も付けずに起動し、委ねる側の作業ツリーに書かせる。指名が解決しなければ、汎用の agent で代えず自分でも書かずに止まる。止まったら、解決しなかった名前と、人が次にやること (swat-skills plugin と書く役の agent 定義が読み込まれているかを確かめ、読み込まれた状態で本 step からやり直す) を返す。prompt には次を渡す。
+   - 作業ツリーの絶対 path・branch・担当範囲
+   - 依頼の原文の該当箇所と、step 2 で確定した受け入れ条件
+   - step 4 で決めた変更の形。触る file の path・データの形・成功条件まで委ねる側が決めて渡す
+   - 当てる原則 leaf の絶対 path (`${CLAUDE_SKILL_DIR}/../principle-index/references/leaves/<name>.md` を絶対 path に直す)。どの依頼にも `principle-verify-the-real-artifact` を渡す。実装には `principle-structure-simplicity` (責務の置き場と共通化の有無) / `principle-intention-revealing-names` (識別子と概念名) / `principle-signature-intent` (引数とシグネチャ) / `principle-fail-loudly` (エラー処理とフォールバック) を渡す。テストを先に書かせるなら `principle-tdd-rhythm` (失敗するテストを先に置く) / `principle-test-level-allocation` (レベル) / `principle-test-as-spec` (名前と構造) も渡す
+   - テストを先に書くか。条件: 振る舞いを追加・修正し、その対象にテストを書くと `principle-test-thickness-by-property` が決めるとき、先に書かせる。振る舞いが変わらない作業 (文書・設定・構造だけのリファクタリング) と、テストを書かない性質の対象 (推論で効く文を含む) では先に書かせない
 
-6. 実装する。`principle-structure-simplicity` (責務の置き場と共通化の有無) / `principle-intention-revealing-names` (識別子と概念名) / `principle-signature-intent` (引数とシグネチャ) / `principle-fail-loudly` (エラー処理とフォールバック) を当てる。step 5 で書いたテストと変更が触れる範囲のテストは手で走らせる。対象 repo の commit / push の hook が走らせる検査は hook に任せて commit し (commit の前に手で走らせると、hook が同じ検査をもう一度走らせる)、どの hook も走らせない検査は commit の前に手で走らせる。hook が落ちたら、落ちた検査が指摘した箇所を直して commit し直す。
+   直しを頼むとき (step 6 で落ちた受け入れ条件・step 7 のレビューで直すとした変更) は、終了した書く役を再開させず、元の依頼と前の報告と直す指摘の逐語を渡して新しく起動する。
+
+6. 受け入れ条件ごとに実物で確かめる。書く役の報告 (判定と証拠) は意図として受け、確かめる対象と手段を引くのに使う。`principle-verify-the-real-artifact` の根拠の強さの段で受け入れ条件を 1 つずつ確かめ、判定 (検証済み・未検証・判断不能) と到達した段を書き留める — step 7 の PR 説明文で使う。検証済みと書ける段はこの leaf に従い、判断不能は合格に数えない。書く役の commit は `git log` と `git diff` で確かめる。
 
 7. PR 到達前にレビュー工程を通す。通ったら PR を draft で出してレビューの出力をコメントで投稿し、作業が完了したら ready にする。`swat-skills:review-stage` を Skill tool で invoke する。
    - `swat-skills:review-stage` を Skill tool で invoke する前に `${CLAUDE_SKILL_DIR}/references/review-to-pr.md` を Read し、その手順を通す。PR 説明文は同書の「新規 PR」の項に従う
    - step 4 で書き留めた理由と退けた案は、呼び出し元が判断を書く節を求めればその節に書く。求めなければ、`## 判断` の節を template の節と並べて足して短く載せる (`## 人が判断すること` に挙げた件は除く。中身が無ければ省く)
+   - 同書の手順で直すとした変更 (Act on など) は、step 5 の直しの頼み方で書く役に書かせる。報告を受けたら step 6 で受け入れ条件を確かめ直し、同書の手順の続き (invoke し直すかレビューを終えるか) へ進む
+   - step 6 で書き留めた受け入れ条件ごとの判定と到達した段は、`## 受け入れ条件の検証` の節を template の節と並べて足して載せる
+   - 未検証か判断不能が残る受け入れ条件は、同書の「人の選択が要る件」として `## 人が判断すること` に挙げ、`ready-for-human` の役の label を付ける。その受け入れ条件は同書の「未確定の値」に当たらないので、CL は止めずに ready まで進める

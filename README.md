@@ -50,7 +50,7 @@ Claude Code 自身の設定 (CLAUDE.md / permission / skill / MCP) を実際の�
 | `inventory-skill-mcp` | コマンド | install 済みの skill / MCP を直近 30 日の transcript invocation と突合し、単位別 (skill / MCP tool / MCP server / plugin) の削除・見直し・保持候補を証拠付きで提示する棚卸し (判定は人間)。 |
 | `skill-usage-audit` | コマンド | 指定 skill の実呼出 transcript を一次証拠に、SKILL.md 記述と実挙動の乖離および工程の消費構造 (時間 / token) を監査し、記述起因の欠陥だけを最小差分で改善して最適化候補を報告する監査ループ。 |
 | `write-for-harness` | コマンド / 自動 | CLAUDE.md / .claude/rules/ / SKILL.md 指示文 / hook 注入文 / agent 定義 (Inferential harness) を規範に照らして書き、検証 subagent と構造 reviewer の指摘まで反映する手順。 |
-| `compact-skill` | コマンド | 名指しした 1 skill の SKILL.md と references/ を行・節ごとにパッチ候補へ分類し、人間が候補ごとに承認したものだけを 1 件ずつ反映して、振る舞いを落とさずに本文を短くする見直し。 |
+| `compact-skill` | コマンド | 名指しした 1 skill の SKILL.md と references/ を行・節ごとにパッチ候補へ分類し、人間が承認したものだけを反映して、本文を model が知りえない事実と、実呼出の逸脱で戻した行に絞る見直し。 |
 
 ### knowledge
 
@@ -76,7 +76,7 @@ Claude Code 自身の設定 (CLAUDE.md / permission / skill / MCP) を実際の�
 | `claude-config-review` | コマンド / 自動 | Claude Code の Computational harness (settings / permission / hook script) を component 別の subagent に分散してレビューする。 |
 | `fitness-function-audit` | コマンド | 対象 repo を scan し、導入・改善すべきアーキテクチャ適応度関数 (fitness function) を HTML report で提案し、選んだ候補の閾値と運用を対話で確定する。 |
 | `playbook-diagnosis` | コマンド | bug の診断を、原則の索引 Read から根本原因の記録・返却までの番号付き step で通す playbook。 |
-| `playbook-implementation` | コマンド / 自動 | 実装作業を、原則の索引 Read から PR を ready にするまでの番号付き step で通す. |
+| `playbook-implementation` | コマンド / 自動 | コード・設定・docs の変更で受け入れ条件が閉じる実装作業を、原則の索引 Read から PR を ready にするまでの番号付き step で通す. |
 | `playbook-plan-verification` | コマンド | 計画・spec の検証を、原則の索引 Read から判定の差し戻しまでの番号付き step で通す playbook。 |
 | `playbook-ci-fix` | コマンド | 既存 CL の CI 失敗修正を、原則の索引 Read から既存 branch への push までの番号付き step で通す playbook。 |
 | `playbook-conflict-resolution` | コマンド | 既存 CL の merge conflict 解消を、原則の索引 Read から既存 branch への push までの番号付き step で通す playbook。 |
@@ -90,6 +90,7 @@ Claude Code 自身の設定 (CLAUDE.md / permission / skill / MCP) を実際の�
 | `create-formal-verification-skill` | コマンド | Generate a project-local skill that formally verifies the code where a bug costs the most and tests reach the least, in any language, with whichever verification tool fits. |
 | `maintain-formal-verification-skill` | コマンド | Bring a project's formal verification back in line with the code after the code changes. |
 | `review-stage` | コマンド / 自動 | CL を出す前の差分を、差分の重さに応じた複数の観点で並列にレビューし、PR へ貼れる 1 枚で返す。 |
+| `task-router` | コマンド | 依頼を分類し、作業種別が当たる playbook を 1 本選んで通す入口。 |
 | `frontend-review` | コマンド / 自動 | 実装済みの HTML/CSS を デザインシステムの規範 (Refactoring UI tactics / WCAG AA / Rams・Nielsen heuristics) に照らして検査する。 |
 
 ### design
@@ -157,7 +158,7 @@ Agent tool 経由で skill やメインの Claude から委譲される、専用
 | `harness-structure-reviewer` | Claude Code harness に書いた file の配置・統廃合・統治構造を、呼び出し元が渡す reference と harness 全体の一覧に照らして読み、構造提案を JSON で返す読み取り専用 subagent。 |
 | `cl-author` | 並列 CL 実装の CL 計画の 1 行を受け、変更を書く役に委ねてその行の CL を出し、レビューの出力を CL へ投稿するまでを受け持つ subagent。 |
 | `cl-babysitter` | 並列 CL 実装で既に出た CL への用件を 1 つ受け、変更を書く役に委ねて、その用件を CL に反映するまでを受け持つ subagent。 |
-| `implementer` | 渡された担当範囲の変更を、呼び出し元の作業ツリーに書いて commit するまでを受け持つ subagent。 |
+| `implementer` | 渡された担当範囲の変更を委ねる側の作業ツリーに書いて commit し、受け入れ条件ごとの判定と証拠を返す subagent。 |
 | `transcript-auditor` | skill の実呼出 transcript 1 件を読み、渡された監査基準 checklist に照らした逸脱と、工程ごとの境界 (最初と最後の record の uuid) と手戻りを決まった形式で報告する subagent。 |
 <!-- /generated:agents -->
 

@@ -15,7 +15,7 @@ tracker を読み書きせず、merge もしない。項目 3 の人の答えの
 - `command --tracker gh|glab --number <N> --repo <CL の repo>`: check が読む CL の file を作る取得コマンドを 1 行で出す
 - `check --cl <file> --remote <remote> --purpose delegated|ready|auto-merge [--recorded-head <SHA>]
   [--explicit-request] [--pending-output <file>]... [--human-label <label>] [--recheck-exit <N>]`:
-  CL の file (gh の `pr view --json` の形か glab の `mr view --comments --output json` の形) と、これから投稿する
+  CL の file (gh の `pr view --json` の形か glab の `mr view --comments --output json` の形。glab のコメントは `Notes` と `Discussions` の両方を読み、note の `id` で重ねを除く) と、これから投稿する
   保存したレビュー出力 (投稿の順に渡す) を読み、項目ごとの結果を出す。`--recorded-head` を渡したときだけ項目 6 を判定する
 - `lint --cl <file> --remote <remote> [--pending-output <file>]... [--human-label <label>]`: merge の判定でなく、PR へ載せる
   記録の形を検査する。宣言を読まない。CL の file・巡・記録・Consider は check と同じ定義で読む。stdout に
@@ -46,8 +46,9 @@ tracker を読み書きせず、merge もしない。項目 3 の人の答えの
 `auto-merge` が読む判定の行は、改名の前の綴り (`merge の前の確かめの判定: 問い直す`) も `人へ返す` として読む。
 
 CL の file の鍵 (gh / glab): draft は `isDraft` / `draft`、head は `headRefOid` / `sha`、target は
-`baseRefName` / `target_branch`、コメントは `comments[]` / `Notes[]` (glab は `system` が false のものだけ) の
-`body` と `createdAt` / `created_at`、説明文は `body` / `description`、label は `labels[].name` / `labels[]`。
+`baseRefName` / `target_branch`、コメントは `comments[]` / `Notes[]` と `Discussions[].notes[]` (glab は版によって
+どちらかで返すので両方を読み、note の `id` で重ねを除く。`system` が false のものだけ) の `body` と `createdAt` / `created_at`、
+説明文は `body` / `description`、label は `labels[].name` / `labels[]`。
 
 投稿の印は、本 skill の SKILL.md の「観点が走った巡の印」の段落とその前後の template から実行のたびに読む
 (写しを持たない)。段落か template を読めなければ exit 2 で止まる。
@@ -301,11 +302,21 @@ def read_cl(path: str) -> Cl:
         return Cl(bool(data["isDraft"]), data["headRefOid"], data["baseRefName"], data["body"] or "",
                   [c.get("body") or "" for c in notes], labels)
     if "sha" in data and "iid" in data:
-        keys = ("draft", "sha", "target_branch", "description", "Notes")
+        keys = ("draft", "sha", "target_branch", "description")
         missing = [k for k in keys if k not in data]
+        if "Notes" not in data and "Discussions" not in data:
+            missing.append("Notes か Discussions")
         if missing:
             raise Fatal(f"{path}: glab の形の鍵が無い: {', '.join(missing)} (command が出すコマンドで取り直す)")
-        notes = [n for n in (data["Notes"] or []) if not n.get("system")]
+        # glab の版によってコメントを Notes か discussion ごとに包んだ Discussions で返すので、両方を集めて id で重ねを除く
+        raw = list(data.get("Notes") or []) + [n for d in data.get("Discussions") or [] for n in d.get("notes") or []]
+        seen: set = set()
+        notes = []
+        for n in raw:
+            if n.get("system") or ("id" in n and n["id"] in seen):
+                continue
+            seen.add(n.get("id"))
+            notes.append(n)
         notes.sort(key=lambda n: n.get("created_at") or "")
         labels = list(data["labels"] or []) if "labels" in data else None
         return Cl(bool(data["draft"]), data["sha"], data["target_branch"], data["description"] or "",

@@ -18,7 +18,8 @@ usage: review-reply.py <返答の file> --invoked <N>=<回数> [<N>=<回数> ...
 2. ブロックの節の見出しより前に `停止:` 行がある (次の手順はブロックの最後の `次の手順:` 行): `停止: <停止理由> / 次の手順: <次の手順>`
 3. `### 指摘` の節が「該当なし」でも指摘の見出し (`#### `) を持つのでもない: `停止: 指摘の節を読めない`
 4. `### 指摘` が「該当なし」で、未反証の節も無い: `ready-for-agent`
-5. 指摘がすべて修正案の行を持たず `深掘り` の行を持ち、未反証の節も無い: `区分 4 (判断)`
+5. 指摘のどれかが修正案の行を持たずに `深掘り` の行を持つ: `区分 4 (判断)` (深掘りの論点が決まるまで本文を `ready-for-agent` に
+   できないので、修正案を持つほかの指摘か未反証の節が残っていても invoke し直さない)
 6. 回数が 2 未満: `invoke し直す`
 7. 2 回目の後に未反証の節が残った: `停止: 2 回目の invoke の後も未反証が残った`
 8. 2 回目の後に指摘が残った: `振り直し` (区分 2・4 (判断)・4 (人手)・`needs-info` のどれにするかは論点で決める)
@@ -92,15 +93,14 @@ def route(block: str | None, invoked: int) -> str:
     if findings is None:
         return "停止: 指摘の節を読めない"
     items = FINDING.split(findings)[1:]
+    # 修正案の本文に `- 深掘り` で始まる行があっても数えないよう、指摘ごとに修正案の行の無さも見る
+    if any(re.search(r"^- 深掘り", i, re.MULTILINE) and not re.search(r"^- 修正案:", i, re.MULTILINE) for i in items):
+        return "区分 4 (判断)"
     if not items:
         if findings.strip() != "該当なし":
             return "停止: 指摘の節を読めない"
         if not unrefuted:
             return "ready-for-agent"
-    elif not unrefuted and all(
-        not re.search(r"^- 修正案:", i, re.MULTILINE) and re.search(r"^- 深掘り", i, re.MULTILINE) for i in items
-    ):
-        return "区分 4 (判断)"
     if invoked < 2:
         return "invoke し直す"
     if unrefuted:

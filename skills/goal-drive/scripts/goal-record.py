@@ -99,7 +99,7 @@ goal を進めるセッション (`driver`):
 - `driver wait <db> [--held <dashboard|dialog>:<行の番号>...] [--interval <秒>]`: goal を進めるセッションに宛てた行のうち、
   acknowledgement が無く `--held` に無いものが 1 つでもあれば、それを 1 行ずつ出して exit 0 で終わる。無い間は何も出さずに待つ
   (起動した時点で既にある行でも終わるので、待っていない間に書かれた行を落とさない)。`--held` は、読んだが扱い終えずに
-  acknowledgement を書かないでいる行で、それでは終わらない。記録が読めなくなったら exit 1
+  acknowledgement を書かないでいる行で、それでは終わらない (`--held` は繰り返しても 1 つに並べても積み上がる)。記録が読めなくなったら exit 1
 - `driver wait-ack <db> <依頼の行の番号> --timeout <秒>`: 依頼の行に対話用のセッションの acknowledgement が付けば exit 0、
   付かないまま時間が切れたら exit 3
 - `driver show <db> [--question Q<n>]`: 行から組み立てた記録の全体を JSON で出す。`--question` を付けると、その問い 1 件
@@ -1360,7 +1360,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     s.add_argument("target", type=_row_ref("dashboard"))
     s = d.add_parser("wait")
     s.add_argument("db", type=Path)
-    s.add_argument("--held", nargs="+", default=[], type=_row_ref("dashboard|dialog"))
+    s.add_argument("--held", nargs="+", action="extend", default=[], type=_row_ref("dashboard|dialog"))
     s.add_argument("--interval", type=float, default=2.0)
     s = d.add_parser("wait-ack")
     s.add_argument("db", type=Path)

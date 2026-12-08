@@ -12,9 +12,10 @@
   状態 (`/issues`) を 60 秒ごとに読み直し、入力の途中の答え・focus・折りたたみの開閉を書き換えずに表示へ反映する。
   対応待ちが増えたら、header の数と tab の title を変え、tab が裏にあり人が許していれば browser の通知を出す
 - 記録は goal-record.py を module として読む。issue と、issue を閉じる CL の状態は記録に持たず、tracker から引く
-  (gh と glab。CL は gh だけ。記録の tracker が other なら、引けないと返す)
+  (gh と glab。記録の tracker が other なら、引けないと返す)
 - 読めない記録 (版が違う・記録でない database file) は、読めないと返す
-- 対応待ち (答えの無い判断待ち・応える行の無い人に宛てた依頼・用の済んでいない人に宛てた知らせ・人の合意と受け入れと merge と対話の待ち) を 1 つの領域に出す。
+- 対応待ち (答えの無い判断待ち・応える行の無い人に宛てた依頼・用の済んでいない人に宛てた知らせ・人の合意と受け入れと merge と対話の待ち) を 1 つの領域に、goal ごとの群に分けて出す。
+  判断待ちと依頼と知らせの見出しには、問いの番号か行の id (goal を進めるセッションが人に言う名前) を出す。
   終わった goal (受け入れ済み・取り下げ) の対応待ちは、記録に行が残っていても出さず、数えない。
   合意・受け入れ・対話の待ちは記録から、merge の待ちは画面が引いた tracker の応答 (open で draft でない CL) から、表示のたびに
   組み立て、記録に書かない。合意と受け入れの待ちは、決める材料 (合意なら goal 契約の案のすべての欄、受け入れなら結果と受け入れ条件ごとの
@@ -110,7 +111,7 @@ def issue_states(tracker: str, refs: list[str]) -> dict[str, dict]:
     """issue と、issue を閉じる CL の今の状態を tracker から引く。tracker から状態を引くのはこの関数だけにする。
 
     返り値は参照 → `{"title", "state", "labels", "url", "closing_cls"}` か `{"error": <理由>}`。`closing_cls` は issue を
-    閉じる CL ごとの `{"url", "state"}` か `{"url", "error"}` の列で、CL を引けない tracker では None。
+    閉じる CL ごとの `{"url", "state"}` か `{"url", "error"}` の列。state は gh の綴り (`OPEN`・`draft`・`MERGED`・`CLOSED`) に揃える。
     """
     if tracker not in ("gh", "glab"):
         return {ref: {"error": f"この tracker ({tracker}) からは dashboard で状態を引けない"} for ref in refs}
@@ -128,12 +129,42 @@ def issue_states(tracker: str, refs: list[str]) -> dict[str, dict]:
             return {"url": url, "error": f"tracker の応答を読めなかった: {got!r}"}
         return {"url": url, "state": "draft" if got.get("isDraft") and got.get("state") == "OPEN" else got.get("state")}
 
+    def mr(node: object) -> dict:
+        url = node.get("web_url") if isinstance(node, dict) else None
+        if not isinstance(url, str):
+            return {"url": "", "error": f"tracker の応答を読めなかった: MR に web_url が無い ({node!r})"}
+        # locked は merge 中の一時的な状態なので opened と同じに読む
+        opened = "draft" if node.get("draft") else "OPEN"
+        raw_state = node.get("state")
+        state = {"opened": opened, "locked": opened, "merged": "MERGED", "closed": "CLOSED"}.get(raw_state) if isinstance(raw_state, str) else None
+        if state is None:
+            return {"url": url, "error": f"tracker の応答を読めなかった: MR の state ({node.get('state')!r})"}
+        return {"url": url, "state": state}
+
+    def closing_mrs(issue: dict) -> list[dict]:
+        # issue は引けているので、閉じる関連が引けなくても issue ごと error にせず、引けない CL として返す。
+        # path は置き場の文字列から組まない (置き場が HOST/OWNER/REPO の形だと 404 になる)。issue の応答の
+        # project_id・iid と、web_url の host から組む
+        project, iid, web_url = issue.get("project_id"), issue.get("iid"), issue.get("web_url")
+        host = urlsplit(web_url).hostname if isinstance(web_url, str) else None
+        if not (isinstance(project, int) and isinstance(iid, int) and host):
+            return [{"url": "", "error": f"tracker の応答を読めなかった: issue の project_id・iid・web_url の host が揃わない "
+                                         f"({project!r}, {iid!r}, {web_url!r})"}]
+        try:
+            got = _run_json(["glab", "api", "--hostname", host, f"projects/{project}/issues/{iid}/closed_by?per_page=100"])
+        except RuntimeError as e:
+            return [{"url": "", "error": str(e)}]
+        if not isinstance(got, list):
+            return [{"url": "", "error": f"tracker の応答を読めなかった: {got!r}"}]
+        return [mr(node) for node in got]
+
     def one(ref: str) -> dict:
         repo, _, n = ref.rpartition("#")
         [cmd] = fetch.fetch_commands(tracker, repo, [int(n)], with_blocked_by=False)
         try:
-            got = fetch.normalize(tracker, _run_json(shlex.split(cmd)))
-            closing_cls = [cl(node) for node in got["closed_by"] or []] if tracker == "gh" else None
+            raw = _run_json(shlex.split(cmd))
+            got = fetch.normalize(tracker, raw)
+            closing_cls = [cl(node) for node in got["closed_by"] or []] if tracker == "gh" else closing_mrs(raw)
         except RuntimeError as e:
             return {"error": str(e)}
         except (KeyError, TypeError, AttributeError) as e:
@@ -236,8 +267,15 @@ def snapshot(root: Path) -> dict:
     return {
         "read_at": record.now(),
         "goals": [_goal_view(g) for g in goals],
-        "unreadable": [{"path": u["path"], "reason": u["unreadable"]} for u in unreadable],
+        "unreadable": [_unreadable_view(root, u) for u in unreadable],
     }
+
+
+def _unreadable_view(root: Path, u: dict) -> dict:
+    """読めない記録の 1 行。path は goal の識別子と同じ、記録の置き場からの相対にし、理由の中の絶対 path も同じ形にそろえる。"""
+    path = Path(u["path"])
+    rel = str(path.relative_to(root)) if path.is_relative_to(root) else str(path)
+    return {"path": rel, "reason": u["unreadable"].replace(str(path), rel)}
 
 
 def _listed(root: Path) -> dict[str, Path]:
@@ -332,7 +370,8 @@ STYLE = r"""
 --warning:#FFF7C2;--warning-foreground:#4F3422;--warning-border:#AB6400;--destructive:#FEEBEC;--destructive-foreground:#641723;
 --destructive-border:#CE2C31;--border:#D9D9E0;--border-strong:#8B8D98;--ring:#0090FF;
 --text-xl:1.728rem;--text-lg:1.44rem;--text-md:1.2rem;--text-base:1rem;--text-sm:0.833rem;--leading-normal:1.5;--leading-tight:1.1;
---space-0-5:0.25rem;--space-1:0.5rem;--space-2:1rem;--space-3:1.5rem;--space-4:2rem;--radius-sm:4px;--radius-md:6px}
+--space-0-5:0.25rem;--space-1:0.5rem;--space-2:1rem;--space-3:1.5rem;--space-4:2rem;--radius-sm:4px;--radius-md:6px;
+--shadow-raised:0 1px 2px rgba(28,32,36,0.08),0 4px 12px rgba(28,32,36,0.08)}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;background:var(--background);color:var(--foreground);font-family:system-ui,-apple-system,'Segoe UI',sans-serif;
@@ -353,7 +392,7 @@ body{display:flex;flex-direction:column;height:100vh}
 .queue{flex:1;min-height:0;overflow:auto;padding:var(--space-2)}.queue>*{max-width:60rem}
 #toasts{position:absolute;right:var(--space-2);bottom:var(--space-2);width:22rem;max-width:calc(100% - var(--space-4));z-index:2}
 #toasts .alert{align-items:center;justify-content:space-between;border:1px solid var(--warning-border)}#toasts button{flex:none;white-space:nowrap}
-header{position:sticky;top:0;z-index:1;background:var(--background);border-bottom:1px solid var(--border)}
+header{position:sticky;top:0;z-index:3;background:var(--background);border-bottom:1px solid var(--border);box-shadow:var(--shadow-raised)}
 header .wrap{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1) var(--space-3);padding-top:var(--space-1);padding-bottom:var(--space-1)}
 .hrow{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1) var(--space-2)}
 .conn{flex-basis:100%}
@@ -377,7 +416,10 @@ button:disabled{cursor:not-allowed;background:var(--muted);color:var(--muted-for
 .alert:empty{display:none}
 .card{border:1px solid var(--border);border-radius:var(--radius-md);margin-bottom:var(--space-1)}
 .cardhead{display:flex;align-items:center;gap:var(--space-1);padding:var(--space-1) var(--space-2);cursor:pointer}
-.cardhead h3{font-size:var(--text-base);flex:1;min-width:0;display:flex;align-items:center;gap:var(--space-1)}
+.cardhead h4{font-size:var(--text-base);margin:0;flex:1;min-width:0;display:flex;align-items:center;gap:var(--space-1)}
+.pgroup{margin-bottom:var(--space-3)}.ghead{font-size:var(--text-base);margin-bottom:var(--space-1);overflow-wrap:anywhere}
+.ghead .meta{font-weight:normal}.ghead .meta:not(:first-child){margin-left:var(--space-1)}
+.rowid{font-family:ui-monospace,monospace;font-size:var(--text-sm);background:var(--muted);padding:0 var(--space-0-5);border-radius:var(--radius-sm);margin-right:var(--space-1)}
 .cardhead .meta{flex:none}.cardhead button:not(.toggle){flex:none}
 button.toggle{background:none;border:0;padding:0;min-height:0;font-weight:bold;color:inherit;text-align:left;display:block;flex:1;min-width:0;
 overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:var(--radius-sm)}
@@ -388,6 +430,7 @@ overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:var(--ra
 padding:var(--space-1) var(--space-2) var(--space-2);border-radius:0 0 var(--radius-md) var(--radius-md)}
 .cardfoot label{margin-top:0}.cardfoot textarea{min-height:3rem}
 .recline{flex:1 1 8rem;min-width:0;align-self:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted-foreground);font-size:var(--text-sm)}
+.card[data-open=true]{box-shadow:var(--shadow-raised)}
 .card[data-state=new]{border-color:var(--warning-border)}
 .written{margin-bottom:var(--space-1)}.written .alert{margin:0}
 .card .newlabel{background:var(--warning);color:var(--warning-foreground);font-size:var(--text-sm);border-radius:var(--radius-sm);padding:0 var(--space-1);margin-left:var(--space-1);vertical-align:middle}
@@ -403,7 +446,7 @@ padding:var(--space-1) var(--space-2) var(--space-2);border-radius:0 0 var(--rad
 .md hr{border:0;border-top:1px solid var(--border)}
 .md .mdtable{overflow-x:auto}.md table{border-collapse:collapse}
 .md th,.md td{border:1px solid var(--border);padding:var(--space-0-5) var(--space-1);text-align:left;vertical-align:top}
-#waits{margin-top:var(--space-2)}
+.gwaits{margin-top:var(--space-1)}
 label{display:block;font-weight:bold;margin-top:var(--space-2)}
 textarea{width:100%;min-height:5rem;font:inherit;border:1px solid var(--border-strong);border-radius:var(--radius-md);padding:var(--space-1);background:var(--background);color:var(--foreground)}
 textarea:hover:not(:disabled){border-color:var(--foreground)}
@@ -417,14 +460,19 @@ textarea:disabled,textarea[readonly]{background:var(--muted)}
 .st-warning{background:var(--warning);color:var(--warning-foreground)}.st-success{background:var(--success);color:var(--success-foreground)}
 .goal>h3{display:flex;gap:var(--space-1);align-items:center;flex-wrap:wrap}
 details.fold>summary{cursor:pointer}details.fold>summary h4{display:inline}
+#left details.fold{margin-top:var(--space-2)}#left details.fold>summary{font-weight:bold}
+.alert details.fold>summary{color:inherit}.alert ul.plain>li{border-bottom:0}
 ul.plain{list-style:none;padding:0;margin:0}ul.plain>li{padding:var(--space-0-5) 0;border-bottom:1px solid var(--border)}
-.overview a{display:block;color:var(--foreground);text-decoration:none;padding:var(--space-0-5) var(--space-1);border-radius:var(--radius-sm)}
-.overview a[aria-current=true]{background:var(--muted);box-shadow:inset 3px 0 0 var(--primary)}
+.overview a{display:block;color:var(--foreground);text-decoration:none;padding:var(--space-0-5) var(--space-1);border-radius:var(--radius-sm);border-left:3px solid transparent}
+.overview a[aria-current=true]{background:var(--muted);border-left-color:var(--primary)}
 .overview .row{display:flex;flex-wrap:wrap;gap:var(--space-0-5) var(--space-1);align-items:center}
-.overview a:hover{text-decoration:underline}
+.overview .otitle{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.overview a:hover{background:var(--muted)}
+.goal{max-width:60rem}
 a.ext{color:var(--primary)}a.ext:visited{color:var(--muted-foreground)}
 .issue{display:flex;flex-wrap:wrap;gap:0 var(--space-2)}
 .issuehead{display:flex;flex-wrap:wrap;gap:var(--space-1);align-items:center;margin-bottom:var(--space-1)}
+@media (min-width:1180px){.panes[data-idle=true]{grid-template-columns:16rem 20rem minmax(0,1fr)}}
 @media (max-width:1179.98px){.panes{grid-template-columns:16rem minmax(0,1fr)}#detail{display:none}}
 @media (max-width:639.98px){
  header .wrap{flex-direction:column;align-items:flex-start}
@@ -456,9 +504,11 @@ PAGE = r"""<!doctype html><html lang="ja"><head><meta charset="utf-8">
 </div></header>
 <div class="panes">
 <aside id="left" aria-labelledby="h-overview"><h2 id="h-overview">goal の概観</h2><p id="overview-empty" class="sub" hidden>読める goal の記録が無い。</p><ul id="overview" class="plain overview"></ul>
-<section id="unreadable-region" aria-labelledby="h-unreadable" hidden><h2 id="h-unreadable">読めない記録</h2><ul id="unreadable" class="plain"></ul></section></aside>
+<details id="done-region" class="fold" hidden><summary id="h-done"></summary><ul id="overview-done" class="plain overview"></ul></details>
+<details id="unreadable-region" class="fold" hidden><summary id="h-unreadable"></summary>
+<p class="sub">読めない記録は、goal の概観と対応待ちに数えない。</p><ul id="unreadable" class="plain"></ul></details></aside>
 <main id="pending" aria-labelledby="h-pending"><div class="phead"><h2 id="h-pending">対応待ち</h2><div id="bulk"></div></div>
-<div class="queue"><p id="no-pending" class="sub" hidden>対応待ちは無い。</p><div id="cards"></div><div id="decisions"></div><ul id="waits" class="plain"></ul></div>
+<div class="queue"><p id="loading" class="sub">記録を読んでいる…</p><p id="no-pending" class="sub" hidden>対応待ちは無い。</p><div id="groups"></div></div>
 <div id="toasts" aria-live="polite"></div></main>
 <aside id="detail" aria-label="選んだ goal"></aside>
 </div>
@@ -851,6 +901,35 @@ function firstLine(text) {
   if (typeof text !== "string") return "";
   return text.split("\n").map(function (l) { return l.trim(); }).find(function (l) { return l; }) || "";
 }
+// 行の中の markdown の木から、記号を除いた文字だけを取る (link は label の文字)
+function mdText(list) {
+  return list.map(function (x) { return x.t === "br" ? " " : x.c ? mdText(x.c) : x.v; }).join("");
+}
+// goal の題: goal 契約の結果の先頭の 1 行を markdown として読んだ文字。結果が無ければ空 (概観の行と、対応待ちの群の見出しが使う)
+function goalTitle(result) { return mdText(mdInline(firstLine(result))); }
+// 対応待ちの群を並べる順 (screens.md「領域」(C22)): /state の goal の並び (order) にある群を先に、その並びに無い群
+// (読めなくなった goal の、入力の残る card を持つ群) を後に置く。keys は今ある群の goal の識別子
+function groupOrder(order, keys) {
+  const have = new Set(keys), listed = new Set(order);
+  return order.filter(function (id) { return have.has(id); }).concat(keys.filter(function (id) { return !listed.has(id); }));
+}
+// goal の概観の行を、進んでいる goal と終わった goal の群に分けて組む (screens.md「領域」(C8)・(C9))。
+// 行の題は goal 契約の結果の先頭の 1 行を markdown として読んだ文字で、結果が無ければ識別子 (components.md「goal の進み具合の component」(C25))
+function overviewRows(goals, placement, counts) {
+  const rows = {active: [], done: []};
+  for (const g of goals) {
+    rows[placement.get(g.id) === "active" ? "active" : "done"].push([g.id, {title: goalTitle(g.result) || g.id, state: g.state, n: counts.get(g.id) || 0}]);
+  }
+  return rows;
+}
+// 引けなかった issue と CL の、参照と理由の列 (components.md「goal の進み具合の component」(C28))。issue が引けなければ CL は引いていないので、
+// CL の理由は issue が引けたときだけ並べる。URL の無い CL は issue の参照で指す
+function issueFailures(issueData) {
+  return (issueData || []).flatMap(function (i) {
+    if (i.error) return [[i.ref, i.error]];
+    return (i.closing_cls || []).filter(function (c) { return c.error; }).map(function (c) { return [c.url || i.ref, c.error]; });
+  });
+}
 // 開いていた card (list の i 番目) が書けた知らせに替わったときに、次に開く card: 後ろにある応えられる card のうち最も近いもの、
 // 無ければ列の先頭に最も近いもの (screens.md「書き込みと接続」(C54)・(C55))。応えられる card が無ければ null
 function nextAfter(list, i, answerable) { return list.slice(i + 1).find(answerable) || list.slice(0, i).find(answerable) || null; }
@@ -873,7 +952,7 @@ SCRIPT = r'''const RECORD_MS = 5000, TRACKER_MS = 60000, STATE_TIMEOUT_MS = 1000
 const ISSUE_FETCHES = 2, TOAST_MS = 6000;
 const VIA = {dashboard: "dashboard", dialog: "対話用のセッション", session: "goal を進めるセッション", reading: "システムの読み"};
 const ui = {first: true, connected: true, lastOk: null, renderError: null, seen: new Set(), written: new Map(), open: [],
-  placement: new Map(), goals: new Map(), atOpen: null, cards: new Map(), rcards: new Map(), dcards: new Map(), sections: new Map(), domIds: new Map(), selected: null, openCard: null, autoOpen: true};
+  placement: new Map(), goals: new Map(), atOpen: null, groups: new Map(), cards: new Map(), rcards: new Map(), dcards: new Map(), sections: new Map(), domIds: new Map(), selected: null, openCard: null, autoOpen: true, foldDone: true};
 
 function kids(list) { return [list].flat(Infinity).filter(function (k) { return k != null && k !== false; }); }
 function h(tag, attrs) {
@@ -1026,17 +1105,54 @@ function selectGoal(id, pull) {
 }
 // 選んだ goal の領域が出ているか (幅 1180px 未満では出さない。screens.md「領域」(C16))。出ていない間は、選んだ goal のためには引かない
 function detailShown() { return getComputedStyle(document.getElementById("detail")).display !== "none"; }
+function overviewItems() { return [...document.getElementById("overview").children, ...document.getElementById("overview-done").children]; }
 function paintSelection() {
   for (const s of ui.sections.values()) s.el.hidden = s.id !== ui.selected || (s.gone && !focusedIn(s.el));
-  for (const li of document.getElementById("overview").children) li.linkPart.setAttribute("aria-current", String(li.dataset.key === ui.selected));
+  for (const li of overviewItems()) li.linkPart.setAttribute("aria-current", String(li.dataset.key === ui.selected));
 }
+// 対応待ちの領域の、goal ごとの群 (screens.md「領域」(C22)〜(C25))。群は、その goal の対応待ちを初めて置くときに作る
+let groupSeq = 0;
+function groupHasItems(g) { return Boolean(g.cards.childElementCount || g.decisions.childElementCount || g.waits.childElementCount); }
+function pendingGroup(goal) {
+  let g = ui.groups.get(goal);
+  if (!g) {
+    const hid = "pgroup-" + (groupSeq++);
+    g = {head: h("h3", {class: "ghead", id: hid}), cards: h("div", {class: "gcards"}), decisions: h("div", {class: "gdecisions"}), waits: h("ul", {class: "plain gwaits"})};
+    g.el = h("section", {class: "pgroup", hidden: true, "aria-labelledby": hid}, g.head, g.cards, g.decisions, g.waits);
+    ui.groups.set(goal, g);
+  }
+  return g;
+}
+// 出すもの (card・書けた知らせ・WaitingItem) が無い群は出さない (同 (C25))
+function paintGroups() {
+  for (const g of ui.groups.values()) g.el.hidden = !groupHasItems(g);
+}
+// 群を goal の概観の並び (order は /state の goal の識別子の順) に置き、見出しを goal 契約の結果の先頭の 1 行と識別子にする。
+// 置いた群は動かさない (読み直しで、focus のある card を DOM から外さない)。出すものが無くなった群は捨てる (次に要るときに作り直す)
+function placeGroups(order, goals) {
+  const box = document.getElementById("groups");
+  for (const [id, g] of Array.from(ui.groups)) if (!groupHasItems(g)) { g.el.remove(); ui.groups.delete(id); }
+  let prev = null;
+  for (const id of groupOrder(order, Array.from(ui.groups.keys()))) {
+    const g = ui.groups.get(id);
+    if (!g.el.parentNode) box.insertBefore(g.el, prev ? prev.nextSibling : box.firstChild);
+    prev = g.el;
+    const goal = goals.get(id);
+    patch(g.head, [id, goal ? goalTitle(goal.result) : ""], function (v) {
+      return [v[1], h("span", {class: "meta"}, v[0])];
+    });
+  }
+  paintGroups();
+}
+// 見出しに出す、問いの番号か行の id (goal を進める役が人に言う名前と同じ文字)
+function rowId(id) { return h("span", {class: "rowid"}, id); }
 // 対応待ちの card の見出しの行。行を押すたびに開閉を切り替える (components.md「対応待ちの component」(C38)・(C39))
 function cardHead(c, title, extra, excerpt, at, quick) {
   c.excerpt = h("span", {class: "excerpt"}, firstLine(excerpt));
   c.failLabel = h("span", {class: "newlabel faillabel", role: "status"});
   c.toggle = h("button", {class: "toggle", type: "button", "aria-expanded": "false"}, title, c.excerpt);
   c.quick = quick;
-  const head = h("div", {class: "cardhead"}, h("h3", {}, c.toggle, extra, c.failLabel), at ? h("span", {class: "meta"}, at) : null, quick);
+  const head = h("div", {class: "cardhead"}, h("h4", {}, c.toggle, extra, c.failLabel), at ? h("span", {class: "meta"}, at) : null, quick);
   head.addEventListener("click", function (e) {
     const b = e.target.closest("a, button");
     if (b && b !== c.toggle) return;
@@ -1062,11 +1178,12 @@ function paintOpen(c) {
   return open;
 }
 function openables() {
-  return Array.from(document.querySelectorAll("#cards > article, #decisions > article")).map(function (el) { return el.card; });
+  return Array.from(document.querySelectorAll("#groups .gcards > article, #groups .gdecisions > article")).map(function (el) { return el.card; });
 }
 function drop(c) {
   if (ui.openCard === c) ui.openCard = null;
   c.el.remove();
+  paintGroups();
 }
 // 人が応えられる card か (screens.md「情報の構造」(C18)): 操作を受けない card・送っている間の card・別の経路で答えが付いた card・
 // 送った言葉が届くのを待つ card・確かめた人への知らせを除く
@@ -1116,6 +1233,8 @@ async function loop() {
     ui.renderError = String((e && e.message) || e);
     paintStatus();
   } finally {
+    // 最初の読み出しが、成否によらず終わった (screens.md「領域」(C20))。失敗は header の知らせが示す
+    document.getElementById("loading").hidden = true;
     setTimeout(loop, RECORD_MS);
   }
 }
@@ -1139,10 +1258,13 @@ function apply(s) {
   renderCards(open, reqs, goals, freshKeys);
   renderDecisions(s.goals, freshKeys);
   renderWaits(waits);
+  placeGroups(s.goals.map(function (g) { return g.id; }), goals);
   updateBulk();
   renderOverview(s.goals, counts);
   renderSections(s.goals);
   renderUnreadable(s.unreadable);
+  // 対応待ちの領域に出すものが無い間は、その領域を狭め、選んだ goal の領域を広げる (screens.md「領域」(C21))
+  document.querySelector(".panes").dataset.idle = String(!document.querySelector("#groups > section:not([hidden])"));
   // 画面を開いた時点で、列の先頭の card を開く (screens.md「情報の構造」(C17))
   if (ui.autoOpen) {
     ui.autoOpen = false;
@@ -1151,7 +1273,7 @@ function apply(s) {
   }
   // 選んだ goal が無いか読めなくなったら、概観の先頭の goal を選ぶ (同 (C15))
   if (!goals.has(ui.selected)) {
-    const top = document.getElementById("overview").firstElementChild;
+    const top = overviewItems()[0];
     selectGoal(top ? top.dataset.key : null, fetchIssuesAuto);
   }
 }
@@ -1217,7 +1339,7 @@ function makeCard(goal, q, isNew) {
     recBtn: hasRecommendation(q) ? h("button", {class: "secondary", type: "button"}, "推奨で答える") : null};
   c.update = function () { updateCard(c); };
   const quick = hasRecommendation(q) ? h("button", {class: "secondary", type: "button"}) : null;
-  const head = cardHead(c, goal + " / " + q.qid, [q.item ? extLink(q.item.cl, itemLabel(q.item)) : null, c.newLabel], q.question, q.at, quick);
+  const head = cardHead(c, rowId(q.qid), [q.item ? extLink(q.item.cl, itemLabel(q.item)) : null, c.newLabel], q.question, q.at, quick);
   c.bodyEl = h("div", {class: "cardbody"},
     h("p", {class: "meta"}, "問いを上げた作業: " + q.raised_by),
     md(q.question),
@@ -1336,15 +1458,15 @@ function makeRequestCard(goal, r, isNew) {
     ackBtn: h("button", {class: "secondary", type: "button"})};
   // 依頼だけが持つ要素 (応えの入力と、済んだ・応える)。知らせは持たない
   // quick は、畳んだ行に出す操作 (components.md「対応待ちの component」(C41))。開いた card の同じ操作を押す
-  const own = r.kind === "notice" ? {head: " / 人への知らせ / ", field: [], actions: [], quick: c.ackBtn}
-    : {head: " / 人への依頼 / ", field: [h("label", {for: id}, "応え"), ta], actions: [c.doneBtn, c.replyBtn], quick: c.doneBtn};
+  const own = r.kind === "notice" ? {head: "人への知らせ / ", field: [], actions: [], quick: c.ackBtn}
+    : {head: "人への依頼 / ", field: [h("label", {for: id}, "応え"), ta], actions: [c.doneBtn, c.replyBtn], quick: c.doneBtn};
   const from = r.from === "dialog" ? "対話用のセッション" + (r.session ? " " + r.session : "") : "goal を進めるセッション";
   c.quickOf = own.quick;
   c.isNotice = r.kind === "notice";
   c.spent = function () { return own.quick === c.ackBtn && c.acked; };  // 確かめた知らせには、残る操作が無い
   c.update = function () { updateRequestCard(c); };
   const quick = h("button", {class: "secondary", type: "button"});
-  const head = cardHead(c, goal + own.head + from, [c.newLabel, c.ackLabel], r.text, r.at, quick);
+  const head = cardHead(c, [rowId(r.ref), own.head + from], [c.newLabel, c.ackLabel], r.text, r.at, quick);
   c.bodyEl = h("div", {class: "cardbody"}, r.issue ? h("p", {class: "meta"}, "issue: " + r.issue) : null, md(r.text), c.status);
   c.footEl = h("div", {class: "cardfoot"}, own.field, c.err, h("div", {class: "actions"}, own.actions, c.ackBtn, c.closeBtn));
   c.el = h("article", {class: "card"}, head, c.bodyEl, c.footEl);
@@ -1433,13 +1555,18 @@ const WAIT_TEXT = {
 // WaitingItem: 状態から組み立てた待ちのうち merge と対話。行き先を読むだけで、答える操作を持たない
 // (合意と受け入れの待ちは DecisionCard で出す。components.md「対応待ちの component」(C10)・(C36))
 function renderWaits(waits) {
-  const rows = waits.filter(function (x) { return !DECISION[x.w.kind]; });
-  patch(document.getElementById("waits"), rows, function (list) {
+  const by = new Map();
+  for (const x of waits) {
+    if (DECISION[x.w.kind]) continue;
+    pendingGroup(x.goal);
+    by.set(x.goal, (by.get(x.goal) || []).concat([x]));
+  }
+  for (const [goal, g] of ui.groups) patch(g.waits, by.get(goal) || [], function (list) {
     return list.map(function (x) {
       const to = x.w.kind === "merge" ? [" ", extLink(x.w.to, x.w.to ? x.w.to.split("/").pop() : "?"), " (tracker を引いた時刻: " + x.w.at + ")"]
         : x.w.kind === "未達" ? " (" + x.w.what + " / 書いた時刻: " + x.w.at + ")"
         : x.w.to ? " (" + x.w.to + ")" : null;
-      return h("li", {}, h("span", {class: "badge st-warning"}, x.w.kind), " ", h("strong", {}, x.goal), ": ", WAIT_TEXT[x.w.kind] || x.w.kind, to);
+      return h("li", {}, h("span", {class: "badge st-warning"}, x.w.kind), " ", x.w.kind === "未達" ? rowId(x.w.to) : null, WAIT_TEXT[x.w.kind] || x.w.kind, to);
     });
   });
 }
@@ -1492,7 +1619,7 @@ function makeDecisionCard(g, d, isNew) {
     c.backBtn.addEventListener("click", function () { sendCommand(c, "差し戻し"); });
   }
   c.update = function () { updateDecisionCard(c); };
-  const head = cardHead(c, goal + " / " + spec.head, c.newLabel, spec.result(g, d), d.since, null);
+  const head = cardHead(c, spec.head, c.newLabel, spec.result(g, d), d.since, null);
   c.bodyEl = h("div", {class: "cardbody"}, c.body, c.status);
   c.footEl = h("div", {class: "cardfoot"}, c.actRow, c.confirmBox, back);
   c.el = h("article", {class: "card"}, head, c.bodyEl, c.footEl);
@@ -1553,7 +1680,6 @@ function fillDecisionBody(c, g, d) {
   if (patch(c.body, [d.kind, d.contract, g.result, g.evidence], function () { return decisionBody(g, d); })) c.basis = d.basis;
 }
 function renderDecisions(goals, freshKeys) {
-  const box = document.getElementById("decisions");
   const want = new Map();
   for (const g of goals) if (g.decision) want.set(waitKey(g.id, {kind: g.decision.kind}), g);
   // 待ちが無くなった card (状態が変わった・goal が読めなくなった) は消す (README の D5)。入力した文か focus があるか、
@@ -1570,19 +1696,17 @@ function renderDecisions(goals, freshKeys) {
     drop(c);
     ui.dcards.delete(k);
   }
-  let prev = null;
   for (const [k, g] of want) {
     let c = ui.dcards.get(k);
     if (!c) {
       c = makeDecisionCard(g, g.decision, freshKeys.has(k));
       ui.dcards.set(k, c);
-      box.insertBefore(c.el, prev ? prev.el.nextSibling : box.firstChild);
+      pendingGroup(g.id).decisions.append(c.el);
     }
     c.command = g.decision.command;
     c.lingering = false;
     fillDecisionBody(c, g, g.decision);
     updateDecisionCard(c);
-    prev = c;
   }
 }
 async function sendCommand(c, word) {
@@ -1614,7 +1738,6 @@ async function sendCommand(c, word) {
 }
 
 function renderCards(open, reqs, goals, freshKeys) {
-  const box = document.getElementById("cards");
   const openKeys = new Map(open.map(function (o) { return [key(o.goal, o.q.qid), o.q]; }));
   const reqKeys = new Map(reqs.map(function (x) { return [reqKey(x.goal, x.r.ref), x.r]; }));
   // 答えた問いが、答えを書いた後に答えの無い問いのまま決まらなかった当てはめを受けたら、card を出し直す
@@ -1659,7 +1782,7 @@ function renderCards(open, reqs, goals, freshKeys) {
     else if (q) c.elsewhere = null;
     updateCard(c);
   }
-  let prev = null;
+  const prev = new Map();  // goal ごとの、直前に置いた card
   for (const it of cardQueue(open, reqs)) {
     if (ui.written.has(it.k)) continue;
     let c = it.o ? ui.cards.get(it.k) : ui.rcards.get(it.k);
@@ -1673,9 +1796,10 @@ function renderCards(open, reqs, goals, freshKeys) {
         c = makeRequestCard(it.x.goal, it.x.r, freshKeys.has(it.k));
         ui.rcards.set(it.k, c);
       }
-      box.insertBefore(c.el, prev ? prev.el.nextSibling : box.firstChild);
+      const box = pendingGroup(c.goal).cards, p = prev.get(c.goal);
+      box.insertBefore(c.el, p ? p.el.nextSibling : box.firstChild);
     }
-    prev = c;
+    prev.set(c.goal, c);
   }
 }
 
@@ -1765,22 +1889,30 @@ async function sendBulk(mode) {
 }
 
 function renderOverview(goals, counts) {
-  const rank = function (g) { return ui.placement.get(g.id) === "active" ? 0 : 1; };
-  const rows = goals.slice().sort(function (a, b) { return rank(a) - rank(b); })
-    .map(function (g) { return [g.id, {state: g.state, n: counts.get(g.id) || 0}]; });
-  document.getElementById("overview-empty").hidden = rows.length > 0;
-  patchKeyed(document.getElementById("overview"), rows, function (id) {
-    const content = h("span", {class: "row"});
-    const a = h("a", {href: "#" + domId(id), onclick: function (e) { e.preventDefault(); selectGoal(id, fetchIssues); }}, content);
-    const li = h("li", {}, a);
-    li.rowPart = content;
-    li.linkPart = a;
-    return li;
-  }, function (li, v) {
-    patch(li.rowPart, [li.dataset.key, v], function (x) {
-      return [h("span", {}, x[0]), badge(x[1].state), h("span", {class: "count " + (x[1].n ? "some" : "zero")}, "対応待ち: " + x[1].n)];
+  const rows = overviewRows(goals, ui.placement, counts);
+  document.getElementById("overview-empty").hidden = goals.length > 0;
+  const done = document.getElementById("done-region");
+  // 終わった goal の群は畳んで出す。進んでいる goal が無ければ、画面を開いた時点で開く (screens.md「情報の構造」(C19)・(C20))
+  if (ui.foldDone && rows.done.length) { ui.foldDone = false; done.open = !rows.active.length; }
+  done.hidden = !rows.done.length;
+  document.getElementById("h-done").textContent = "終わった goal (" + rows.done.length + ")";
+  for (const [el, list] of [["overview", rows.active], ["overview-done", rows.done]]) {
+    patchKeyed(document.getElementById(el), list, function (id) {
+      const title = h("span", {class: "otitle"}), content = h("span", {class: "row"});
+      const a = h("a", {href: "#" + domId(id), onclick: function (e) { e.preventDefault(); selectGoal(id, fetchIssues); }}, title, content);
+      const li = h("li", {}, a);
+      li.titlePart = title;
+      li.rowPart = content;
+      li.linkPart = a;
+      return li;
+    }, function (li, v) {
+      li.titlePart.textContent = v.title;
+      patch(li.rowPart, [li.dataset.key, v], function (x) {
+        return [badge(x[1].state), x[1].n ? h("span", {class: "count some"}, "対応待ち: " + x[1].n) : null,
+          x[1].title === x[0] ? null : h("span", {class: "meta"}, x[0])];
+      });
     });
-  });
+  }
 }
 
 function makeSection(g) {
@@ -1938,16 +2070,15 @@ function fillIssueRow(li, i) {
   patch(li.refPart, [li.dataset.key, i && i.url], function (v) { return extLink(v[1], v[0]); });
   patch(li.statePart, i, function (x) {
     if (!x) return null;
-    if (x.error) return "引けない: " + x.error;
+    if (x.error) return "引けない";
     return [x.state, x.labels.length ? " [" + x.labels.join(", ") + "]" : ""];
   });
   patch(li.titlePart, i && i.title, function (t) { return t; });
   patch(li.clPart, i && !i.error ? i.closing_cls : undefined, function (cls) {
     if (cls === undefined) return null;
-    if (cls === null) return "CL: この tracker からは引けない";
     if (!cls.length) return "CL: なし";
     return ["CL: ", cls.map(function (c, n) {
-      return [n ? ", " : "", extLink(c.url, c.url ? c.url.split("/").pop() : "?"), " ", c.state || ("引けない: " + c.error)];
+      return [n ? ", " : "", extLink(c.url, c.url ? c.url.split("/").pop() : "?"), " ", c.state || "引けない"];
     })];
   });
 }
@@ -1957,10 +2088,15 @@ function paintIssues(s) {
   s.refreshBtn.disabled = s.fetching || !ui.connected;
   s.refreshBtn.setAttribute("aria-busy", String(s.fetching));
   const byRef = new Map((s.issueData || []).map(function (i) { return [i.ref, i]; }));
+  // 引けない理由は行に書かず、知らせの折りたたみに並べる (components.md「知らせと状態の component」(C6))
   const failed = (s.issueData || []).filter(function (i) { return i.error; }).length;
-  patch(s.issueAlerts, [s.fetchError, failed], function (v) {
-    const n = v[1];
-    return [v[0] ? alertBox("warning", "exclamation-triangle", "issue の状態を引き直せなかった: " + v[0]) : null, n ? alertBox("warning", "exclamation-triangle", "tracker から引けない issue がある (" + n + " 件)") : null];
+  const reasons = issueFailures(s.issueData);
+  patch(s.issueAlerts, [s.fetchError, failed, reasons], function (v) {
+    return [v[0] ? alertBox("warning", "exclamation-triangle", "issue の状態を引き直せなかった: " + v[0]) : null,
+      v[2].length ? alertBox("warning", "exclamation-triangle", [
+        v[1] ? "tracker から引けない issue がある (" + v[1] + " 件)。" : "tracker から引けない CL がある。", "続くときは、tracker の認証と network の設定を確かめる。",
+        h("details", {class: "fold"}, h("summary", {}, "引けない理由"),
+          h("ul", {class: "plain"}, v[2].map(function (r) { return h("li", {class: "pre"}, r[0] + ": " + r[1]); })))]) : null];
   });
   s.issueEmpty.hidden = s.refs.length > 0;
   patchKeyed(s.issueList, s.refs.map(function (ref) { return [ref, byRef.get(ref) || null]; }), function () {
@@ -1976,8 +2112,10 @@ function paintIssues(s) {
 
 function renderUnreadable(list) {
   document.getElementById("unreadable-region").hidden = !list.length;
+  document.getElementById("h-unreadable").textContent = "読めない記録 (" + list.length + ")";
   patch(document.getElementById("unreadable"), list, function (l) {
-    return l.map(function (u) { return h("li", {}, h("div", {}, u.path), h("div", {class: "meta pre"}, u.reason)); });
+    // 理由が path を含むときは、path を重ねて出さない (components.md「goal の進み具合の component」(C29))
+    return l.map(function (u) { return h("li", {}, u.reason.includes(u.path) ? null : h("div", {}, u.path), h("div", {class: "meta pre"}, u.reason)); });
   });
 }
 

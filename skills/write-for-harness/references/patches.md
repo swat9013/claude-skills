@@ -12,7 +12,7 @@
 | 統合 | 同じ概念を言い直している複数の項目を 1 つにまとめる | 対象 file の中。他 file にまたがる統合は報告だけにする |
 | 外出し | 一部の分岐でしか要らない内容を、本文から `references/` の file へ移し、本文には読む条件を書いた参照だけを残す。読まれる分岐でしか context に載らないので、毎ターンの load は増えない | 対象 skill の dir 配下の `references/` に**新しく作る** file だけ。既存の別 file への移動と、`references/` を持たない component (CLAUDE.md・rules・hook 注入文・agent 定義) での外出しは報告だけにする |
 | 分割 | 規律を、独立して呼べる skill として切り出す。切り出した skill の description が毎ターンの load になる代わりに、他の skill からも呼べる | 編集しない。報告に、切り出す範囲と、その skill の trigger 語を書く |
-| Computational 化 | 機械が判定でき例外の無い規範か、入力から出力が一意に決まる手順を、指示文から gate・hook・lint・script へ移す | 編集しない。報告に、移す対象と移し先を書く |
+| Computational 化 | 機械が判定でき例外の無い規範か、入力から出力が一意に決まる手順を、指示文から gate・hook・lint・script へ移す。skill の本文の行を検査へ移すときの置き場は [components/skill.md](components/skill.md)「本文の行の種類」が決める | 編集しない。報告に、移す対象と移し先を書く |
 
 報告だけにしたパッチは編集せず、案として呼び出し元へ報告する。宣言された変更そのものが報告だけのパッチに当たったときの返し方は、SKILL.md 手順 5 の「反映を終えられなかったとき」に従う。
 
@@ -27,9 +27,11 @@
 - 前後の行を、行の種類 ([components/skill.md](components/skill.md)「本文の行の種類」) つきで並べた対応表
 - 前後の記号の差。`write-for-harness` の `scripts/check-instruction-text.py diff <前> <後>` の出力をそのまま使う。記号の種類は script が決め、出力は合否に使わない
 
-前にあって後に無い行は書き直しに含めず、削除の候補として別に挙げる。
+前にあって後に無い行は書き直しに含めず、削除の候補として別に挙げる。例外は、人が skill を名指して本文の見直しを頼み、ゼロから書き直すと決めたとき。このときは書き直した版の全体を 1 件の候補にする。対応表には前にあって後に無い行ごとに行き先 (検査へ移す・消す) を添え、人は対応表と差分を読み、行き先と版を採るかを 1 回で決める。検査へ移す行を本文から消してよい時は [components/skill.md](components/skill.md)「本文の行の種類」が決める。
 
 ## 診断表
+
+skill の本文の行は、診断表より先に [components/skill.md](components/skill.md)「本文の行の種類」の残す条件で行き先 (検査へ移す・消す・残す) を決める。診断表では、行き先に当たるパッチ (検査へ移すなら、移し先も同節が決める Computational 化、消すなら削除) を選ぶ。
 
 | 行の分類 | パッチ |
 |---|---|
@@ -41,7 +43,7 @@
 | <a id="diag-fact-every-branch"></a>事実で、どの分岐でも要る | 残す |
 | <a id="diag-fact-some-branches"></a>事実で、一部の分岐でしか要らない | 外出し (`references/` へ) |
 | <a id="diag-fact-from-environment"></a>事実で、環境を見れば分かる | 削除。環境から引かせる |
-| <a id="diag-no-op"></a>既定どおりの行 (no-op) | 削除。「この行が無いと、文面の基準モデルは誤るか」を読んで判定し、誤らないとみた行だけ |
+| <a id="diag-no-op"></a>既定どおりの行 (no-op) | 削除。「この行が無いと、対象モデル (決め方は [models.md](models.md)「文面の基準モデル」節の「対象モデルの決め方」) は誤るか」を読み、誤ると示せない行を no-op とする |
 | <a id="diag-untyped-line"></a>skill の本文で、行の種類 ([components/skill.md](components/skill.md)「本文の行の種類」) のどれにも当たらない | 削除。同じ概念の言い直しなら統合、一部の分岐で要る内容なら外出し |
 | <a id="diag-computational"></a>機械が判定でき例外の無い規範、または入力から出力が一意に決まる手順 | Computational 化。報告だけにする |
 | <a id="diag-independent-discipline"></a>独立した trigger 語を持つ規律、またはほかの skill からも要る規律 | 分割。報告だけにする |

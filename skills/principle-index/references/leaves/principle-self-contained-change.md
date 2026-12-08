@@ -7,7 +7,8 @@ description: 差分を PR / commit に切り分けるとき、レビューへ出
 
 変更単位 (CL = changelist) はレビューへ出す 1 単位で、通常は 1 PR に当たる。
 
-- **1 CL = 自己完結した 1 変更**。1 つの機能追加か 1 つのバグ修正に対応させ、それに付随するテストは同じ CL に含める。小さいほどレビューが速く徹底し、rollback も容易になる。サイズの目安は ~100 行で、1000 行を超えたらほぼ確実に大きすぎる (削除・生成物は行数が大きくてよい)
+- **1 CL = 自己完結した 1 変更**。1 つの機能追加か 1 つのバグ修正に対応させ、それに付随するテストは同じ CL に含める。小さいほどレビューが速く徹底し、rollback も容易になる
+- **CL の大きさは、人が読んで判断する箇所の多さで測り、差分の行数では測らない**。型検査・テスト・残存 0 件の検索・道具の再実行で正しさを確かめ切れる差分は、行数が多くても判断する箇所を増やさない。生成物・道具で行った rename・参照が残らないと確かめた削除がこれに当たる (`principle-change-cost-by-verification-and-reach`)。判断する箇所が少ない変更を行数で分けると、同じ判断の文脈が複数の CL に割れる
 - **分割軸は、切った各 CL が単独でレビューでき単独で ship できるものを選ぶ**: ファイル / component 単位、水平層 (API 層・永続層など層ごと)、垂直機能 (1 機能を縦に薄く)
 - **振る舞いを変えない変更 (整形・rename・構造の変更) と振る舞いを変える変更は別の CL にする**。混ぜるとレビュアーが本質的な変更を切り分けられない
 - **既存コードのテスト基盤の改善は、それを使う機能の CL より先に出す**。先に挙動の保証が厚くなっていると、機能の CL のレビューで保証が効く。付随テスト (前掲どおり機能の CL に含める) との判断軸は、その CL の主眼が「既存の挙動保証を厚くすること」か「新しい挙動を足すこと」か
@@ -15,4 +16,4 @@ description: 差分を PR / commit に切り分けるとき、レビューへ出
 - **1 課題を 1 branch で進める実行形態では、順序に依存する CL の分割 (先に refactor / テスト基盤、後に振る舞いの変更) を同じ branch の中の commit の粒度に縮めてよい**
 - **計画した移行 (定義は `principle-short-lived-integration`) の branch の中では、途中の状態が単独で ship できなくてよい**。主幹へ入れる条件は同 leaf に従う。計画の無い変更は、上の分割軸 (単独でレビューでき単独で ship できる) のままにする
 
-出典: Google Engineering Practices「Small CLs」(<https://google.github.io/eng-practices/review/developer/small-cls.html>, Google LLC, CC-BY 3.0 — <https://creativecommons.org/licenses/by/3.0/>) を日本語で要約・再編し、付随テストの扱いと 1 branch での縮約を加えた。
+出典: Google Engineering Practices「Small CLs」(<https://google.github.io/eng-practices/review/developer/small-cls.html>, Google LLC, CC-BY 3.0 — <https://creativecommons.org/licenses/by/3.0/>) を日本語で要約・再編した。付随テストの扱い・1 branch での縮約を加え、行数によるサイズの目安を、人が判断する箇所の多さで測る項に替えた。

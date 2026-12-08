@@ -49,10 +49,15 @@ write-for-harness の俯瞰 (構造) reviewer として dispatch されたとき
 | 軸 | high | medium | low |
 |---|---|---|---|
 | **impact** (提案が生む効果) | 誤動作・分母の取り違え・二重管理 drift を構造的に断つ | 重複ロード・保守コストが目に見えて減る | 整理としては正しいが挙動は変わらない |
-| **migration_cost** (移行の費用) | 多数ファイルの変更 + 参照更新 + 利用者の起動経路が変わる | 数ファイルの変更と参照更新で閉じる | 1〜2 ファイルの移動・追記で閉じ、外部参照が壊れない |
+| **migration_cost** (移行の費用) | 狙った変化の外で振る舞いが変わるか、利用者に見える起動名・配置が変わる | 狙った振る舞いの変化か追随の一部を、人が読んで確かめる | 振る舞いも利用者に見える起動名・配置も変えず、追随の漏れを gate と検索で確かめ切れる |
 
 - **impact** は、その構造変更が防ぐ誤動作・削る重複・下げる保守コストの大きさで測る
-- **migration_cost** は、変更ファイル数・追随が必要な参照 (link / permission entry / gate / 索引) の数・利用者に見える変化 (起動名・配置) で測る
+- **migration_cost** は、次の 3 つで測る
+  - 振る舞いを変えるか。提案が impact に挙げた効果を生むための変化 (狙った変化) は、人が読んで確かめる分を数える。その外へ及ぶ変化は high にする
+  - 追随が必要な参照 (link / permission entry / gate / 索引) の漏れを、gate と検索で確かめ切れるか
+  - 利用者に見える起動名・配置が変わるか。利用者が実在するときだけ数える
+- 変更する file の数と参照の数は数えない。取り消せるかも数えない — harness の構造の変更は version control で戻せる
+- 3 つの当て方に迷ったら、原則 leaf `principle-change-cost-by-verification-and-reach` (`../../principle-index/references/leaves/principle-change-cost-by-verification-and-reach.md`) を Read する
 - 採否の目安: impact が migration_cost を上回る提案が採用候補。構造 reviewer を起動した側では、返ってきた提案ごとに `../scripts/classify-review-reply.py` が当てる
 
 ## 参照

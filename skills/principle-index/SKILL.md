@@ -21,6 +21,7 @@ leaf は本 file と同じディレクトリの `references/leaves/<name>.md` �
 - **principle-balance-coupling** — モジュール / サービス境界の結合を評価するとき、境界を分割するか統合するか判断するときに適用する。integration strength / distance / volatility の 3 次元。
 - **principle-blast-radius** — AI エージェントや自動実行に与える許可と禁止 (permission・sandbox・資格情報の権限) を設計するとき、拒否が頻発する制御を見直すときに適用する。禁止は副作用の有無で切り、権限範囲と隔離で被害の及ぶ範囲を限る。
 - **principle-build-vs-buy** — 自前実装と既製品が拮抗したとき、言語・フレームワーク・ライブラリを選定するとき、既製品を fork して維持するか・確立した仕組みを自前へ置き換えるか決めるときに適用する。既製品を既定に置き、選定軸をテスト容易性・可読性・構築の簡単さと上流への追従コストで切る。
+- **principle-change-cost-by-verification-and-reach** — 変更の費用を見積もるとき、費用を理由に案を退ける・変更の範囲を縮める・修正を後回しにするとき、rename や一括置換のように編集量の多い変更をためらうときに適用する。変更の費用は編集量 (行数・file 数・参照の数) では測らず、振る舞いを変えるか・正しさを機械で確かめ切れるか・誤ったとき取り消せるか利用者へ届くかの 3 軸で測る。
 - **principle-collective-ownership** — コードの所有範囲・レビューの目的を決めるときに適用する。特定個人しか触れないコードを作らず、レビューは設計改善と知識共有の場にする。
 - **principle-competing-prototypes** — 同じ codebase に前例の無い UI の操作やアーキテクチャの判断を下すときに適用する。競合する試作を 2〜3 個作り、並べて比べてから決める。
 - **principle-context-budget** — 大きな出力・長いファイル・委譲や参照の設計で context を消費するときに適用する。context は再生しない有限資源として配分する。
