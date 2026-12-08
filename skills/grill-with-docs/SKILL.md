@@ -18,6 +18,19 @@ Skill tool で `swat-skills:grilling` と `swat-skills:domain-modeling` を呼�
 
 推奨を決めた leaf があれば、その leaf の名前と当てた規則を推奨に 1 句で添える。user が推奨の根拠をその場で確かめられ、推奨を覆したときに節「決まった判断を規範へ codify する」がどの規範と食い違う判断かを特定できる。leaf が答えを決める設問も、user に問う設問として出す — leaf は他の project とも共有する一般則で、この project が別の決め方を選ぶことがある。対象 repo の規範が leaf と違う決め方をしていれば、repo の規範で推奨を決め、推奨には leaf の名前と repo の規範の path と見出しを添える — 両方を添えると、一般則と違う決め方で推奨していることを user がその場で確かめられる。添える leaf は、この対話で Read したものに限る — 索引の 1 行だけで名前を添えると、leaf が決めていない規則を推奨の根拠として示すことになる。
 
+## 動かして確かめられる枝は試作してから問う
+
+user に問う枝のうち、動かせば答えの材料が出る枝 (状態の遷移・ロジック・画面の見え方など) は、設問に出す前に試作する。試作は Skill tool で `swat-skills:prototype` を起動して行い、結果を設問に添える。試作の結果だけで user に問う枝を閉じず、結果を添えた設問で user の決定を待つ。
+
+本節は、prototype の次の規則より優先する。
+
+- 試作のコードを、使う先の module や画面の隣に置く規則 (`Locate the prototype code close to`)
+- 終えたら、確かめた判断を本体のコードへ取り込み、試作を branch に残して issue から指す規則 (`Capture it when done`)
+- prototype が Read させる `LOGIC.md` の、確かめたロジックを本体の module へ移す規則 (`lifts into the real module`)
+- 同じく `UI.md` の、勝った案を本体のコードへ取り込み、残りを branch へ移す規則 (`Fold the winner into the real code`)
+
+試作は対象 repo の外の一時ディレクトリに作り、user がその設問に答えたら消す — 答える前に消すと、user が試作を動かして確かめられない。repo の中でしか動かない試作 (既存の画面に足す route など) は repo に置いて commit せず、同じく user が答えたら消す。repo に残すと、未 commit の試作が、決定を書き残す変更の差分に混ざる。決まった判断の書き込み先は、節「決まった判断を規範へ codify する」と節「issue を深掘りする」に従う。
+
 ## 層を行き来する
 
 問題への対処か、構造・前提を変える決定 (新しい領域・構成の階層・置き場・状態の追加を含む) を問う設問では、最初のそうした設問を立てる前に原則 leaf `${CLAUDE_SKILL_DIR}/../principle-index/references/leaves/principle-root-cause-and-hierarchy-of-controls.md` を Read し、問い詰める対象が iceberg model のどの層にあるかを見て、層を行き来する。層の定義と、どこまで降りるか (直す層の既定) は同 leaf に従う。

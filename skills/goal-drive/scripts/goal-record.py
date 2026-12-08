@@ -14,11 +14,18 @@ goal の状態の行 (契約・状態・issue・証拠・起きたこと) は `d
 どの言葉かを header の `command` に、画面に出した記録の版を header の `basis` に持つ) は reply の message にする。本文は文面だけで、goal が要る欄
 (依頼の宛先の名前・問いの番号) は message の header に置く。知らせが応える依頼の行は、header ではなく message の応える先
 (logbook の `reply_to`) に置く。
+dashboard が書く direct message (人が画面で goal を進めるセッションに送った自由な文) は、header の `direct_message` を真にした request で、
+応える先を持たない。goal を進めるセッションの返事は、その direct message に応える reply の行にする。goal を進めるセッションの session の id は
+`driver_rows` に書き、最後に書いた id を今の id として読む。
 問いは、goal を進めるセッションが dashboard に宛てて書く request で、問いの番号 `qid`・選択肢と推奨・問いを上げた作業を header に持つ。
 問い直しの行は、問い 1 つへの dashboard の答えから答えが決まらなかったときに書く、同じ問いの番号を持つ新しい request で、
-決まらなかった理由を本文に、決まらなかった答えの行を header の `unresolved` に持つ。問いの今の行は、問い直しの行があれば最後の
+人の文への返事を本文に、決まらなかった答えの行を header の `unresolved` に持つ。問いの今の行は、問い直しの行があれば最後の
 問い直しの行、無ければ問いの行。問い 1 つへの答え (dashboard の答え・人の答えを運ぶ知らせ・session で受けた答え) と、選択肢を持つ
-答えの当てはめは、問いの今の行に応える行にする。行は `<書き手>:<行の番号>` で指す (`driver:3` など)。
+答えの当てはめは、問いの今の行に応える行にする。人に宛てた依頼も、dashboard の人の応えから扱いが決まらなければ問い直しの行
+(人の文への返事を本文に、決まらなかった応えの行を header の `unresolved` に、元の依頼が指す issue を `issue` に持つ request) を持ち、
+依頼の今の行 (最後の問い直しの行か、無ければ依頼の行) に応える行と取り消しの行を書く。問いと依頼の thread (最初の行より後の、人の
+答えか応えの行と問い直しの行を書かれた順に並べた列) は、記録に持たず、応える先と header から読むたびに組み立てる。
+行は `<書き手>:<行の番号>` で指す (`driver:3` など)。
 どの行も追記だけで、書き換えも消しもしない。今の状態 (goal の状態・goal が引く issue・答えの無い判断待ち) は行から組み立てる。
 
 `<db>` は記録の file の path。記録の形の版 (`meta` の `version`) が VERSION と違う file は、どの subcommand も読まない。
@@ -27,9 +34,11 @@ goal を進めるセッション (`driver`):
 
 - `driver create <db> --issue-repo <置き場> --cl-repo <置き場> --tracker <gh|glab|other>`: 記録を作る (状態は 合意前)。file が既にあれば exit 1
 - `driver contract <db> --file <JSON>`: goal 契約の案 (`result`・`acceptance`・`invariants`・`out_of_scope` の 4 欄) を書く。合意前の間だけ
-- `driver state <db> <状態> [--words-file <file>] [--reason <文>]`: goal の状態を進める。人が決める遷移 (合意・受け入れ・
+- `driver state <db> <状態> [--words-file <file> | --from-dm dashboard:<行の番号>] [--reason <文>]`: goal の状態を進める。人が決める遷移 (合意・受け入れ・
   差し戻し・取り下げ) は `--words-file` に人の言葉を逐語で渡し、差し戻しは `--reason` も渡す。遷移は TRANSITIONS の表に従う。
-  人の言葉を渡したのに今の状態がその遷移の元の状態に無ければ、状態を変えず、当てなかったことと理由を起きたことに書いて exit 1
+  人の言葉を渡したのに今の状態がその遷移の元の状態に無ければ、状態を変えず、当てなかったことと理由を起きたことに書いて exit 1。
+  取り下げの言葉が direct message で届いたときは `--words-file` に代えて `--from-dm` を渡す (`session-reply` と同じ。状態の行に
+  `from_direct_message` を持つ)。取り下げでない遷移に `--from-dm` を渡すと exit 1 (合意・受け入れ・差し戻しは dashboard の操作で送る)
 - `driver apply-command <db> dashboard:<行の番号>`: dashboard が書いた Command Message (合意・受け入れ・差し戻し) を読み、書かれた後に
   goal の状態も goal 契約の案も証拠も書き換わっていなければ、本文を人の言葉 (差し戻しなら理由も) として状態を進め、書き換わっていれば
   当てなかったことと理由を起きたことに書く。どちらも同じ transaction で、その行に acknowledgement を書く。stdout に、当てたか
@@ -41,16 +50,28 @@ goal を進めるセッション (`driver`):
 - `driver request <db> --to <対話セッションの名前> --file <依頼文の file>`: 対話用のセッションへの依頼の行を書き、行の番号を出す
 - `driver human-request <db> [--issue <置き場>#<N>] --file <依頼文の file>`: 人に宛てた依頼の行 (人手でしか進まない作業) を書き、行の番号を出す。
   受け手は dashboard で、人が画面で確かめたと操作したときに acknowledgement が、応えたときに応える行 (このセッションに宛てた返答) が付く。
-  `--issue` は依頼が指す issue で、同じ issue への依頼に応える行の無いものがあれば、書かずに exit 1。goal が受け入れ済みか取り下げなら、
-  dashboard は終わった goal の対応待ちを出さず依頼が人に届かないので、書かずに exit 1 (人には `herdr notification show` で知らせる)
+  `--issue` は依頼が指す issue で、同じ issue への依頼に応える行の無いもの (今の行に応える行も取り消しも無い依頼) があれば、書かずに exit 1。
+  goal が受け入れ済みか取り下げなら、dashboard は終わった goal の対応待ちを出さず依頼が人に届かないので、書かずに exit 1
+  (人には `herdr notification show` で知らせる)
+- `driver human-request-reply <db> dashboard:<行の番号> --reply-file <file>`: dashboard の人の応えの行から人に宛てた依頼の扱いが決まらない
+  とき、人の文への返事の file (空は exit 1) を本文にした問い直しの行をその依頼に書き、行の番号を出す。header に、決まらなかった応えの行
+  (`unresolved`) と、元の依頼が issue を指せば同じ `issue` を持つ。問い直しの行が依頼の今の行になり、依頼は応える行の無い依頼に戻る
+  (dashboard の対応待ちに戻る)。元の行が依頼の今の行に応えた dashboard の人の応えでなければ exit 1。同じ元の問い直しの行が既にあれば、
+  同じ返事なら書かずにその行の番号を出し (goal が終わった後でも)、違う返事なら exit 1。新しい行を書くときに goal が受け入れ済みか
+  取り下げなら exit 1
 - `driver evidence <db> --file <JSON>`: 受け入れ条件の証拠 (`condition`・`target`・`checked_at`・`fact`) を書く
 - `driver event <db> --text <文>`: 起きたことを追記する
+- `driver session-id <db> --id <session の id>`: goal を進める session の id を書く。記録が持つのは最後に書いた 1 つで、前の id と置き換わる
+  (dashboard がその session の transcript を読む)。英数字・`-`・`_` でない id は exit 1
+- `driver dm-reply <db> dashboard:<行の番号> --reply-file <file>`: direct message への返事の file (空は exit 1) を本文にした応える行を、その
+  direct message に書き、行の番号を出す。応える行は 1 つの direct message に 1 つまでで、既にあるか、行が direct message でなければ exit 1
 - `driver open-human-requests <db>`: 人に宛てた依頼と人に宛てた知らせのうち、dashboard が対応待ちに出しているものを JSON の配列で出す
-  (`ref`・`issue`・`at`・人が確かめたか `acknowledged`)。goal が受け入れ済みか取り下げなら、dashboard は終わった goal の対応待ちを
+  (今の行 `ref`・最初の行 `first`・`issue`・`at`・人が今の行を確かめたか `acknowledged`)。goal が受け入れ済みか取り下げなら、dashboard は終わった goal の対応待ちを
   出さないので、空の配列を出す
 - `driver unread <db>`: goal を進めるセッションに宛てた行 (dashboard の答えと、対話用のセッションの知らせと、人に宛てた依頼への
   人の応えと、Command Message) のうち、acknowledgement の無いものを JSON の配列で出す。人の応えは `qid` も `qids` も持たず、`reply_to` に
-  応える先の依頼 (`driver:<行の番号>`) を持つ。Command Message は `command` (`合意`・`受け入れ`・`差し戻し`) を持ち、`kind` が `command`
+  応える先の依頼の今の行 (`driver:<行の番号>`) を持つ。Command Message は `command` (`合意`・`受け入れ`・`差し戻し`) を持ち、`kind` が `command`。
+  direct message は `kind` が `direct_message` で、`reply_to` を持たない
 - `driver open-requests <db>`: 対話用のセッションへの依頼の行のうち、応える行 (知らせ) の無いものを、acknowledgement の有無に
   よらず JSON の配列で出す
 - `driver close-request <db> <依頼の行の番号>`: 対話用のセッションが知らせの行を書けず、人が知らせの全文を goal を進めるセッションに
@@ -65,22 +86,25 @@ goal を進めるセッション (`driver`):
   `settled` に問いの番号) を書く。並べた問いに答えの無い問いがあれば exit 1。依頼の行は問いの番号を持たないので、script が確かめるのは
   並べた問いだけで、並べた問いが依頼の挙げた問いのすべてかは呼ぶ側が保証する
 - `driver session-reply <db> --request <依頼の行の番号> --words-file <file>`: 人が goal を進めるセッションで言った、人に宛てた依頼への応えを、
-  人の言葉の逐語で、その依頼に応える行として書き、行の番号を出す (dashboard を起こせないときと、人がセッションで応えたとき)。
-  応える行が既にあれば exit 1
+  人の言葉の逐語で、その依頼の今の行に応える行として書き、行の番号を出す (dashboard を起こせないときと、人がセッションで応えたとき)。
+  `--request` は依頼の最初の行か問い直しの行の番号。今の行に応える行か取り消しが既にあれば exit 1。人の応えが direct message で届いたときは
+  `--words-file` に代えて `--from-dm dashboard:<行の番号>` を渡す。script がその direct message の文を逐語で本文にし、行の header の
+  `from_direct_message` にその direct message を持たせる。direct message でない行と、言葉を既に写したか acknowledgement の付いた direct message は exit 1
 - `driver session-answer <db> --question Q<n>... --words-file <file>`: 人が goal を進めるセッションで言った判断待ちへの答えを、
   人の言葉の逐語で書き、行の番号を出す (session で受けた答え)。`--question` には、その言葉が答える問いの番号をすべて並べる。
   問い 1 つなら問いの今の行に応える行に、2 つ以上を並べた行は、問いごとに分けず応える先も持たない一括の答えになる。goal を進める
-  セッションが自分で書いて読んだ行なので、同じ transaction で acknowledgement も書く (`unread` と `wait` に出さない)
-- `driver reading <db> <dashboard|driver>:<行の番号> --question Q<n> (--option <n> | --unresolved) [--reason-file <file>]`: 一括の答えの行 (dashboard が
+  セッションが自分で書いて読んだ行なので、同じ transaction で acknowledgement も書く (`unread` と `wait` に出さない)。答えが direct message で
+  届いたときは `--words-file` に代えて `--from-dm dashboard:<行の番号>` を渡す (`session-reply` と同じ)
+- `driver reading <db> <dashboard|driver>:<行の番号> --question Q<n> (--option <n> | --unresolved) [--reply-file <file>]`: 一括の答えの行 (dashboard が
   「まとめて答える」で書いた行か、問いの番号を 2 つ以上持つ session で受けた答え) を問い 1 つに当てた読み (答えの当てはめ) を書き、行の番号を出す。
   `--option` は問いの選択肢の何番目 (1 から) かで、行には選択肢の文を逐語で写し、問いの今の行に応える行にする。選択肢が 1 つに
   決まらなければ `--unresolved` にし、元の一括の答えの行に応える行にする (問いは答えの無い問いのまま)。その問いだけへの人の答え
   (問いの今の行に応えた dashboard の答えの行・知らせ・session で受けた答え) がある問いと、元の行が番号を持たない問いには書かずに
-  exit 1。一括の答えの行に `--reason-file` を付けると exit 1。
+  exit 1。一括の答えの行に `--reply-file` を付けると exit 1。
   元が問い 1 つへの dashboard の答えの行 (問いの今の行に応えた行) なら、その行から答えが決まらなかったときの問い直しの行だけを書く:
-  `--unresolved` と、決まらなかった理由の文の file `--reason-file` (空は exit 1) が要り、`--option` は exit 1。問い直しの行が問いの
+  `--unresolved` と、人の文への返事の file `--reply-file` (空は exit 1) が要り、`--option` は exit 1。問い直しの行が問いの
   今の行になるので、それより前の行に応えた答えと当てはめは問いへの答えに数えず、問いは答えの無い問いに戻る。知らせと session で
-  受けた答えは元にしない。問いの今の行に、読んでいない人の答え (acknowledgement の無い行) がほかにあれば exit 1。同じ元と問いの読みが既にあれば、同じ読み (選択肢と理由) なら書かずにその行の番号を出し、違う読みなら exit 1
+  受けた答えは元にしない。問いの今の行に、読んでいない人の答え (acknowledgement の無い行) がほかにあれば exit 1。同じ元と問いの読みが既にあれば、同じ読み (選択肢と返事) なら書かずにその行の番号を出し、違う読みなら exit 1
 - `driver relay <db> <dashboard|dialog|driver>:<行の番号> --out <file> --question-out <file> [--ack]`: 問い 1 つへの人の答え
   (dashboard の答えの行・知らせ・session で受けた答え) か、選択肢を持つ答えの当てはめの本文 (当てはめなら選択肢の文) を、`--out` の
   file へ逐語で写し、答えた問いの選択肢と推奨を `--question-out` の file へ JSON (`options` と `recommendation` は記録にある問いの
@@ -93,9 +117,9 @@ goal を進めるセッション (`driver`):
   goal を進めるセッションが自分で書いた行 (session で受けた答え・答えの当てはめ) と、acknowledgement の付いた行に `--ack` を付けると、写さずに exit 1
 - `driver cancel <db> (--question Q<n> | --request <依頼の行の番号>) --reason-file <file>`: 待つ理由の無くなった問いか、人に宛てた依頼を 1 つ
   取り消し、行の番号を出す。問いは答えの無い問いから、依頼は dashboard の対応待ちから外れる。取り消したことと理由を起きたことにも残す。
-  理由の文が空・対象が無い・答えか応える行が既に付いている・既に取り消しているなら exit 1。どちらも logbook の取り消しの行 (宛先は dashboard) に書き、問いは問いの今の行を取り消す
+  理由の文が空・対象が無い・答えか応える行が既に付いている・既に取り消しているなら exit 1。どちらも logbook の取り消しの行 (宛先は dashboard) に書き、問いは問いの今の行を、依頼は依頼の今の行を取り消す (`--request` は依頼の最初の行か問い直しの行の番号)
 - `driver ack <db> <dashboard|dialog>:<行の番号>...`: 読んだ行に acknowledgement を書く。宛てた行でない・既に付いている行と、
-  Command Message (`driver apply-command` で扱う) は exit 1
+  Command Message (`driver apply-command` で扱う) と、応える行の無い direct message (`driver dm-reply` で返事を書いてから ack する) は exit 1
 - `driver wait <db> [--held <dashboard|dialog>:<行の番号>...] [--interval <秒>]`: goal を進めるセッションに宛てた行のうち、
   acknowledgement が無く `--held` に無いものが 1 つでもあれば、それを 1 行ずつ出して exit 0 で終わる。無い間は何も出さずに待つ
   (起動した時点で既にある行でも終わるので、待っていない間に書かれた行を落とさない)。`--held` は、読んだが扱い終えずに
@@ -105,8 +129,11 @@ goal を進めるセッション (`driver`):
 - `driver show <db> [--question Q<n>]`: 行から組み立てた記録の全体を JSON で出す。`--question` を付けると、その問い 1 件
   (問い・選択肢と推奨・問いを上げた作業・問いの行の番号 `rows` (最後が今の行)・問い 1 つへの人の答え `answers`・問い直しの行より前の
   行に応えたので数えない人の答え `set_aside`・その問いを含む一括の答え `bulk`・システムの読み `readings` (`kind` は、一括の答えの行を
-  元にした答えの当てはめが `bulk`、問い直しの行が `answer-unresolved`。問い直しの行は決まらなかった理由の文を `reason` に、選択肢を
-  持つ当てはめは応えた問いの行の番号を `on` に持つ)・答えの無い問いか `open`) だけを出す。
+  元にした答えの当てはめが `bulk`、問い直しの行が `reply`。問い直しの行は人の文への返事を `reply` に、選択肢を
+  持つ当てはめは応えた問いの行の番号を `on` に持つ)・問いの行より後の人の答えの行と問い直しの行を書かれた順に並べた `thread` (行ごとに
+  `kind` (`human` か `reply`)・`from`・`ref`・`at`・`text`)・答えの無い問いか `open`) だけを出す。人に宛てた依頼 (`human_requests`) は
+  依頼ごとに 1 件で、今の行 `ref`・最初の行 `first`・今の行に応える行 `response`・同じ形の `thread`・今の行が応える行の無い問い直しの行か
+  `replied` を持つ。
   無い問いは exit 1
 - `driver list <置き場の root>`: root の下の database file (`.db`) の記録を 1 件 1 行の JSON で出す (`path`・`state`、読めない file は
   `unreadable` に理由)
@@ -142,19 +169,23 @@ invariant:
 9. 一括の答えは問いごとに分けず、応える先を持たない 1 行で持ち、それだけでは問いを答えの無い問いから外さない。答えの無い問いは、
    問いの今の行に、応える行も取り消しの行も無い問い。答えの当てはめは人の答えの行と別の行にし、選択肢の文は問いの選択肢の逐語に
    する。問い 1 つへの人の答えがある問いには、一括の答えの当てはめを書かない。問い直しの行は、問いの今の行に応えた dashboard の
-   答えの行だけを元にし、理由の文を持つ。問い直しの行より前の行に応えた答えと当てはめは、問いへの答えに数えない
+   答えの行だけを元にし、人の文への返事を持つ。問い直しの行より前の行に応えた答えと当てはめは、問いへの答えに数えない
    (数えない答えは問いを上げた作業へ写さない)
 10. 人に宛てた依頼と知らせの acknowledgement と、依頼に応える行は、dashboard の書き込み先に、人が画面で操作したときにだけ書く。
     例外は、人が goal を進めるセッションで言った応えで、そのセッションが人の言葉の逐語で自分の書き込み先に応える行を書く
-    (`driver session-reply`)。応える行は、どちらの書き手のものも合わせて依頼 1 つに 1 つまで。dashboard は、応える行を書くときに
-    acknowledgement が無ければ一緒に書く。知らせには応える行を書かない。対話用のセッションへの依頼を読む操作は、人に宛てた依頼を受け取らない
+    (`driver session-reply`)。応える行は、どちらの書き手のものも合わせて依頼の今の行 1 つに 1 つまで。dashboard は、応える行を書くときに
+    acknowledgement が無ければ一緒に書く。知らせには応える行を書かない。対話用のセッションへの依頼を読む操作は、人に宛てた依頼を受け取らない。
+    依頼の問い直しの行は、依頼の今の行に応えた dashboard の人の応えだけを元にし、人の文への返事を持ち、依頼を 1 件のまま今の行を替える
+    (人に宛てた依頼の数に、問い直しの行を別に数えない)
 11. Command Message は、dashboard が、今の状態がその言葉の指す遷移の元の状態にあり (合意は goal 契約の案があるときだけ)、画面に出した後に状態も契約の案も証拠も書き換わって
     いず、その goal に acknowledgement の無い Command Message が無いときにだけ書く。本文は、合意と受け入れでは決まった文、差し戻しでは
     人が入力した文 (空なら書かない) にする。goal を進めるセッションは、書かれた後に状態も契約の案も証拠も書き換わっていない Command Message
     だけを当て、当てるか当てなかったことを残すのと同じ transaction で acknowledgement を書く
-12. 取り消しは、goal を進めるセッションだけが、答えの無い問いか応える行の無い人に宛てた依頼の 1 つに、理由の文を添えて 1 回だけ書く。
+12. 取り消しは、goal を進めるセッションだけが、答えの無い問いか応える行の無い人に宛てた依頼の 1 つの今の行に、理由の文を添えて 1 回だけ書く。
     取り消した問いは答えの無い問いから、取り消した依頼は dashboard の対応待ちから外れる。取り消した問いには、問い 1 つへの dashboard の
     答えと答えの当てはめを、取り消した依頼には応える行を書かない。一括の答えの行は取り消した問いの番号を持てるが、その問いには当てない。持つ問いがどれも取り消されていれば、行を書かない
+13. direct message は、dashboard が進んでいる goal にだけ、応える先を持たない依頼として書く。goal を進めるセッションは、1 つの direct message に
+    応える行を 1 つまで書き、acknowledgement は応える行を書いた後にだけ書く
 """
 
 from __future__ import annotations
@@ -168,6 +199,7 @@ import sqlite3
 import sys
 import time
 from pathlib import Path
+from typing import Literal, NamedTuple
 
 HERE = Path(__file__).resolve().parent
 
@@ -228,9 +260,14 @@ ISSUE_REF_RE = re.compile(r"[^\s#]+#[0-9]+")
 QUESTION_ID_RE = re.compile(r"Q([0-9]+)")
 # 問いの行の header に置く鍵 (本文は問いの文。問いの番号 qid と、任意の item も header に置く)
 QUESTION_HEADER_KEYS = ("options", "recommendation", "raised_by")
-# この script の出力での、システムの読みの種類: 一括の答えの行を問い 1 つに当てた答えの当てはめ / 問い 1 つへの答えから決まらず書いた問い直しの行
+# この script の出力での、システムの読みの種類: 一括の答えの行を問い 1 つに当てた答えの当てはめ / 問い 1 つへの答えから決まらず書いた問い直しの行 (人の文への返事)
 READING_BULK = "bulk"
-READING_ANSWER_UNRESOLVED = "answer-unresolved"
+READING_REPLY = "reply"
+# thread (問いか人に宛てた依頼の、最初の行より後の行の列) の行の種類: 人の答えか応えの行 / 問い直しの行 (人の文への返事)
+THREAD_HUMAN = "human"
+THREAD_REPLY = "reply"
+# direct message の行の header の印 (dashboard が人の自由な文を goal を進める役に宛てて書いた依頼の行)
+DIRECT_MESSAGE = "direct_message"
 # 決まらなかったことを記した答えの当てはめの本文
 BULK_UNDECIDED = "一括の答えから、問い {} の選択肢が 1 つに決まらなかった"
 
@@ -309,7 +346,7 @@ def _row(m: dict, row_qid: dict[int, str] | None = None) -> dict:
             isinstance(qids, list) and all(isinstance(q, str) for q in qids)) or (
             "command" in header and not _is_command(m)):
         header = {"malformed": "header が goal の記録の形でない"}
-    kind = "command" if _is_command(m) else ROW_KIND.get(m["kind"], m["kind"])
+    kind = "command" if _is_command(m) else "direct_message" if _is_direct_message(m) else ROW_KIND.get(m["kind"], m["kind"])
     out = {
         **header, "text": m["body"],
         "table": m["writer"], "id": m["id"], "at": m["at"], "kind": kind, "reply_to": m["reply_to"],
@@ -395,19 +432,25 @@ def set_contract(conn: sqlite3.Connection, contract: object) -> None:
         _append(conn, "contract", body)
 
 
-def set_state(conn: sqlite3.Connection, new: str, words: str | None, reason: str | None) -> None:
-    """goal の状態を進める。人の言葉を渡したのに今の状態がその遷移の元の状態に無ければ、当てなかったことを起きたことに書いて RecordError。"""
+def set_state(conn: sqlite3.Connection, new: str, words: HumanWords | None, reason: str | None) -> None:
+    """goal の状態を進める。人の言葉を渡したのに今の状態がその遷移の元の状態に無ければ、当てなかったことを起きたことに書いて RecordError。
+
+    direct message から写せる言葉は取り下げだけ (合意・受け入れ・差し戻しは、版の照合を通る dashboard の操作で送る)。"""
     with _write(conn):
+        text, source = _human_words(conn, words, "state") if words is not None else (None, {})
+        if source and new != "取り下げ":
+            raise RecordError("direct message から写せる goal の状態の言葉は取り下げだけ (合意・受け入れ・差し戻しは dashboard の操作で送る)")
         old = current_state(conn)
-        if (old, new) in TRANSITIONS or not (words and words.strip()):
-            _set_state(conn, new, words, reason)
+        if (old, new) in TRANSITIONS or not (text and text.strip()):
+            _set_state(conn, new, text, reason, source)
             return
         refused = f"人の言葉を当てなかった: {old} から {new} へは進めない (今の状態は、言葉の指す遷移の元の状態に無い)"
         _append(conn, "event", {"text": refused})
     raise RecordError(refused)
 
 
-def _set_state(conn: sqlite3.Connection, new: str, words: str | None, reason: str | None, command_ref: str | None = None) -> None:
+def _set_state(conn: sqlite3.Connection, new: str, words: str | None, reason: str | None, source: dict) -> None:
+    """source は状態の行に足す、言葉の元 (Command Message の `command_ref` か direct message の `from_direct_message`。無ければ空)。"""
     words = words if words and words.strip() else None
     reason = reason if reason and reason.strip() else None
     old = current_state(conn)
@@ -421,9 +464,7 @@ def _set_state(conn: sqlite3.Connection, new: str, words: str | None, reason: st
         raise RecordError("差し戻しには理由 (--reason) が要る")
     if name == "合意" and not rows(conn, "contract"):
         raise RecordError("goal 契約の案が無いまま合意にできない")
-    body: dict = {"state": new, "transition": name}
-    if command_ref:
-        body["command_ref"] = command_ref
+    body: dict = {"state": new, "transition": name, **source}
     if words:
         body["words"] = words
     if reason:
@@ -487,7 +528,7 @@ def apply_command(conn: sqlite3.Connection, mid: int) -> dict:
             reason = f"送った後に{CHANGED}"
             _append(conn, "event", {"text": f"dashboard:{mid} の {word} の Command Message を当てなかった: {reason}"})
         else:
-            _set_state(conn, dst, m["body"], m["body"] if word == "差し戻し" else None, f"dashboard:{mid}")
+            _set_state(conn, dst, m["body"], m["body"] if word == "差し戻し" else None, {"command_ref": f"dashboard:{mid}"})
         logbook.ack(conn, "driver", [("dashboard", mid)])
         return {"applied": reason is None, "state": current_state(conn), "reason": reason}
 
@@ -629,20 +670,23 @@ def bulk_answer(conn: sqlite3.Connection, qids: list[str], text: str) -> int:
         return logbook.post(conn, "dashboard", "driver", "reply", text, {"qids": numbers})
 
 
-def session_answer(conn: sqlite3.Connection, qids: list[str], text: str) -> int:
+def session_answer(conn: sqlite3.Connection, qids: list[str], words: HumanWords) -> int:
     """goal を進めるセッションが、人がそのセッションで言った答えを逐語で書く (問いの番号が 2 つ以上なら一括の答え)。
 
     問い 1 つへの答えは問いの今の行に応える行に、一括の答えは応える先を持たない行にする。自分で書いて読んだ行なので
-    acknowledgement も書く (close_request の応える行と同じ形)。"""
-    if not text.strip():
-        raise RecordError("答えが空")
+    acknowledgement も書く (close_request の応える行と同じ形)。言葉が direct message で届いたなら、その文を写し、header の
+    `from_direct_message` に元の direct message を持つ。"""
     numbers = list(dict.fromkeys(qids))
     with _write(conn):
+        text, source = _human_words(conn, words, "answer")
+        if not text.strip():
+            raise RecordError("答えが空")
         targets = [_current_row(conn, qid) for qid in numbers]
+        header = {"via": "session", **source}
         if len(numbers) == 1:
-            nid = logbook.post(conn, "driver", "driver", "notice", text, {"via": "session"}, targets[0])
+            nid = logbook.post(conn, "driver", "driver", "notice", text, header, targets[0])
         else:
-            nid = logbook.post(conn, "driver", "driver", "notice", text, {"via": "session", "qids": numbers})
+            nid = logbook.post(conn, "driver", "driver", "notice", text, {**header, "qids": numbers})
         logbook.ack(conn, "driver", [("driver", nid)])
         return nid
 
@@ -675,22 +719,22 @@ def _answer_rows(conn: sqlite3.Connection) -> list[tuple[dict, list[str], bool, 
 def _readings(conn: sqlite3.Connection, row_qid: dict[int, str]) -> dict[str, list[dict]]:
     """問いの番号 → システムの読みの行 (答えの当てはめと問い直しの行)。
 
-    `kind` は、一括の答えを元にした答えの当てはめが bulk、問い 1 つへの答えから決まらず書いた問い直しの行が answer-unresolved。
-    選択肢を持つ当てはめは、応えた問いの行の番号を `on` に持つ。"""
+    `kind` は、一括の答えを元にした答えの当てはめが bulk、問い 1 つへの答えから決まらず書いた問い直しの行が reply (本文の返事の文を
+    `reply` に持つ)。選択肢を持つ当てはめは、応えた問いの行の番号を `on` に持つ。"""
     out: dict[str, list[dict]] = {}
     for m in logbook.messages(conn, writer="driver"):
         header, entry = m["header"], {"row": m["id"], "at": m["at"]}
         if _is_question_row(m) and isinstance(header.get("unresolved"), str):
             out.setdefault(header["qid"], []).append(
-                {**entry, "option": None, "source": header["unresolved"], "reason": m["body"], "kind": READING_ANSWER_UNRESOLVED})
+                {**entry, "option": None, "source": header["unresolved"], "reply": m["body"], "kind": READING_REPLY})
         elif m["kind"] == "notice" and isinstance(header.get("reading"), str):
             target = _question_target(m, row_qid)
             if target is not None:
                 out.setdefault(row_qid[target], []).append(
-                    {**entry, "option": m["body"], "source": header["reading"], "reason": None, "kind": READING_BULK, "on": target})
+                    {**entry, "option": m["body"], "source": header["reading"], "reply": None, "kind": READING_BULK, "on": target})
         elif m["kind"] == "notice" and isinstance(header.get("undecided"), str) and m["reply_to"]:
             out.setdefault(header["undecided"], []).append(
-                {**entry, "option": None, "source": m["reply_to"], "reason": None, "kind": READING_BULK})
+                {**entry, "option": None, "source": m["reply_to"], "reply": None, "kind": READING_BULK})
     return out
 
 
@@ -698,12 +742,14 @@ def _questions(conn: sqlite3.Connection) -> list[dict]:
     """問いごとに、問い 1 つへの人の答え・その問いを含む一括の答え・システムの読みと、答えの無い問いかを組み立てる。
 
     数える答えは、問いの今の行に応えた行。前の行 (問い直しの行より前の行) に応えた人の答えは数えず、`set_aside` に置く。
-    答えの無い問いは、今の行に、応える行も取り消しの行も無い問い。"""
+    答えの無い問いは、今の行に、応える行も取り消しの行も無い問い。`thread` は、問いの行より後の行 (問い 1 つへの人の答えの行と
+    問い直しの行) を書かれた順に並べた列 (問いの行ごとに、その行 (問い直しの行) と、その行に応えた人の答えを時刻の順に)。"""
     defs = _question_defs(conn)
     current = {q["qid"]: q["rows"][-1] for q in defs}
     answers: dict[str, list[dict]] = {}
     set_aside: dict[str, list[dict]] = {}
     bulk: dict[str, list[dict]] = {}
+    on_row: dict[int, list[dict]] = {}  # 問いの行の番号 → その行に応えた問い 1 つへの人の答え
     for entry, numbers, is_bulk, target in _answer_rows(conn):
         for qid in numbers:
             if qid not in current:
@@ -712,17 +758,30 @@ def _questions(conn: sqlite3.Connection) -> list[dict]:
                 bulk.setdefault(qid, []).append({**entry, "qids": numbers})
             else:
                 (answers if target == current[qid] else set_aside).setdefault(qid, []).append(entry)
+                on_row.setdefault(target, []).append(entry)
     readings = _readings(conn, {row: q["qid"] for q in defs for row in q["rows"]})
+    replies = {r["row"]: r for rs in readings.values() for r in rs if r["kind"] == READING_REPLY}
     canceled = _canceled(conn)
     replied = logbook.replied(conn)
     out = []
     for q in defs:
         qid = q["qid"]
         answered = ("driver", current[qid]) in replied
+        thread = []
+        for i, row in enumerate(q["rows"]):
+            if i:
+                thread.append(_thread_row(THREAD_REPLY, "driver", f"driver:{row}", replies[row]["at"], replies[row]["reply"]))
+            for a in sorted(on_row.get(row, []), key=lambda a: a["at"]):
+                thread.append(_thread_row(THREAD_HUMAN, a["via"], a["ref"], a["at"], a["text"]))
         out.append({**q, "answers": answers.get(qid, []), "set_aside": set_aside.get(qid, []), "bulk": bulk.get(qid, []),
-                    "readings": readings.get(qid, []), "canceled": canceled.get(qid), "answered": answered,
+                    "readings": readings.get(qid, []), "thread": thread, "canceled": canceled.get(qid), "answered": answered,
                     "open": not answered and qid not in canceled})
     return out
+
+
+def _thread_row(kind: str, writer: str, ref: str, at: str, text: str) -> dict:
+    """thread の 1 行: 種類 (人の答えか応え / 問い直しの行)・書き手 (dashboard・dialog・session・driver)・行の参照・時刻・文。"""
+    return {"kind": kind, "from": writer, "ref": ref, "at": at, "text": text}
 
 
 def cancel_question(conn: sqlite3.Connection, qid: str, reason: str) -> int:
@@ -745,31 +804,30 @@ def cancel_question(conn: sqlite3.Connection, qid: str, reason: str) -> int:
 
 
 def cancel_request(conn: sqlite3.Connection, rid: int, reason: str) -> int:
-    """goal を進めるセッションが、待つ理由の無くなった人に宛てた依頼を取り消す。
+    """goal を進めるセッションが、待つ理由の無くなった人に宛てた依頼を、行の番号 rid (最初の依頼の行か問い直しの行) で指し、
+    依頼の今の行への取り消しの行で取り消す。
 
     理由の文が空・依頼が無い・応える行が既に付いている・既に取り消しているなら RecordError。取り消したことと理由を「起きたこと」にも
     残す。人の言葉ではないので、応える行にしない。"""
     if not reason.strip():
         raise RecordError("取り消した理由が空")
-    ref = f"driver:{rid}"
     with _write(conn):
-        found = next((r for r in human_requests(conn) if r["ref"] == ref and r["kind"] == "request"), None)
-        if found is None:
-            raise RecordError(f"{ref} は人に宛てた依頼の行でない")
+        found = _human_request_of_row(conn, rid)
+        ref = found["ref"]
         _not_canceled(conn, ref, "人に宛てた依頼")
-        if found["reply"] is not None:
+        if found["response"] is not None:
             raise RecordError(f"人に宛てた依頼 {ref} には応える行が付いているので取り消さない")
-        row = logbook.cancel(conn, "driver", ("driver", rid), reason)
-        _append(conn, "event", {"text": f"人に宛てた依頼 {ref} を取り消した: {reason}"})
+        row = logbook.cancel(conn, "driver", human_request_target(ref), reason)
+        _append(conn, "event", {"text": f"人に宛てた依頼 {found['first']} を取り消した: {reason}"})
         return row
 
 
-def add_reading(conn: sqlite3.Connection, source: tuple[str, int], qid: str, option: int | None, reason: str | None = None) -> int:
+def add_reading(conn: sqlite3.Connection, source: tuple[str, int], qid: str, option: int | None, reply: str | None = None) -> int:
     """人の答えの行を問い 1 つに当てた読みを書く。option は選択肢の何番目 (1 から) か、決まらなければ None。
 
-    元が一括の答えの行 (理由を持たない) なら答えの当てはめを書く: 選択肢を持つ当てはめは問いの今の行に応える行、決まらなかった
+    元が一括の答えの行 (返事を持たない) なら答えの当てはめを書く: 選択肢を持つ当てはめは問いの今の行に応える行、決まらなかった
     当てはめは元の一括の答えの行に応える行。元が、問いの今の行に応えた dashboard の答えの行なら、答えが決まらなかったときだけ、
-    決まらなかった理由の文 reason を本文にした問い直しの行 (同じ問いの番号を持つ、dashboard に宛てた依頼の行) を書く。"""
+    人の文への返事 reply を本文にした問い直しの行 (同じ問いの番号を持つ、dashboard に宛てた依頼の行) を書く。"""
     ref = f"{source[0]}:{source[1]}"
     with _write(conn):
         question = next((q for q in _questions(conn) if q["qid"] == qid), None)
@@ -778,17 +836,17 @@ def add_reading(conn: sqlite3.Connection, source: tuple[str, int], qid: str, opt
         _not_canceled(conn, qid, "問い")
         written = [r for r in question["readings"] if r["source"] == ref]
         if any(b["ref"] == ref for b in question["bulk"]):
-            if reason is not None:
-                raise RecordError(f"{ref} は一括の答えの行で、一括の答えの当てはめは理由を持たない。--reason-file を付けずに書く")
+            if reply is not None:
+                raise RecordError(f"{ref} は一括の答えの行で、一括の答えの当てはめは返事を持たない。--reply-file を付けずに書く")
             if question["answers"]:
                 raise RecordError(f"問い {qid} には問い 1 つへの人の答えがあるので、答えの当てはめを書かない")
         # 元にできるのは数える答え。数えない答え (set_aside) は、その行から既に書いた問い直しの行を書き直すときだけ通す
         elif source[0] == "dashboard" and (any(a["ref"] == ref for a in question["answers"]) or written):
             if option is not None:
                 raise RecordError(f"{ref} は問い {qid} への dashboard の答えの行で、選択肢を当てずにそのまま渡す。"
-                                  "答えが決まらないときだけ --unresolved と --reason-file で書く")
-            if reason is None or not reason.strip():
-                raise RecordError(f"{ref} から答えが決まらなかった理由の文 (--reason-file) が要る。人が何を答え直せばよいかが分かる文にする")
+                                  "答えが決まらないときだけ --unresolved と --reply-file で書く")
+            if reply is None or not reply.strip():
+                raise RecordError(f"{ref} の文への返事 (--reply-file) が要る。人の文に応え、人が何を答え直せばよいかが分かる文にする")
             # 問い直しの行は、今の行に応えた答えをすべて数えなくする。読んでいない答えを、読まないまま数えなくしない
             unread_others = [a["ref"] for a in question["answers"] if a["ref"] != ref and a.get("acknowledged") is False]
             if unread_others and not written:
@@ -804,11 +862,11 @@ def add_reading(conn: sqlite3.Connection, source: tuple[str, int], qid: str, opt
                 raise RecordError(f"問い {qid} に {option} 番目の選択肢の文が無い")
             text = options[option - 1]
         for r in written:
-            if (r["option"], r["reason"]) != (text, reason):
+            if (r["option"], r["reply"]) != (text, reply):
                 raise RecordError(f"{ref} を問い {qid} に当てた読みは既にあり、違う読みになっている (行 {r['row']})")
             return r["row"]
-        if reason is not None:
-            return logbook.post(conn, "driver", "dashboard", "request", reason, {"qid": qid, "unresolved": ref})
+        if reply is not None:
+            return logbook.post(conn, "driver", "dashboard", "request", reply, {"qid": qid, "unresolved": ref})
         if text is None:
             nid = logbook.post(conn, "driver", source[0], "notice", BULK_UNDECIDED.format(qid), {"undecided": qid}, source)
         else:
@@ -921,19 +979,51 @@ def dialog_human_notice(conn: sqlite3.Connection, rid: int, text: str) -> int:
         return human_notice(conn, text, {"session": to, "request": rid})
 
 
+def _require_active_goal(conn: sqlite3.Connection) -> None:
+    """goal が終わっていれば RecordError (dashboard は終わった goal の対応待ちを出さないので、人に宛てて書いた行は人に届かない)。"""
+    state = current_state(conn)
+    if state not in ACTIVE_STATES:
+        raise RecordError(f"goal は {state} で、受け入れ済み・取り下げの goal には人に宛てた依頼を書かない (dashboard が対応待ちに出さず、"
+                          "人に届かない)。同じ中身を herdr notification show で人に知らせる")
+
+
 def driver_human_request(conn: sqlite3.Connection, text: str, issue: str | None = None) -> int:
     """goal を進めるセッションが人に宛てた依頼を書く。同じ issue への依頼に応える行の無いものがあれば RecordError (依頼を重ねない)。
     goal が終わっていれば RecordError (dashboard は終わった goal の対応待ちを出さないので、書いた依頼は人に届かない)。"""
     with _write(conn):
-        state = current_state(conn)
-        if state not in ACTIVE_STATES:
-            raise RecordError(f"goal は {state} で、受け入れ済み・取り下げの goal には人に宛てた依頼を書かない (dashboard が対応待ちに出さず、"
-                              "人に届かない)。同じ中身を herdr notification show で人に知らせる")
+        _require_active_goal(conn)
         if issue is not None:
             for r in human_requests(conn):
                 if r["kind"] == "request" and r["issue"] == issue and r["open"]:
                     raise RecordError(f"issue {issue} には、応える行の無い人に宛てた依頼が既にある ({r['ref']})")
         return human_request(conn, text, {"issue": issue} if issue is not None else {})
+
+
+def human_request_reply(conn: sqlite3.Connection, source: tuple[str, int], text: str) -> int:
+    """goal を進めるセッションが、dashboard の人の応えの行 source から人に宛てた依頼の扱いが決まらないとき、人の文への返事 text を
+    本文にした問い直しの行を、その依頼に書く。
+
+    問い直しの行は dashboard に宛てた依頼の行で、header の `unresolved` に source を、元の依頼が issue を指せば同じ `issue` を持つ。
+    問い直しの行が依頼の今の行になり、依頼は応える行の無い依頼に戻る。source が依頼の今の行に応えた dashboard の人の応えで
+    なければ RecordError。同じ source の問い直しの行が既にあれば、同じ返事なら書かずにその行の番号を返し (goal が終わった後でも)、違う返事なら
+    RecordError。新しい行を書くときに goal が終わっていれば RecordError。"""
+    if not text.strip():
+        raise RecordError("返事が空。人の文に応え、人が何をすればよいかが分かる文にする")
+    ref = f"{source[0]}:{source[1]}"
+    with _write(conn):
+        # 同じ行を返す確認を先に置く (goal が終わった後の再実行でも、書いた行の番号を返す)
+        for m in logbook.messages(conn, writer="driver", recipient="dashboard"):
+            if _is_human_request_reply(m) and m["header"]["unresolved"] == ref:
+                if m["body"] != text:
+                    raise RecordError(f"{ref} への問い直しの行は既にあり、違う返事になっている (driver:{m['id']})")
+                return m["id"]
+        _require_active_goal(conn)
+        found = next((r for r in human_requests(conn)
+                      if r["kind"] == "request" and r["response"] is not None and r["response"]["ref"] == ref), None)
+        if source[0] != "dashboard" or found is None:
+            raise RecordError(f"{ref} は、人に宛てた依頼の今の行に応えた dashboard の人の応えの行でない")
+        header = {"unresolved": ref, **({"issue": found["issue"]} if found["issue"] is not None else {})}
+        return logbook.post(conn, "driver", "dashboard", "request", text, header)
 
 
 HUMAN_REQUEST_REF_RE = re.compile(r"(driver|dialog):([0-9]+)")
@@ -950,40 +1040,67 @@ def human_request_target(ref: str) -> tuple[str, int]:
 HUMAN_KINDS = ("request", "notice")
 
 
+def _ref(m: dict) -> str:
+    return f"{m['writer']}:{m['id']}"
+
+
+def _is_human_request_reply(m: dict) -> bool:
+    """人に宛てた依頼の問い直しの行 (人の応えから依頼の扱いが決まらず書いた、人の文への返事の行) か。"""
+    return (m["writer"] == "driver" and m["to"] == "dashboard" and m["kind"] == "request" and not _is_question_row(m)
+            and isinstance(m["header"].get("unresolved"), str))
+
+
 def _is_human_row(m: dict) -> bool:
-    """dashboard に宛てた行のうち、人に宛てた依頼か知らせか (問いの行・問い直しの行と、決まらなかったことを記した答えの当てはめは除く)。"""
+    """dashboard に宛てた行のうち、人に宛てた依頼か知らせの最初の行か (問いの行と問い直しの行と、決まらなかったことを記した答えの当てはめは除く)。"""
     return (m["to"] == "dashboard" and m["kind"] in HUMAN_KINDS and not _is_question_row(m)
-            and "undecided" not in m["header"])
+            and "undecided" not in m["header"] and not _is_human_request_reply(m))
 
 
-def _human_row(conn: sqlite3.Connection, target: tuple[str, int], kinds: tuple[str, ...]) -> dict:
-    found = [m for m in logbook.messages(conn, recipient="dashboard")
-             if (m["writer"], m["id"]) == target and m["kind"] in kinds and _is_human_row(m)]
-    if not found:
-        what = "人に宛てた依頼" if kinds == ("request",) else "人に宛てた依頼か知らせ"
-        raise RecordError(f"{target[0]}:{target[1]} は{what}の行でない")
-    return found[0]
+def _rows_of(r: dict) -> list[str]:
+    """人に宛てた依頼か知らせの行の参照 (最初の行と、問い直しの行を書いた順に。最後が今の行)。"""
+    return [r["first"]] + [t["ref"] for t in r["thread"] if t["kind"] == THREAD_REPLY]
+
+
+def _human_entry(conn: sqlite3.Connection, target: tuple[str, int], kinds: tuple[str, ...]) -> dict:
+    """target を今の行に持つ、人に宛てた依頼か知らせ。前の行を指したら今の行を名指して、どれでもなければ RecordError。"""
+    ref = f"{target[0]}:{target[1]}"
+    for r in human_requests(conn):
+        if r["kind"] in kinds and ref in _rows_of(r):
+            if r["ref"] != ref:
+                raise RecordError(f"{ref} は人に宛てた依頼 {r['first']} の前の行で、応える行が付いている。依頼の今の行 {r['ref']} に書く")
+            return r
+    what = "人に宛てた依頼" if kinds == ("request",) else "人に宛てた依頼か知らせ"
+    raise RecordError(f"{ref} は{what}の行でない")
+
+
+def _human_request_of_row(conn: sqlite3.Connection, rid: int) -> dict:
+    """goal を進めるセッションが行の番号 (最初の依頼の行か問い直しの行) で指す、人に宛てた依頼。無ければ RecordError。"""
+    ref = f"driver:{rid}"
+    found = next((r for r in human_requests(conn) if r["kind"] == "request" and ref in _rows_of(r)), None)
+    if found is None:
+        raise RecordError(f"{ref} は人に宛てた依頼の行でない")
+    return found
 
 
 def human_ack(conn: sqlite3.Connection, target: tuple[str, int]) -> None:
-    """dashboard が、人が確かめたと操作した依頼か知らせに acknowledgement を書く。"""
+    """dashboard が、人が確かめたと操作した依頼か知らせの今の行に acknowledgement を書く。"""
     with _write(conn):
-        _human_row(conn, target, HUMAN_KINDS)
+        _human_entry(conn, target, HUMAN_KINDS)
         logbook.ack(conn, "dashboard", [target])
 
 
 def _unanswered_human_request(conn: sqlite3.Connection, target: tuple[str, int], text: str) -> None:
-    """応える行を書ける依頼かを確かめる: 文が空でなく、人に宛てた依頼の行で、応える行がまだ無い。違えば RecordError。"""
+    """応える行を書ける依頼の今の行かを確かめる: 文が空でなく、人に宛てた依頼の今の行で、取り消しも応える行もまだ無い。違えば RecordError。"""
     if not text.strip():
         raise RecordError("応えが空")
-    _human_row(conn, target, ("request",))
-    _not_canceled(conn, f"{target[0]}:{target[1]}", "人に宛てた依頼")
-    if target in logbook.replied(conn):
-        raise RecordError(f"人に宛てた依頼 {target[0]}:{target[1]} には応える行が既にある")
+    r = _human_entry(conn, target, ("request",))
+    _not_canceled(conn, r["ref"], "人に宛てた依頼")
+    if r["response"] is not None:
+        raise RecordError(f"人に宛てた依頼 {r['ref']} には応える行が既にある")
 
 
 def human_reply(conn: sqlite3.Connection, target: tuple[str, int], text: str) -> int:
-    """dashboard が、人が応えた依頼に、人の言葉を逐語で本文にした応える行を依頼の書き手に宛てて書く。知らせには書かない。
+    """dashboard が、人が応えた依頼の今の行 target に、人の言葉を逐語で本文にした応える行を依頼の書き手に宛てて書く。知らせには書かない。
 
     応えた人は依頼を読んでいるので、acknowledgement が無ければ同じ transaction で書く。"""
     with _write(conn):
@@ -993,43 +1110,65 @@ def human_reply(conn: sqlite3.Connection, target: tuple[str, int], text: str) ->
         return logbook.post(conn, "dashboard", target[0], "reply", text, {}, target)
 
 
-def session_human_reply(conn: sqlite3.Connection, rid: int, text: str) -> int:
-    """goal を進めるセッションが、人がこのセッションで言った応えを、人に宛てた依頼に応える行として書く。
+def session_human_reply(conn: sqlite3.Connection, rid: int, words: HumanWords) -> int:
+    """goal を進めるセッションが、人がこのセッションで言った応えを、行の番号 rid (最初の依頼の行か問い直しの行) で指す人に宛てた
+    依頼の今の行に応える行として書く。
 
-    自分で書いて読んだ行なので acknowledgement も書く (close_request の応える行と同じ形)。"""
+    自分で書いて読んだ行なので acknowledgement も書く (close_request の応える行と同じ形)。direct message で届いた言葉は session_answer と同じ。"""
     with _write(conn):
-        target = ("driver", rid)
+        text, source = _human_words(conn, words, "reply")
+        target = human_request_target(_human_request_of_row(conn, rid)["ref"])
         _unanswered_human_request(conn, target, text)
-        nid = logbook.post(conn, "driver", "driver", "notice", text, {}, target)
+        nid = logbook.post(conn, "driver", "driver", "notice", text, source, target)
         logbook.ack(conn, "driver", [("driver", nid)])
         return nid
 
 
 def human_requests(conn: sqlite3.Connection) -> list[dict]:
-    """人に宛てた依頼と知らせごとに、種類・書き手・文・人が確かめたか・人の応えを組み立てる。"""
+    """人に宛てた依頼と知らせごとに 1 件、種類・書き手・文・人が確かめたか・人の応え・thread を組み立てる。
+
+    依頼の行は、最初の依頼の行と、その後の問い直しの行の連なり (問い直しの行は、前の行に応えた dashboard の人の応えを header の
+    `unresolved` に持つ)。今の行 `ref` は最後の問い直しの行か、無ければ依頼の行で、最初の行は `first` に持つ (知らせは同じ行)。
+    文 `text`・issue・時刻 `at` は最初の行の値、acknowledgement・応える行 `response`・取り消しは今の行の値。`thread` は最初の行より
+    後の行 (人の応えの行と問い直しの行) を書かれた順に並べた列。`replied` は、今の行が応える行の無い問い直しの行か。"""
     acks = logbook.acknowledged(conn, "dashboard")
     answered = logbook.replied(conn)
     # 応える行は、dashboard が書く人の応えか、goal を進めるセッションが書く session で受けた応え
-    replies = {m["reply_to"]: m for w in ("dashboard", "driver") for m in logbook.messages(conn, writer=w) if m["reply_to"]}
+    responses = {m["reply_to"]: m for w in ("dashboard", "driver") for m in logbook.messages(conn, writer=w) if m["reply_to"]}
+    to_dashboard = logbook.messages(conn, recipient="dashboard")
+    reasks = {m["header"]["unresolved"]: m for m in to_dashboard if _is_human_request_reply(m)}
     canceled = _canceled(conn)
     out = []
-    for m in logbook.messages(conn, recipient="dashboard"):
+    for m in to_dashboard:
         if not _is_human_row(m):
             continue
-        ref = f"{m['writer']}:{m['id']}"
-        session, issue, reply = m["header"].get("session"), m["header"].get("issue"), replies.get(ref)
-        out.append({
-            "ref": ref, "kind": m["kind"], "from": m["writer"], "session": session if isinstance(session, str) else None,
+        current, thread = m, []
+        while (response := responses.get(_ref(current))) is not None:
+            thread.append(_thread_row(THREAD_HUMAN, "dashboard" if response["writer"] == "dashboard" else "session",
+                                      _ref(response), response["at"], response["body"]))
+            reask = reasks.get(_ref(response))
+            if reask is None:
+                break
+            thread.append(_thread_row(THREAD_REPLY, "driver", _ref(reask), reask["at"], reask["body"]))
+            current = reask
+        ref = _ref(current)
+        session, issue, response = m["header"].get("session"), m["header"].get("issue"), responses.get(ref)
+        entry = {
+            "ref": ref, "first": _ref(m), "kind": m["kind"], "from": m["writer"],
+            "session": session if isinstance(session, str) else None,
             "issue": issue if isinstance(issue, str) else None, "at": m["at"],
-            "text": m["body"], "acknowledged": (m["writer"], m["id"]) in acks,
-            "reply": {"at": reply["at"], "text": reply["body"]} if reply else None,
+            "text": m["body"], "acknowledged": (current["writer"], current["id"]) in acks,
+            "response": {"ref": _ref(response), "at": response["at"], "text": response["body"]} if response else None,
+            "thread": thread,
             "canceled": canceled.get(ref),
             # 知らせは、書いたセッションが受けた依頼に応える行が付いたら、用が済んでいる
             "settled": m["kind"] == "notice" and isinstance(m["header"].get("request"), int)
             and ("driver", m["header"]["request"]) in answered,
-        })
-        # dashboard が対応待ちに出すのは、人の応えも取り消しも無い依頼と、用の済んでいない知らせ
-        out[-1]["open"] = not out[-1]["settled"] if m["kind"] == "notice" else out[-1]["reply"] is None and ref not in canceled
+        }
+        # dashboard が対応待ちに出すのは、今の行に人の応えも取り消しも無い依頼と、用の済んでいない知らせ
+        entry["open"] = not entry["settled"] if m["kind"] == "notice" else response is None and ref not in canceled
+        entry["replied"] = entry["open"] and current is not m
+        out.append(entry)
     return out
 
 
@@ -1051,18 +1190,24 @@ def undelivered(conn: sqlite3.Connection) -> list[dict]:
         if ("dashboard", m["id"]) in acks:
             continue
         answers_question = not m["reply_to"] or _question_target(m, row_qid) is not None
-        what = m["header"]["command"] if _is_command(m) else "答え" if answers_question else "応え"
+        what = (m["header"]["command"] if _is_command(m) else "direct message" if _is_direct_message(m)
+                else "答え" if answers_question else "応え")
         out.append({"ref": f"dashboard:{m['id']}", "at": m["at"], "what": what})
     return out
 
 
 def driver_ack(conn: sqlite3.Connection, targets: list[tuple[str, int]]) -> None:
-    """読んだ行に acknowledgement を書く。Command Message は当てるか当てなかったことを残してから書くので、apply_command だけが書く。"""
+    """読んだ行に acknowledgement を書く。Command Message は当てるか当てなかったことを残してから書くので、apply_command だけが書く。
+    direct message には、応える行 (dm_reply) を書いた後にだけ書く。"""
     with _write(conn):
         commands = {("dashboard", m["id"]) for m in _commands(conn)}
+        dms = {("dashboard", m["id"]) for m in logbook.messages(conn, writer="dashboard") if _is_direct_message(m)}
+        replied = logbook.replied(conn)
         for t in targets:
             if t in commands:
                 raise RecordError(f"{t[0]}:{t[1]} は Command Message なので、driver apply-command で扱う")
+            if t in dms and t not in replied:
+                raise RecordError(f"{t[0]}:{t[1]} は応える行の無い direct message なので、driver dm-reply で返事を書いてから ack する")
         logbook.ack(conn, "driver", targets)
 
 
@@ -1134,6 +1279,111 @@ def close_request(conn: sqlite3.Connection, rid: int, rehanded_to: int | None = 
         return nid
 
 
+# goal を進める session の id (Claude Code の session の id)。dashboard が transcript の file の名前に使うので、path にならない字だけにする
+SESSION_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+
+
+def set_session_id(conn: sqlite3.Connection, session: str) -> None:
+    """goal を進める session の id を書く。記録が持つのは最後に書いた 1 つで、書くたびに前の id と置き換わる。"""
+    if not SESSION_ID_RE.fullmatch(session):
+        raise RecordError(f"session の id として読めない: {session!r}")
+    append(conn, "session", {"id": session})
+
+
+def session_id(conn: sqlite3.Connection) -> str | None:
+    """goal を進める session の今の id (最後に書いた id)。書かれていなければ None。"""
+    found = rows(conn, "session")
+    return found[-1]["id"] if found else None
+
+
+def _is_direct_message(m: dict) -> bool:
+    """dashboard が goal を進める役に宛てて書いた direct message (種類は依頼、応える先を持たない) か。"""
+    return (m["writer"] == "dashboard" and m["to"] == "driver" and m["kind"] == "request" and not m["reply_to"]
+            and m["header"].get(DIRECT_MESSAGE) is True)
+
+
+def _direct_message_row(conn: sqlite3.Connection, mid: int) -> dict:
+    """dashboard の行 mid の direct message。direct message でなければ RecordError。"""
+    found = [m for m in logbook.messages(conn, writer="dashboard") if m["id"] == mid and _is_direct_message(m)]
+    if not found:
+        raise RecordError(f"dashboard:{mid} は direct message でない")
+    return found[0]
+
+
+def direct_message(conn: sqlite3.Connection, text: str) -> int:
+    """dashboard が、人が画面で送った文を逐語で本文にした direct message を、goal を進める役に宛てて書く。
+
+    終わった goal (受け入れ済み・取り下げ) には書かない (読む役がいない)。"""
+    if not text.strip():
+        raise RecordError("direct message が空")
+    with _write(conn):
+        state = current_state(conn)
+        if state not in ACTIVE_STATES:
+            raise RecordError(f"goal は {state} で、終わった goal には direct message を書かない")
+        return logbook.post(conn, "dashboard", "driver", "request", text, {DIRECT_MESSAGE: True})
+
+
+def dm_reply(conn: sqlite3.Connection, mid: int, text: str) -> int:
+    """goal を進める役が、direct message mid への返事の文を本文にした応える行を書く。応える行は 1 つの direct message に 1 つまで。"""
+    if not text.strip():
+        raise RecordError("返事が空")
+    with _write(conn):
+        _direct_message_row(conn, mid)
+        if ("dashboard", mid) in logbook.replied(conn):
+            raise RecordError(f"direct message dashboard:{mid} には応える行が既にある")
+        return logbook.post(conn, "driver", "dashboard", "reply", text, {}, ("dashboard", mid))
+
+
+class FromDirectMessage(NamedTuple):
+    """人の言葉が direct message で届いたこと。言葉は、dashboard の行 row の direct message の文を逐語で写す。"""
+    row: int
+
+
+# 人の言葉: 人が goal を進めるセッションで言った文の逐語か、言葉が届いた direct message
+HumanWords = str | FromDirectMessage
+
+
+# 人の言葉を写す行の種類: session で受けた答え (header に `via: session` を持つ)・session で受けた応え・状態の行
+WordsKind = Literal["answer", "reply", "state"]
+
+
+def _copied_direct_messages(conn: sqlite3.Connection, kind: WordsKind) -> set[str]:
+    """kind の行に言葉を写した direct message の参照 (答えと応えは行の header、状態は状態の行が持つ元)。"""
+    if kind == "state":
+        return {r["from_direct_message"] for r in rows(conn, "state") if "from_direct_message" in r}
+    return {m["header"]["from_direct_message"] for m in logbook.messages(conn, writer="driver")
+            if "from_direct_message" in m["header"] and (m["header"].get("via") == "session") == (kind == "answer")}
+
+
+def _human_words(conn: sqlite3.Connection, words: HumanWords, kind: WordsKind) -> tuple[str, dict]:
+    """kind の行に書く人の言葉の本文と、その行に足す元 (direct message から写したときは `from_direct_message`。それ以外は空)。
+
+    direct message でない行・同じ種類の行に言葉を既に写した direct message・acknowledgement の付いた (扱い終えた) direct message
+    は RecordError (同じ人の言葉を同じ種類の行に 2 度当てない。1 つの direct message が答えと応えを兼ねるのは受ける)。"""
+    if isinstance(words, str):
+        return words, {}
+    ref = f"dashboard:{words.row}"
+    body = _direct_message_row(conn, words.row)["body"]
+    if ("dashboard", words.row) in logbook.acknowledged(conn, "driver") or ref in _copied_direct_messages(conn, kind):
+        raise RecordError(f"{ref} は扱った direct message (同じ種類の行に言葉を写したか、acknowledgement が付いている) なので、言葉を写さない")
+    return body, {"from_direct_message": ref}
+
+
+def direct_messages(conn: sqlite3.Connection) -> list[dict]:
+    """direct message ごとに、行の参照 `ref`・文 `text`・時刻 `at`・goal を進める役が受け取ったか `acknowledged`・
+    返事 `reply` (応える行の `ref`・`at`・`text`。無ければ None) を、書かれた順に組み立てる。"""
+    acks = logbook.acknowledged(conn, "driver")
+    replies = {m["reply_to"]: m for m in logbook.messages(conn, writer="driver", recipient="dashboard") if m["reply_to"]}
+    out = []
+    for m in logbook.messages(conn, writer="dashboard", recipient="driver"):
+        if not _is_direct_message(m):
+            continue
+        ref, reply = _ref(m), replies.get(_ref(m))
+        out.append({"ref": ref, "at": m["at"], "text": m["body"], "acknowledged": ("dashboard", m["id"]) in acks,
+                     "reply": {"ref": _ref(reply), "at": reply["at"], "text": reply["body"]} if reply else None})
+    return out
+
+
 def summarize(conn: sqlite3.Connection) -> dict:
     """行から記録の今の姿を組み立てる (dashboard と `driver show` が使う)。"""
     meta = dict(conn.execute("SELECT key, value FROM meta"))
@@ -1154,6 +1404,7 @@ def summarize(conn: sqlite3.Connection) -> dict:
         "tracker": meta["tracker"],
         "state": states[-1]["state"],
         "state_history": states,
+        "session_id": session_id(conn),
         "contract": contracts[-1] if contracts else None,
         "issues": [ref for ref, on in issues.items() if on],
         "issue_changes": rows(conn, "issue"),
@@ -1172,6 +1423,7 @@ def summarize(conn: sqlite3.Connection) -> dict:
         "evidence": [r for r in read if r["kind"] == "evidence"],
         "events": rows(conn, "event"),
         "undelivered": undelivered(conn),
+        "direct_messages": direct_messages(conn),
         "basis": basis_of(read),
         "commands": [
             {"ref": f"dashboard:{m['id']}", "at": m["at"], "command": m["header"]["command"], "basis": m["header"]["basis"],
@@ -1207,6 +1459,8 @@ def _signal_text(m: dict, row_qid: dict[int, str]) -> str:
         return f"{'・'.join(r['qids'])} への一括の答え"
     if r["kind"] == "command":
         return f"{r['command']} の Command Message"
+    if r["kind"] == "direct_message":
+        return "direct message"
     if m["writer"] == "dashboard" and m["reply_to"]:
         return f"人に宛てた依頼 {m['reply_to']} への応え"
     return "知らせ"
@@ -1257,6 +1511,13 @@ def _read_text(path: str) -> str:
         raise RecordError(f"file を読めない ({path}: {e})") from e
 
 
+def _human_words_arg(a: argparse.Namespace) -> HumanWords | None:
+    """`--from-dm` か `--words-file` で渡された人の言葉 (どちらも無ければ None)。"""
+    if a.from_dm:
+        return FromDirectMessage(a.from_dm[1])
+    return _read_text(a.words_file) if a.words_file else None
+
+
 def _row_ref(kinds: str):
     def parse(s: str) -> tuple[str, int]:
         m = re.fullmatch(rf"({kinds}):([0-9]+)", s)
@@ -1295,7 +1556,9 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     s = d.add_parser("state")
     s.add_argument("db", type=Path)
     s.add_argument("state", choices=STATES)
-    s.add_argument("--words-file")
+    words = s.add_mutually_exclusive_group()
+    words.add_argument("--words-file")
+    words.add_argument("--from-dm", type=_row_ref("dashboard"))
     s.add_argument("--reason")
     s = d.add_parser("issue")
     s.add_argument("db", type=Path)
@@ -1310,6 +1573,10 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     s.add_argument("db", type=Path)
     s.add_argument("--issue", type=_issue_ref)
     s.add_argument("--file", required=True)
+    s = d.add_parser("human-request-reply")
+    s.add_argument("db", type=Path)
+    s.add_argument("source", type=_row_ref("dashboard"))
+    s.add_argument("--reply-file", required=True)
     s = d.add_parser("event")
     s.add_argument("db", type=Path)
     s.add_argument("--text", required=True)
@@ -1336,11 +1603,22 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     s = d.add_parser("session-reply")
     s.add_argument("db", type=Path)
     s.add_argument("--request", type=int, required=True)
-    s.add_argument("--words-file", required=True)
+    words = s.add_mutually_exclusive_group(required=True)
+    words.add_argument("--words-file")
+    words.add_argument("--from-dm", type=_row_ref("dashboard"))
     s = d.add_parser("session-answer")
     s.add_argument("db", type=Path)
     s.add_argument("--question", nargs="+", required=True, type=_qid)
-    s.add_argument("--words-file", required=True)
+    words = s.add_mutually_exclusive_group(required=True)
+    words.add_argument("--words-file")
+    words.add_argument("--from-dm", type=_row_ref("dashboard"))
+    s = d.add_parser("session-id")
+    s.add_argument("db", type=Path)
+    s.add_argument("--id", required=True)
+    s = d.add_parser("dm-reply")
+    s.add_argument("db", type=Path)
+    s.add_argument("target", type=_row_ref("dashboard"))
+    s.add_argument("--reply-file", required=True)
     s = d.add_parser("reading")
     s.add_argument("db", type=Path)
     s.add_argument("source", type=_row_ref("dashboard|driver"))
@@ -1348,7 +1626,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     how = s.add_mutually_exclusive_group(required=True)
     how.add_argument("--option", type=int)
     how.add_argument("--unresolved", action="store_true")
-    s.add_argument("--reason-file")
+    s.add_argument("--reply-file")
     s = d.add_parser("relay")
     s.add_argument("db", type=Path)
     s.add_argument("target", type=_row_ref("dashboard|dialog|driver"))
@@ -1417,8 +1695,7 @@ def run(a: argparse.Namespace) -> int:
         if a.cmd == "contract":
             set_contract(conn, _read_json(a.file))
         elif a.cmd == "state":
-            words = _read_text(a.words_file) if a.words_file else None
-            set_state(conn, a.state, words, a.reason)
+            set_state(conn, a.state, _human_words_arg(a), a.reason)
         elif a.cmd == "issue":
             append(conn, "issue", {"op": a.op, "ref": a.ref, "reason": a.reason})
         elif a.cmd == "question":
@@ -1427,6 +1704,8 @@ def run(a: argparse.Namespace) -> int:
             print(logbook.post(conn, "driver", "dialog", "request", _read_text(a.file), {"to": a.to}))
         elif a.cmd == "human-request":
             print(driver_human_request(conn, _read_text(a.file), a.issue))
+        elif a.cmd == "human-request-reply":
+            print(human_request_reply(conn, a.source, _read_text(a.reply_file)))
         elif a.cmd == "evidence":
             append(conn, "evidence", _require_keys(_read_json(a.file), EVIDENCE_KEYS, "証拠"))
         elif a.cmd == "event":
@@ -1434,7 +1713,7 @@ def run(a: argparse.Namespace) -> int:
         elif a.cmd == "unread":
             _print_json(unread(conn))
         elif a.cmd == "open-human-requests":
-            _print_json([{k: r[k] for k in ("ref", "issue", "at", "acknowledged")} for r in open_human_requests(conn)])
+            _print_json([{k: r[k] for k in ("ref", "first", "issue", "at", "acknowledged")} for r in open_human_requests(conn)])
         elif a.cmd == "open-requests":
             _print_json(open_requests(conn))
         elif a.cmd == "close-request":
@@ -1447,12 +1726,16 @@ def run(a: argparse.Namespace) -> int:
         elif a.cmd == "apply-command":
             _print_json(apply_command(conn, a.target[1]))
         elif a.cmd == "session-reply":
-            print(session_human_reply(conn, a.request, _read_text(a.words_file)))
+            print(session_human_reply(conn, a.request, _human_words_arg(a)))
         elif a.cmd == "session-answer":
-            print(session_answer(conn, a.question, _read_text(a.words_file)))
+            print(session_answer(conn, a.question, _human_words_arg(a)))
+        elif a.cmd == "session-id":
+            set_session_id(conn, a.id)
+        elif a.cmd == "dm-reply":
+            print(dm_reply(conn, a.target[1], _read_text(a.reply_file)))
         elif a.cmd == "reading":
-            reason = _read_text(a.reason_file) if a.reason_file else None
-            print(add_reading(conn, a.source, a.question, None if a.unresolved else a.option, reason))
+            reply = _read_text(a.reply_file) if a.reply_file else None
+            print(add_reading(conn, a.source, a.question, None if a.unresolved else a.option, reply))
         elif a.cmd == "relay":
             _print_json(relay(conn, a.db.stem, a.target, a.out, a.question_out, a.ack))
         elif a.cmd == "show":

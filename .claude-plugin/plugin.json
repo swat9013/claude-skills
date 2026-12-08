@@ -31,6 +31,7 @@
     "./skills/playbook-ci-fix",
     "./skills/playbook-conflict-resolution",
     "./skills/playbook-research",
+    "./skills/playbook-question",
     "./skills/playbook-review-response",
     "./skills/playbook-skill-creation",
     "./skills/playbook-test-optimization",
