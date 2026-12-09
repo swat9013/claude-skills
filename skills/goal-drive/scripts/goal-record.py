@@ -33,20 +33,28 @@ dashboard が書く direct message (人が画面で goal を進めるセッシ�
 goal を進めるセッション (`driver`):
 
 - `driver create <db> --issue-repo <置き場> --cl-repo <置き場> --tracker <gh|glab|other>`: 記録を作る (状態は 合意前)。file が既にあれば exit 1
-- `driver contract <db> --file <JSON>`: goal 契約の案 (`result`・`acceptance`・`invariants`・`out_of_scope` の 4 欄) を書く。合意前の間だけ
+- `driver contract <db> --file <JSON>`: goal 契約の案 (`result`・`acceptance`・`invariants`・`out_of_scope` の 4 欄) を書く。合意前の間だけ。`acceptance` は空白だけでない文の
+  重ならない (前後の空白を除いて比べる) list にし、そうでなければ書かずに exit 1
 - `driver state <db> <状態> [--words-file <file> | --from-dm dashboard:<行の番号>] [--reason <文>]`: goal の状態を進める。人が決める遷移 (合意・受け入れ・
   差し戻し・取り下げ) は `--words-file` に人の言葉を逐語で渡し、差し戻しは `--reason` も渡す。遷移は TRANSITIONS の表に従う。
   人の言葉を渡したのに今の状態がその遷移の元の状態に無ければ、状態を変えず、当てなかったことと理由を起きたことに書いて exit 1。
   取り下げの言葉が direct message で届いたときは `--words-file` に代えて `--from-dm` を渡す (`session-reply` と同じ。状態の行に
-  `from_direct_message` を持つ)。取り下げでない遷移に `--from-dm` を渡すと exit 1 (合意・受け入れ・差し戻しは dashboard の操作で送る)
+  `from_direct_message` を持つ)。取り下げでない遷移に `--from-dm` を渡すと exit 1 (合意・受け入れ・差し戻しは dashboard の操作で送る)。
+  進行中から受け入れ待ちへは、受け入れ条件ごとの今の判定 (`driver show` の `conditions`) がすべて `満たした` で、どの条件も今の判定を
+  決めた証拠が goal が最後に進行中へ入った状態の行 (合意か差し戻し) より後に書かれたときだけ進め、そうでなければ状態を変えず、
+  進めない条件と今の判定を stderr に挙げて exit 1。今の判定が `満たす道が無い` の条件は、その条件を `condition` に持つ取り消されて
+  いない問いに、問い 1 つへの人の答え (`answers`) があるときだけ `満たした` と同じに数える (一括の答えと答えの当てはめは数えない)。
+  goal が引く issue がすべて片付いたかと、その後に確かめた証拠かは、script は確かめず呼ぶ側が保証する
 - `driver apply-command <db> dashboard:<行の番号>`: dashboard が書いた Command Message (合意・受け入れ・差し戻し) を読み、書かれた後に
   goal の状態も goal 契約の案も証拠も書き換わっていなければ、本文を人の言葉 (差し戻しなら理由も) として状態を進め、書き換わっていれば
   当てなかったことと理由を起きたことに書く。どちらも同じ transaction で、その行に acknowledgement を書く。stdout に、当てたか
   `applied`・今の状態 `state`・当てなかった理由 `reason` を JSON で出す。Command Message でない行と、acknowledgement の付いた行は exit 1
-- `driver issue <db> <add|remove> <置き場>#<N> --reason <文>`: goal が引く issue を足し引きする
+- `driver issue <db> <add|remove> <置き場>#<N> --reason <文>`: goal が引く issue を足し引きする。理由が空白だけなら書かずに exit 1
 - `driver question <db> --file <JSON>`: 判断待ちに問いを、dashboard に宛てた request の行として積み (`question`・`options`・`recommendation`・`raised_by`)、番号 `Q<n>` を出す。
   CL の説明文の人が判断する件から積む問いは、任意の鍵 `item` に `{"cl": <CL の tracker の page の URL>, "number": <件の番号 (1 から)>}` を
-  持つ。同じ `item` の問いが既にあれば、答えの有無によらず積まずに exit 1 (同じ件を重ねて積まない)。取り消した問いは数えない
+  持つ。同じ `item` の問いが既にあれば、答えの有無によらず積まずに exit 1 (同じ件を重ねて積まない)。取り消した問いは数えない。
+  満たす道が無い受け入れ条件の扱い (未達のまま進むか) を問う問いは、任意の鍵 `condition` にその条件の文を持つ。最新の goal 契約の
+  `acceptance` の要素と逐語で一致しなければ積まずに exit 1
 - `driver request <db> --to <対話セッションの名前> --file <依頼文の file>`: 対話用のセッションへの依頼の行を書き、行の番号を出す
 - `driver human-request <db> [--issue <置き場>#<N>] --file <依頼文の file>`: 人に宛てた依頼の行 (人手でしか進まない作業) を書き、行の番号を出す。
   受け手は dashboard で、人が画面で確かめたと操作したときに acknowledgement が、応えたときに応える行 (このセッションに宛てた返答) が付く。
@@ -59,7 +67,9 @@ goal を進めるセッション (`driver`):
   (dashboard の対応待ちに戻る)。元の行が依頼の今の行に応えた dashboard の人の応えでなければ exit 1。同じ元の問い直しの行が既にあれば、
   同じ返事なら書かずにその行の番号を出し (goal が終わった後でも)、違う返事なら exit 1。新しい行を書くときに goal が受け入れ済みか
   取り下げなら exit 1
-- `driver evidence <db> --file <JSON>`: 受け入れ条件の証拠 (`condition`・`target`・`checked_at`・`fact`) を書く
+- `driver evidence <db> --file <JSON>`: 受け入れ条件の証拠 (`condition`・`target`・`checked_at`・`fact`・`judgment`) を書く。`judgment` は
+  `満たした`・`まだ満たしていない`・`満たす道が無い` のどれか。`condition` は最新の goal 契約の `acceptance` の要素と逐語で一致する文、
+  `checked_at` は時差を持つ ISO 8601 の時刻にする。どれかに反するか、goal 契約が無ければ書かずに exit 1
 - `driver event <db> --text <文>`: 起きたことを追記する
 - `driver session-id <db> --id <session の id>`: goal を進める session の id を書く。記録が持つのは最後に書いた 1 つで、前の id と置き換わる
   (dashboard がその session の transcript を読む)。英数字・`-`・`_` でない id は exit 1
@@ -126,7 +136,11 @@ goal を進めるセッション (`driver`):
   acknowledgement を書かないでいる行で、それでは終わらない (`--held` は繰り返しても 1 つに並べても積み上がる)。記録が読めなくなったら exit 1
 - `driver wait-ack <db> <依頼の行の番号> --timeout <秒>`: 依頼の行に対話用のセッションの acknowledgement が付けば exit 0、
   付かないまま時間が切れたら exit 3
-- `driver show <db> [--question Q<n>]`: 行から組み立てた記録の全体を JSON で出す。`--question` を付けると、その問い 1 件
+- `driver show <db> [--question Q<n>]`: 行から組み立てた記録の全体を JSON で出す。`conditions` は最新の goal 契約の受け入れ条件の順に、
+  条件ごとの `condition`・今の判定 `judgment` (確かめた時刻の最も新しい証拠の判定。同じ時刻なら後に書いた証拠。証拠が無ければ null で未確認)・
+  その条件の証拠 `evidence` (確かめた時刻の新しい順)・`満たす道が無い` を `満たした` と同じに数えるか `proceed_unmet` (その条件を
+  `condition` に持つ取り消されていない問いに、問い 1 つへの人の答えがあるか)・今の判定を決めた証拠が goal が最後に進行中へ入った状態の行
+  より前に書かれていればその行の遷移 (`合意` か `差し戻し`)、そうでなければ null の `unchecked_since` を持つ。`--question` を付けると、その問い 1 件
   (問い・選択肢と推奨・問いを上げた作業・問いの行の番号 `rows` (最後が今の行)・問い 1 つへの人の答え `answers`・問い直しの行より前の
   行に応えたので数えない人の答え `set_aside`・その問いを含む一括の答え `bulk`・システムの読み `readings` (`kind` は、一括の答えの行を
   元にした答えの当てはめが `bulk`、問い直しの行が `reply`。問い直しの行は人の文への返事を `reply` に、選択肢を
@@ -156,7 +170,7 @@ exit code: 0 = 成功 / 1 = 記録の規則に反する操作か、読めない�
 invariant:
 
 1. 版の違う記録・記録でない file は、読みも書きもせず exit 1 (読めたものとして扱わない)
-2. 合意前でない goal の契約は書かない (合意の後は契約を書き換えない)
+2. 合意前でない goal の契約は書かない (合意の後は契約を書き換えない)。受け入れ条件は、空白だけでない文の重ならない list だけを書く
 3. 状態の遷移は TRANSITIONS の表にあるものだけで、人が決める遷移は人の言葉が無ければ書かない
 4. acknowledgement は読み手に宛てた行にだけ、1 つの行に 1 つまで書く
 5. dashboard の答えと問いの番号を付けた知らせは、ある問いにだけ書く。答えの付いた問いにも書き、その問いの 2 つ目の答えの行になる
@@ -186,6 +200,14 @@ invariant:
     答えと答えの当てはめを、取り消した依頼には応える行を書かない。一括の答えの行は取り消した問いの番号を持てるが、その問いには当てない。持つ問いがどれも取り消されていれば、行を書かない
 13. direct message は、dashboard が進んでいる goal にだけ、応える先を持たない依頼として書く。goal を進めるセッションは、1 つの direct message に
     応える行を 1 つまで書き、acknowledgement は応える行を書いた後にだけ書く
+14. 証拠は、判定を持ち、最新の goal 契約の受け入れ条件の 1 つを逐語で指し、時差を持つ確かめた時刻を持つものだけを書く。証拠は書き換えず、
+    条件の今の判定は確かめた時刻の最も新しい証拠から組み立てる
+15. 進行中から受け入れ待ちへは、受け入れ条件ごとの今の判定がすべて満たしたで、どの条件も今の判定を決めた証拠が、goal が最後に
+    進行中へ入った状態の行 (合意か差し戻し) より後に書かれたときだけ進める。満たす道が無いの条件は、その条件を condition に持つ
+    取り消されていない問いに、問い 1 つへの人の答えがあるときだけ満たしたと同じに数え、一括の答えと答えの当てはめは数えない。
+    script が確かめるのは人の答えがあることだけで、答えの文が未達のまま進むことを述べているかは呼ぶ側が答えを読んでから保証する。
+    goal が引く issue がすべて片付いたかと、片付いた後の確かめの証拠かも呼ぶ側が保証する。受け入れ条件の無い契約は拒まない
+16. goal が引く issue の足し引きは、空白だけでない理由を持つものだけを書く
 """
 
 from __future__ import annotations
@@ -198,6 +220,7 @@ import re
 import sqlite3
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Literal, NamedTuple
 
@@ -213,7 +236,7 @@ def _load(name: str, path: Path):
 
 logbook = _load("swat_logbook", (HERE / "../../logbook/scripts/logbook.py").resolve())
 
-VERSION = "4"
+VERSION = "5"
 # goal の logbook の書き手 (書き込み先は書き手ごと)
 WRITERS = ("driver", "dialog", "dashboard")
 SCHEMA = [
@@ -236,10 +259,19 @@ ACTIVE_STATES = tuple(s for s in STATES if any(src == s for src, _ in TRANSITION
 TRACKERS = ("gh", "glab", "other")
 CONTRACT_KEYS = ("result", "acceptance", "invariants", "out_of_scope")
 QUESTION_KEYS = ("question", "options", "recommendation", "raised_by")
+# 問いの任意の鍵 condition (満たす道が無い受け入れ条件の扱いを問う問いの、その条件の文)
+QUESTION_CONDITION = "condition"
 # 問いの任意の鍵 item (CL の人が判断する件から積んだ問いの、CL の URL と件の番号) の鍵
 ITEM_KEYS = ("cl", "number")
 CL_URL_RE = re.compile(r"https?://\S+")
-EVIDENCE_KEYS = ("condition", "target", "checked_at", "fact")
+EVIDENCE_KEYS = ("condition", "target", "checked_at", "fact", "judgment")
+# 証拠の判定。受け入れ条件の今の判定は、確かめた時刻の最も新しい証拠の判定 (証拠の無い条件は未確認)
+MET = "満たした"
+NOT_YET_MET = "まだ満たしていない"
+NO_WAY_TO_MEET = "満たす道が無い"
+JUDGMENTS = (MET, NOT_YET_MET, NO_WAY_TO_MEET)
+# 証拠の無い条件の今の判定を人に示す語 (記録の値には None で持つ)
+UNCHECKED = "未確認"
 # logbook の message の種類 → この script の出力での行の kind (dashboard が書く人の答えは返答の message)
 ROW_KIND = {"reply": "answer"}
 # Command Message の言葉 → (遷移の元の状態, 先の状態, 本文の決まった文。差し戻しは人が入力した文なので None)
@@ -402,6 +434,7 @@ def _question_defs(conn: sqlite3.Connection) -> list[dict]:
              **{k: first["header"].get(k) for k in QUESTION_HEADER_KEYS}, "rows": [m["id"] for m in ms]}
         if "item" in first["header"]:
             q["item"] = first["header"]["item"]
+        q[QUESTION_CONDITION] = first["header"].get(QUESTION_CONDITION)
         out.append(q)
     return out
 
@@ -424,12 +457,109 @@ def _require_keys(body: object, keys: tuple[str, ...], what: str) -> dict:
 
 
 def set_contract(conn: sqlite3.Connection, contract: object) -> None:
+    """goal 契約の案を書く。受け入れ条件 (acceptance) が、空白だけでない文の重ならない (前後の空白を除いて比べる) list でなければ
+    書かずに RecordError (証拠と問いは条件を文の逐語で指すので、文でない要素・重なる文があると条件を 1 つに決められない)。"""
     body = _require_keys(contract, CONTRACT_KEYS, "goal 契約")
+    acceptance = body["acceptance"]
+    if (not isinstance(acceptance, list) or not all(isinstance(c, str) and c.strip() for c in acceptance)
+            or len({c.strip() for c in acceptance}) != len(acceptance)):
+        raise RecordError(f"goal 契約の受け入れ条件 (acceptance) は、空白だけでない文の重ならない list にする: {acceptance!r}")
     with _write(conn):
         state = current_state(conn)
         if state != "合意前":
             raise RecordError(f"goal 契約は合意前の間だけ書ける (今の状態: {state})。欄を変えるなら取り下げて新しい goal にする")
         _append(conn, "contract", body)
+
+
+def _acceptance_of(read: list[dict]) -> list[str] | None:
+    """読んだ行のうち最新の goal 契約の受け入れ条件。契約が無ければ None。"""
+    contracts = [r for r in read if r["kind"] == "contract"]
+    return contracts[-1]["acceptance"] if contracts else None
+
+
+def _acceptance_condition(read: list[dict], condition: object, what: str) -> str:
+    """condition が最新の goal 契約の受け入れ条件の 1 つと逐語で一致すれば、それを返す。契約が無いか一致しなければ RecordError。"""
+    acceptance = _acceptance_of(read)
+    if acceptance is None:
+        raise RecordError(f"goal 契約が無いので、{what}を受け入れ条件に照らせない")
+    if not isinstance(condition, str) or condition not in acceptance:
+        raise RecordError(f"{what}が、goal 契約の受け入れ条件のどれとも逐語で一致しない: {condition}")
+    return condition
+
+
+def _checked_at(value: object) -> datetime:
+    """証拠の確かめた時刻を、時差を持つ ISO 8601 の時刻として読む。読めないか時差が無ければ RecordError。"""
+    try:
+        at = datetime.fromisoformat(value) if isinstance(value, str) else None
+    except ValueError:
+        at = None
+    if at is None:
+        raise RecordError(f"証拠の確かめた時刻 (checked_at) を ISO 8601 の時刻として読めない: {value}")
+    if at.utcoffset() is None:
+        raise RecordError(f"証拠の確かめた時刻 (checked_at) が時差を持たない (例: 2026-12-02T10:00:00+09:00): {value}")
+    return at
+
+
+def add_evidence(conn: sqlite3.Connection, evidence: object) -> int:
+    """受け入れ条件の証拠を書く。鍵がそろわない・判定が JUDGMENTS のどれでもない・条件が最新の goal 契約の受け入れ条件と
+    逐語で一致しない (契約が無いときも)・確かめた時刻が時差を持つ ISO 8601 の時刻でなければ、書かずに RecordError。"""
+    body = _require_keys(evidence, EVIDENCE_KEYS, "証拠")
+    if body["judgment"] not in JUDGMENTS:
+        raise RecordError(f"証拠の判定 (judgment) が、{'・'.join(JUDGMENTS)} のどれでもない: {body['judgment']}")
+    _checked_at(body["checked_at"])
+    with _write(conn):
+        _acceptance_condition(rows(conn), body["condition"], "証拠の条件 (condition)")
+        return _append(conn, "evidence", body)
+
+
+def change_issue(conn: sqlite3.Connection, op: str, ref: str, reason: str) -> int:
+    """goal が引く issue を足し引きした行を書く。理由が空白だけなら書かずに RecordError。"""
+    if not reason.strip():
+        raise RecordError("issue を足し引きする理由が空。分かった事実と、事実が分かった issue か CL の ID を書く")
+    return append(conn, "issue", {"op": op, "ref": ref, "reason": reason})
+
+
+def acceptance_status(read: list[dict], questions: list[dict]) -> list[dict]:
+    """最新の goal 契約の受け入れ条件の順に、条件ごとの今の判定を組み立てる (契約が無ければ空)。
+
+    `judgment` は確かめた時刻 (時刻として比べる) が最も新しい証拠の判定で、同じ時刻なら後に書いた証拠の判定。証拠が無ければ
+    None (未確認)。`evidence` はその条件の証拠を確かめた時刻の新しい順に。`proceed_unmet` は、今の判定が満たす道が無いで、
+    その条件を condition に持つ取り消されていない問いに、問い 1 つへの人の答え (問いの今の行に応えた dashboard の答え・知らせ・
+    session で受けた答え) があるか (受け入れ待ちへ進む判定で、満たしたと同じに数える)。一括の答えと答えの当てはめは人の答えに数えない。
+    `unchecked_since` は、今の判定を決めた証拠 (`evidence` の先頭) が、goal が最後に進行中へ入った状態の行より前に書かれていれば、
+    その状態の行の遷移 (合意か差し戻し)。証拠が無い・進行中へ入った状態の行が無い・証拠が後に書かれたなら None。"""
+    entered = next((r for r in reversed(read) if r["kind"] == "state" and r["state"] == "進行中"), None)
+    by_condition: dict[str, list[dict]] = {}
+    for r in read:
+        if r["kind"] == "evidence":
+            by_condition.setdefault(r["condition"], []).append(r)
+    settled = {q[QUESTION_CONDITION] for q in questions if q.get(QUESTION_CONDITION) and q["answers"] and not q["canceled"]}
+    out = []
+    for condition in _acceptance_of(read) or []:
+        evidence = sorted(by_condition.get(condition, []), key=lambda e: (_checked_at(e["checked_at"]), e["id"]), reverse=True)
+        judgment = evidence[0]["judgment"] if evidence else None
+        stale = bool(evidence) and entered is not None and evidence[0]["id"] < entered["id"]
+        out.append({"condition": condition, "judgment": judgment, "evidence": evidence,
+                    "proceed_unmet": judgment == NO_WAY_TO_MEET and condition in settled,
+                    "unchecked_since": entered["transition"] if stale else None})
+    return out
+
+
+def _unmet_conditions(conn: sqlite3.Connection) -> list[str]:
+    """受け入れ待ちへ進めない条件を、条件と今の判定の文で。進めないのは、今の判定が満たしたでなく満たしたと同じにも数えない条件と、
+    `unchecked_since` を持つ条件 (その遷移の後に確かめていない)。"""
+    read = rows(conn)
+    out = []
+    for c in acceptance_status(read, _questions(conn)):
+        why = c["judgment"] or UNCHECKED
+        if c["unchecked_since"]:
+            why += f"。{c['unchecked_since']}の後に確かめていない"
+        elif c["judgment"] == MET or c["proceed_unmet"]:
+            continue
+        elif c["judgment"] == NO_WAY_TO_MEET:
+            why += "。この条件を condition に持つ取り消されていない問いに、問い 1 つへの人の答えが無い"
+        out.append(f"「{c['condition']}」({why})")
+    return out
 
 
 def set_state(conn: sqlite3.Connection, new: str, words: HumanWords | None, reason: str | None) -> None:
@@ -464,6 +594,8 @@ def _set_state(conn: sqlite3.Connection, new: str, words: str | None, reason: st
         raise RecordError("差し戻しには理由 (--reason) が要る")
     if name == "合意" and not rows(conn, "contract"):
         raise RecordError("goal 契約の案が無いまま合意にできない")
+    if (old, new) == ("進行中", "受け入れ待ち") and (unmet := _unmet_conditions(conn)):
+        raise RecordError(f"受け入れ条件の今の判定がすべて「{MET}」で、最後に進行中へ入った後に確かめたものでないので、受け入れ待ちへ進めない: {'、'.join(unmet)}")
     body: dict = {"state": new, "transition": name, **source}
     if words:
         body["words"] = words
@@ -544,6 +676,7 @@ def _item(item: object) -> dict:
 
 def add_question(conn: sqlite3.Connection, question: object) -> str:
     """問いを、dashboard に宛てた依頼の行として積む。item のある問いは、同じ item の問いが答えの有無によらず既にあれば RecordError (同じ件を重ねて積まない)。
+    condition のある問いは、condition が最新の goal 契約の受け入れ条件のどれとも逐語で一致しなければ RecordError。
 
     取り消した問いは数えない (close で取り消した CL が reopen されたら、同じ件を積み直せる)。"""
     body = _require_keys(question, QUESTION_KEYS, "問い")
@@ -553,6 +686,8 @@ def add_question(conn: sqlite3.Connection, question: object) -> str:
     if "item" in question:
         header["item"] = _item(question["item"])
     with _write(conn):
+        if QUESTION_CONDITION in question:
+            header[QUESTION_CONDITION] = _acceptance_condition(rows(conn), question[QUESTION_CONDITION], "問いの条件 (condition)")
         canceled = canceled_questions(conn)
         defs = _question_defs(conn)
         for q in defs:
@@ -1397,6 +1532,7 @@ def summarize(conn: sqlite3.Connection) -> dict:
     states = [r for r in read if r["kind"] == "state"]
     contracts = [r for r in read if r["kind"] == "contract"]
     row_qid = _row_qid(conn)
+    questions = _questions(conn)
     return {
         "version": meta["version"],
         "issue_repo": meta["issue_repo"],
@@ -1408,7 +1544,7 @@ def summarize(conn: sqlite3.Connection) -> dict:
         "contract": contracts[-1] if contracts else None,
         "issues": [ref for ref, on in issues.items() if on],
         "issue_changes": rows(conn, "issue"),
-        "questions": _questions(conn),
+        "questions": questions,
         "requests": [
             {**_row(m), "acknowledged": ("driver", m["id"]) in dialog_acks, "replied": ("driver", m["id"]) in answered}
             for m in logbook.messages(conn, writer="driver", recipient="dialog") if m["kind"] == "request"
@@ -1421,6 +1557,7 @@ def summarize(conn: sqlite3.Connection) -> dict:
             if m["kind"] == "notice" and not {"via", "reading", "undecided"} & set(m["header"])
         ],
         "evidence": [r for r in read if r["kind"] == "evidence"],
+        "conditions": acceptance_status(read, questions),
         "events": rows(conn, "event"),
         "undelivered": undelivered(conn),
         "direct_messages": direct_messages(conn),
@@ -1697,7 +1834,7 @@ def run(a: argparse.Namespace) -> int:
         elif a.cmd == "state":
             set_state(conn, a.state, _human_words_arg(a), a.reason)
         elif a.cmd == "issue":
-            append(conn, "issue", {"op": a.op, "ref": a.ref, "reason": a.reason})
+            change_issue(conn, a.op, a.ref, a.reason)
         elif a.cmd == "question":
             print(add_question(conn, _read_json(a.file)))
         elif a.cmd == "request":
@@ -1707,7 +1844,7 @@ def run(a: argparse.Namespace) -> int:
         elif a.cmd == "human-request-reply":
             print(human_request_reply(conn, a.source, _read_text(a.reply_file)))
         elif a.cmd == "evidence":
-            append(conn, "evidence", _require_keys(_read_json(a.file), EVIDENCE_KEYS, "証拠"))
+            add_evidence(conn, _read_json(a.file))
         elif a.cmd == "event":
             append(conn, "event", {"text": a.text})
         elif a.cmd == "unread":

@@ -19,6 +19,7 @@ stdout は次の key を持つ JSON 1 つ。
 | `reviewed` | 出力の `reviewed:` 行にそのまま載せる値 |
 | `round` | 「入力をそろえる」の `--round` に渡す値 (`first` / `re-review` / `re-review-widened`) |
 | `log_base` | collect の `--log-base` に渡す値。増分に絞れた再レビューの巡だけ前巡の `reviewed:` 行の左側で、それ以外は `null` |
+| `log_exclude` | collect の `--log-exclude` に渡す値。`取り込みを除外:` の巡だけ起点 branch の SHA で、それ以外は `null` |
 | `prev_stage` | 再レビューの巡の段階 (前巡の段階。args の段階の指定によらずこの値に決まる)。初回は `null` |
 | `prev_critical_areas` | 前巡の `段階:` 行の `(重要領域: <名前>)` の名前。無ければ `null` |
 | `rereview_round` | 再レビューの巡が何巡目の再レビューか (前巡の `再レビュー:` 行の `要` が載せた番号)。初回は `null` |
@@ -29,13 +30,15 @@ stdout は次の key を持つ JSON 1 つ。
 
 再レビューでは `prev=` の file を `<prev>` として読む。`notes` のうち、次の 2 つは以降の手順を変える。
 
-- `増分なし:` — 前巡の head から差分が無い。下の差分の確定の後、「入力をそろえる」を行わずに SKILL.md 手順 2 の「進行役の報告」へ進む (`観点:` 行は なし。「段階」の表で再レビューに走らせない観点の節には `走らせず: <理由>` (理由は段階と再レビューであること) を積む)
-- `増分に絞れず:` — amend / rebase で前巡の head が祖先でなくなり、`base` を起点 branch との merge-base へ広げた巡。`git diff <base>...<head>` は増分ではなく起点 branch からの全差分になる。段階・`<prev>`・`再レビュー:` 行・前巡の引き継ぎは再レビューのまま扱う
+- `増分なし:` — 前巡の head から増分 (起点 branch の取り込みを除く) が無い。下の差分の確定の後、「入力をそろえる」を行わずに SKILL.md 手順 2 の「進行役の報告」へ進む (`観点:` 行は なし。「段階」の表で再レビューに走らせない観点の節には `走らせず: <理由>` (理由は段階と再レビューであること) を積む)
+- `増分に絞れず:` — `base` を起点 branch との merge-base へ広げた巡。amend / rebase で前巡の head が祖先でなくなった巡が当たる。前巡の head の後に起点 branch を取り込み、その後に CL が足した変更 (取り込みの conflict の解消を含む) を 1 本の範囲で表せない巡も当たる。`git merge-tree --write-tree` が使えない git (exit 0・1 以外) で取り込みに手の変更が無いかを確かめられない巡も広げ、注記に exit code と stderr の 1 行目が載る。`git diff <base>...<head>` は増分ではなく起点 branch からの全差分になる。段階・`<prev>`・`再レビュー:` 行・前巡の引き継ぎは再レビューのまま扱う
 
-差分と commit 一覧を巡ごとに 1 度確定する。`--log-base` は resolve-range の `log_base` が `null` でないときだけ渡す — 渡さないと commit 本文が前巡の head から始まり、攻撃役が前巡までの commit message から挙げた主張を、反証者が出どころに無いと読み違える。`--pr-body` は args に `pr-body=` があるときだけ、その file を渡す。
+前巡の head の後に起点 branch を取り込み、CL が足した変更を取り込みより後の 1 本の範囲で表せる巡は、`base` が最も新しい取り込みの merge commit に絞られる。取り込んだ差分は範囲から外れ、`取り込みを除外:` の注記が付く。この注記は手順を変えない。
+
+差分と commit 一覧を巡ごとに 1 度確定する。`--log-base` は resolve-range の `log_base` が `null` でないときだけ渡す — 渡さないと commit 本文が前巡の head から始まり、攻撃役が前巡までの commit message から挙げた主張を、反証者が出どころに無いと読み違える。`--log-exclude` は resolve-range の `log_exclude` が `null` でないときだけ渡す — 渡さないと commit 本文に起点 branch から取り込んだ他の CL の commit が混ざる。`--pr-body` は args に `pr-body=` があるときだけ、その file を渡す。
 
 ```bash
-${CLAUDE_SKILL_DIR}/scripts/prepare-inputs.py collect --base <base> --head <head> [--log-base <log_base>] [--pr-body <PR・MR 本文の file>]
+${CLAUDE_SKILL_DIR}/scripts/prepare-inputs.py collect --base <base> --head <head> [--log-base <log_base>] [--log-exclude <log_exclude>] [--pr-body <PR・MR 本文の file>]
 ```
 
 stdout は `dir` (この呼び出しに専有の一時ディレクトリ) と、`diff` / `commits` / `commit_messages` / `numstat` / `changed_files` の file の path と、`issue_refs` (commit message と PR 本文から引いた issue ref と、その出どころ `commit_message` / `pr_body`) と、`notes` を持つ JSON 1 つ。対象 repo の `.gitattributes` が `linguist-generated` か `gitlab-generated` で生成物と宣言した file は `diff` の file から除き、除いた path を `notes` の `生成物を除外:` の行に返す (`numstat` と `changed_files` には残す。除いた path は「入力をそろえる」の script が観点ごとの prompt に載せる)。この `notes` は `diff` の file を読む観点 (欠陥探しを除く 4 つ) の節の注記へ積む。script が exit 非 0 で JSON を返さなかったときは `${CLAUDE_SKILL_DIR}/scripts/render-output.py failed --script prepare-inputs --reviewed <reviewed> --stderr=<stderr>` の出力を返す。

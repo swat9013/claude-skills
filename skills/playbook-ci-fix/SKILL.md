@@ -2,6 +2,8 @@
 name: playbook-ci-fix
 description: 既存 CL の CI 失敗修正を、原則の索引 Read から既存 branch への push までの番号付き step で通す playbook。
 disable-model-invocation: true
+metadata:
+  dispatch-when: 既存 CL の失敗した CI check を直す issue だけ (新規 CL を作る変更は対象外)。
 ---
 
 # CI 修正の playbook
@@ -10,7 +12,7 @@ disable-model-invocation: true
 
 ## 使い方
 
-入口は 2 つあり、どちらも届くのは本文 1 枚だけ。人が `/swat-skills:playbook-ci-fix` で開くか、spawn prompt から本 file の path を Read して開く。Read で開いたときは本文の `${CLAUDE_SKILL_DIR}` が literal のまま見えるので、本 file のディレクトリと読み替えて path を解決する。
+入口は 3 つあり、どれも届くのは本文 1 枚だけ。人が `/swat-skills:playbook-ci-fix` で開くか、人が名指しで起動した `task-router` が依頼を分類して本 file を Read で開くか、spawn prompt から本 file の path を Read して開く。Read で開いたときは本文の `${CLAUDE_SKILL_DIR}` が literal のまま見えるので、本 file のディレクトリと読み替えて path を解決する。
 
 - **step は本文のまま、番号順に 1 つずつ通す。** 要約・統合・並べ替えで変形した分だけ、必須工程が silent に欠ける。条件付きの step は、条件に当たらなければ何もせずに次の step へ進む
 - playbook を複数渡されたときは、渡された順に本文を Read し、その順に step を通す (並び順は渡す側の契約が決める)

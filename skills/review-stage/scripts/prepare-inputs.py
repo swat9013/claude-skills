@@ -149,14 +149,16 @@ def issue_refs(text: str) -> list[str]:
     return list(dict.fromkeys(f"{placement or ''}#{number}" for placement, number in TEXT_ISSUE_REF.findall(text)))
 
 
-def collect(base: str, head: str, log_base: str | None, pr_body: str | None = None) -> dict:
+def collect(base: str, head: str, log_base: str | None, pr_body: str | None = None, log_exclude: str | None = None) -> dict:
     out = Path(tempfile.mkdtemp(prefix="review-stage-"))
     log_range = f"{log_base or base}..{head}"
+    # 起点 branch から取り込んだ commit (log_exclude から届く commit) は他の CL のもので、この差分の主張ではない
+    log_excluded = (f"^{log_exclude}",) if log_exclude else ()
     generated = _generated_paths(base, head)
     files = {
         "diff": ("diff.txt", ("diff", f"{base}...{head}", "--", ":/", *(f":(top,exclude,literal){p}" for p in generated))),
         "commits": ("commits.txt", ("log", f"{base}..{head}", "--oneline")),
-        "commit_messages": ("commit-messages.txt", ("log", log_range, "--format=medium")),
+        "commit_messages": ("commit-messages.txt", ("log", log_range, *log_excluded, "--format=medium")),
         "numstat": ("numstat.txt", ("diff", "--numstat", f"{base}...{head}")),
         "changed_files": ("changed-files.txt", ("diff", "--name-only", f"{base}...{head}")),
     }
@@ -563,6 +565,7 @@ def main(argv: list[str]) -> int:
     c.add_argument("--base", required=True)
     c.add_argument("--head", required=True)
     c.add_argument("--log-base", help="commit message の起点。省略時は --base")
+    c.add_argument("--log-exclude", help="commit message から外す commit (そこから届く commit)。起点 branch から取り込んだ commit を外す")
     c.add_argument("--pr-body", help="PR・MR 本文の file。issue ref を引く元に足す")
     p = sub.add_parser("prompts", help="観点ごとの prompt file を組み立てる")
     p.add_argument("--dir", required=True, help="collect が返した dir")
@@ -584,7 +587,7 @@ def main(argv: list[str]) -> int:
     args = ap.parse_args(argv)
     try:
         if args.command == "collect":
-            result = collect(args.base, args.head, args.log_base, args.pr_body)
+            result = collect(args.base, args.head, args.log_base, args.pr_body, args.log_exclude)
         elif args.command == "rule-refs":
             result = rule_refs(args.base, args.head, args.design_doc, args.dir)
         else:

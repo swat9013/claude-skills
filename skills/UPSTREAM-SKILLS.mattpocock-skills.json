@@ -1,6 +1,6 @@
 {
   "repo": "mattpocock/skills",
-  "resolved_commit": "255351f0a1d3a3a1b6fcf87200c1110f5e8c5777",
+  "resolved_commit": "b2fb44151ea2afdfc7a15b5928eff495285e2dc4",
   "skills": [
     "ask-matt",
     "chief-of-staff",
@@ -19,6 +19,7 @@
     "improve-codebase-architecture",
     "loop-me",
     "migrate-to-shoehorn",
+    "perfect-docs",
     "pr",
     "prototype",
     "research",

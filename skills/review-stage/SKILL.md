@@ -169,7 +169,7 @@ prompt は進行役の報告の `prompts:` 行の `adversarial` の file の pat
 
 この手順で Read する leaf と原則の索引は、同じ context で Read 済みなら読み直さない。
 
-再レビューでは、今巡の指摘のうち前巡の指摘 (Act on / Consider / Noted / Dismissed) と Finding と Evidence の引用で一致するものを新規に数えず、前巡の側に寄せる。`増分に絞れず:` の注記がある巡 (amend / rebase で前巡の head が祖先でなくなり、範囲を起点 branch からの全差分へ広げた巡) に限らない。
+再レビューでは、今巡の指摘のうち前巡の指摘 (Act on / Consider / Noted / Dismissed) と Finding と Evidence の引用で一致するものを新規に数えず、前巡の側に寄せる。`増分に絞れず:` の注記がある巡 (前巡の head からの増分を 1 本の範囲で表せず、範囲を起点 branch からの全差分へ広げた巡) に限らない。
 
 再レビューでは、さらに `prev=` の file (`<prev>`) の Act on を 1 件ずつ `解消` / `未解消` に判定する。判定は進行役の報告の `diff` の file (増分の diff) の中に、直った箇所を具体物 (増分の file:line と引用) として挙げられるかで行う — 挙げられたものだけを `解消` にし、挙げられないものは `未解消` に倒す (読み取れなかったものを解消へ倒すと、open な指摘が根拠なしに消える)。行番号は前巡の修正で動くので、照合は Finding と Evidence の引用で当てる。この巡で走らせない観点 (Spec と原則) の前巡 Act on も、ここで同じように判定する。`増分なし:` の巡は全件 `未解消`。
 

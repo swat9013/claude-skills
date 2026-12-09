@@ -26,10 +26,19 @@ invariant (破ると巡を止める・exit 非 0 にする条件):
 7. 前巡が再レビュー `要` なのに reviewed 行の SHA が無ければ止まる
 8. git 自体が動かなければ exit 非 0 で、stderr の 1 行目に git のエラーを出す
 9. `log_base` は増分に絞れた再レビューの巡だけ前巡の `reviewed:` 行の左側で、それ以外は null
-   (増分に絞れなかった巡で渡すと、rebase の後は差分に無い upstream の commit message が混ざる)
+   (増分に絞れなかった巡で渡すと、rebase の後は差分に無い upstream の commit message が混ざる)。
+   `log_exclude` は取り込みの merge に base を絞った巡だけ起点 branch の SHA で、それ以外は null
+   (渡さないと、前巡の base から引く commit 本文に起点 branch から取り込んだ他の CL の commit が混ざる)
 10. 再レビューの段階は前巡の `段階:` 行の段階で、args の段階の指定は受けない
 11. `rereview_round` は再レビューの巡だけ、前巡の `要` が載せた再レビューの巡の番号で、初回は null。
     `要` が番号を持たなければ止まる (番号を 1 に戻すと、再レビューの上限に届かない)
+12. 前巡の head の後に起点 branch を取り込んだ再レビューは、最も新しい取り込みの merge を base にし、
+    取り込んだ差分を範囲に含めない。取り込みは、前巡の head から head への first-parent の鎖の merge のうち、
+    first parent 以外の親が起点 branch の祖先であるもの (既に起点 branch に入った topic branch の merge を含む)。
+    前巡の head からその merge までが conflict の解消も手の変更も無い取り込みだけでなければ (CL の commit か
+    conflict の解消を含めば)、増分に絞れなかった巡として起点 branch からの全差分へ広げる。`git merge-tree --write-tree`
+    が使えず (exit 0・1 以外) 手の変更が無いかを確かめられないときも広げ、その理由を注記に残す。
+    first parent 以外の親が起点 branch の祖先でない merge は CL の変更として増分に残す
 """
 
 from __future__ import annotations
@@ -43,6 +52,7 @@ import traceback
 from dataclasses import dataclass, field
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+from typing import NamedTuple
 
 # 停止理由の token。playbook はこの値で commit して呼び直すか止まるかを分ける。SKILL.md の
 # 停止テンプレートとも playbook とも機械では照合しない — 食い違っても playbook は「user へ報告して
@@ -58,6 +68,8 @@ STAGES = ("docs", "軽量", "標準")
 NOTE_NO_INCREMENT = "増分なし:"
 NOTE_WIDENED = "増分に絞れず:"
 BRANCHING_NOTE_PREFIXES = (NOTE_NO_INCREMENT, NOTE_WIDENED)
+# 手順を変える合図ではない注記
+NOTE_EXCLUDED_INTAKE = "取り込みを除外:"
 NOTE_GUESSED_REMOTE = "起点 remote を推定:"
 NOTE_LOCAL_UPSTREAM = "起点を local branch に:"
 NOTE_LOCAL_UPSTREAM_UNUSABLE = "local の追跡先を使えず:"
@@ -102,6 +114,7 @@ class Round:
     prev_critical_areas: str | None = None
     rereview_round: int | None = None
     log_base: str | None = None
+    log_exclude: str | None = None
     widened: bool = False
     notes: list[str] = field(default_factory=list)
 
@@ -358,18 +371,108 @@ def _resolve_rereview(r: Round, prev: Prev, range_arg: str | None, base_branch: 
         raise _other("範囲が解決しない", f"前巡の head {prev.head} が commit に解決しない")
     _check_worktree(r)
     if not _is_ancestor(r.base, r.head):
-        r.base = _merge_base(r.head, _start_branch_sha(base_branch, r.notes))
-        if r.base is None:
-            raise _other("範囲が解決しない", "HEAD と起点 branch に共通の祖先が無い")
-        r.widened = True
-        r.notes.append(f"{NOTE_WIDENED} 前巡の head が head の祖先でない — 起点 branch からの全差分を見た")
-        # 起点 branch からの全差分が空なら、前巡の指摘が指すコードごと無い。初回と同じく止める
-        if not _has_diff(r.base, r.head):
-            raise _other("差分が空", f"{r.base}..{r.head} に差分が無い (前巡の head も残っていない)")
-    else:
-        r.log_base = prev.base
-        if not _has_diff(r.base, r.head):
-            r.notes.append(f"{NOTE_NO_INCREMENT} 前巡の head から差分が無い")
+        _widen(r, _start_branch_sha(base_branch, r.notes), "前巡の head が head の祖先でない")
+        return
+    intake = _scan_intake(r.base, r.head, base_branch, r.notes)
+    if intake.unrepresentable is not None:
+        _widen(r, intake.start, intake.unrepresentable)
+        return
+    if intake.base is not None:
+        r.base = intake.base
+        r.log_exclude = intake.start
+        r.notes.append(
+            f"{NOTE_EXCLUDED_INTAKE} 前巡の head の後に起点 branch を取り込んだ {r.base} より後の増分だけを見た"
+        )
+    r.log_base = prev.base
+    if not _has_diff(r.base, r.head):
+        r.notes.append(f"{NOTE_NO_INCREMENT} 前巡の head から増分 (起点 branch の取り込みを除く) が無い")
+
+
+def _widen(r: Round, start: str, why: str) -> None:
+    """増分に絞れない再レビューの範囲を、起点 branch (start は解決済みの SHA) からの全差分へ広げる。"""
+    r.base = _merge_base(r.head, start)
+    if r.base is None:
+        raise _other("範囲が解決しない", "HEAD と起点 branch に共通の祖先が無い")
+    r.widened = True
+    r.notes.append(f"{NOTE_WIDENED} {why} — 起点 branch からの全差分を見た")
+    # 起点 branch からの全差分が空なら、前巡の指摘が指すコードごと無い。初回と同じく止める
+    if not _has_diff(r.base, r.head):
+        raise _other("差分が空", f"{r.base}..{r.head} に差分が無い (起点 branch からの全差分が空)")
+
+
+class ChainCommit(NamedTuple):
+    """first-parent の鎖の 1 commit。other_parents が空でなければ merge。"""
+
+    sha: str
+    first_parent: str
+    other_parents: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class IntakeScan:
+    """前巡の head から head までの、起点 branch の取り込みの読み。
+
+    取り込みが無ければ base も unrepresentable も None。1 本の範囲で表せれば base が最も新しい取り込みの merge、
+    表せなければ unrepresentable がその理由。start は起点 branch の SHA (鎖に merge が無ければ解決せず None)。
+    """
+
+    start: str | None = None
+    base: str | None = None
+    unrepresentable: str | None = None
+
+
+class MergeTreeUnavailable(Exception):
+    """`git merge-tree --write-tree` が conflict 以外の理由で失敗した (git 2.38 未満など)。"""
+
+
+UNREPRESENTABLE_INTAKE = "前巡の head の後に起点 branch を取り込み、CL が足した変更を 1 本の範囲で表せない"
+
+
+def _scan_intake(prev_head: str, head: str, base_branch: str | None, notes: list[str]) -> IntakeScan:
+    chain = _first_parent_chain(prev_head, head)
+    # 鎖に merge が無ければ起点 branch を解決しない — 解決できない repo の再レビューを止めないため
+    if not any(commit.other_parents for commit in chain):
+        return IntakeScan()
+    start = _start_branch_sha(base_branch, notes)
+    intakes = [
+        i for i, commit in enumerate(chain)
+        if any(_is_ancestor(parent, start) for parent in commit.other_parents)
+    ]
+    if not intakes:
+        return IntakeScan(start=start)
+    # 最も新しい取り込みとそれより古い鎖が、手を加えない取り込みだけなら、その merge を起点にできる
+    older = chain[intakes[0]:]
+    if older[-1].first_parent != prev_head:
+        return IntakeScan(start=start, unrepresentable=UNREPRESENTABLE_INTAKE)
+    for commit in older:
+        if len(commit.other_parents) != 1 or not _is_ancestor(commit.other_parents[0], start):
+            return IntakeScan(start=start, unrepresentable=UNREPRESENTABLE_INTAKE)
+        try:
+            clean = _is_clean_merge(commit)
+        except MergeTreeUnavailable as e:
+            return IntakeScan(
+                start=start,
+                unrepresentable=f"前巡の head の後に起点 branch を取り込み、git merge-tree が使えず ({e}) 取り込みに手の変更が無いかを確かめられない",
+            )
+        if not clean:
+            return IntakeScan(start=start, unrepresentable=UNREPRESENTABLE_INTAKE)
+    return IntakeScan(start=start, base=older[0].sha)
+
+
+def _first_parent_chain(base: str, head: str) -> list[ChainCommit]:
+    """base..head の first-parent の鎖。新しい順。"""
+    out = _git_out("rev-list", "--first-parent", "--parents", f"{base}..{head}")
+    return [ChainCommit(sha, first, tuple(others)) for sha, first, *others in (line.split() for line in out.splitlines())]
+
+
+def _is_clean_merge(commit: ChainCommit) -> bool:
+    """親が 2 つの merge が、git が組む tree そのまま (conflict の解消も手の変更も無い) か。"""
+    proc = _git("merge-tree", "--write-tree", commit.first_parent, commit.other_parents[0])
+    # exit 1 は conflict。それ以外の非 0 は merge-tree を使えない (古い git など)
+    if proc.returncode not in (0, 1):
+        reason = proc.stderr.strip().splitlines()
+        raise MergeTreeUnavailable(f"exit {proc.returncode}: {reason[0] if reason else '出力なし'}")
+    return proc.returncode == 0 and proc.stdout.splitlines()[0] == _git_out("rev-parse", f"{commit.sha}^{{tree}}")
 
 
 def _render_output():
@@ -418,6 +521,7 @@ def resolve(range_arg: str | None, base_branch: str | None, prev_path: str | Non
         "reviewed": r.reviewed(),
         "round": r.round(),
         "log_base": r.log_base,
+        "log_exclude": r.log_exclude,
         "prev_stage": r.prev_stage,
         "prev_critical_areas": r.prev_critical_areas,
         "rereview_round": r.rereview_round,

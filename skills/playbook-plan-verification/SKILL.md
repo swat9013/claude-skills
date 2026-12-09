@@ -2,6 +2,8 @@
 name: playbook-plan-verification
 description: 計画・spec の検証を、原則の索引 Read から判定の差し戻しまでの番号付き step で通す playbook。
 disable-model-invocation: true
+metadata:
+  dispatch-when: 計画・spec・ADR 案が実装可能で正本と整合しているかを検証し、判定を返す issue だけ (拮抗する設計判断の確定は対象外)。
 ---
 
 # 計画検証の playbook
@@ -10,7 +12,7 @@ disable-model-invocation: true
 
 ## 使い方
 
-入口は 2 つあり、どちらも届くのは本文 1 枚だけ。人が `/swat-skills:playbook-plan-verification` で開くか、spawn prompt から本 file の path を Read して開く。Read で開いたときは本文の `${CLAUDE_SKILL_DIR}` が literal のまま見えるので、本 file のディレクトリと読み替えて path を解決する。
+入口は 3 つあり、どれも届くのは本文 1 枚だけ。人が `/swat-skills:playbook-plan-verification` で開くか、人が名指しで起動した `task-router` が依頼を分類して本 file を Read で開くか、spawn prompt から本 file の path を Read して開く。Read で開いたときは本文の `${CLAUDE_SKILL_DIR}` が literal のまま見えるので、本 file のディレクトリと読み替えて path を解決する。
 
 - **step は本文のまま、番号順に 1 つずつ通す。** 要約・統合・並べ替えで変形した分だけ、必須工程が silent に欠ける。条件付きの step は、条件に当たらなければ何もせずに次の step へ進む
 

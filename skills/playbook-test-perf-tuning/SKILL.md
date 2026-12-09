@@ -13,7 +13,7 @@ metadata:
 
 ## 使い方
 
-入口は 2 つあり、どちらも届くのは本文 1 枚だけ。人が `/swat-skills:playbook-test-perf-tuning` で開くか、spawn prompt から本 file の path を Read して開く。Read で開いたときは本文の `${CLAUDE_SKILL_DIR}` が literal のまま見えるので、本 file のディレクトリと読み替えて path を解決する。
+入口は 3 つあり、どれも届くのは本文 1 枚だけ。人が `/swat-skills:playbook-test-perf-tuning` で開くか、人が名指しで起動した `task-router` が依頼を分類して本 file を Read で開くか、spawn prompt から本 file の path を Read して開く。Read で開いたときは本文の `${CLAUDE_SKILL_DIR}` が literal のまま見えるので、本 file のディレクトリと読み替えて path を解決する。
 
 - **step は本文のまま、番号順に 1 つずつ通す。** 要約・統合・並べ替えで変形した分だけ、必須工程が silent に欠ける。条件付きの step は、条件に当たらなければ何もせずに次の step へ進む
 

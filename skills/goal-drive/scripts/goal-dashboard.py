@@ -216,14 +216,17 @@ UNDELIVERED_AFTER = 300
 
 
 def _goal_view(g: dict) -> dict:
-    """画面に出す object (goal・判断待ち・答え・証拠・issue の参照・起きたこと) だけを残した goal の姿。
+    """画面に出す object (goal・判断待ち・答え・受け入れ条件と証拠・不変条件と範囲外・issue の参照と足した理由・起きたこと) だけを残した goal の姿。
 
     対話用のセッションへの依頼と、そのセッションからの知らせは出さない。人に宛てた依頼と知らせ (requests) と、状態から組み立てた待ち (waits) は出す。"""
     return {
         "id": g["id"],
         "state": g["state"],
         "result": g["contract"]["result"] if g["contract"] else None,
+        "invariants": g["contract"]["invariants"] if g["contract"] else [],
+        "out_of_scope": g["contract"]["out_of_scope"] if g["contract"] else [],
         "issues": g["issues"],
+        "issue_reasons": _issue_reasons(g),
         "questions": [
             {**{k: q.get(k) for k in ("qid", "at", "question", "options", "recommendation", "raised_by", "open", "item", "canceled")},
              "can_recommend": record.has_recommendation(q),
@@ -241,9 +244,35 @@ def _goal_view(g: dict) -> dict:
                      for r in g["human_requests"]],
         "waits": _waits(g),
         "decision": _decision(g),
-        "evidence": [{k: e.get(k) for k in record.EVIDENCE_KEYS} for e in g["evidence"]],
+        # 受け入れ条件ごとの今の判定と、今の判定を確かめていない遷移 (unchecked_since) は goal-record.py の組み立てをそのまま使う
+        # (判定が無ければ None。画面は record.UNCHECKED の語を出す)。受け入れ待ちへの遷移を拒む判定と、規則を 2 か所に持たないため
+        "conditions": [{"condition": c["condition"], "judgment": c["judgment"],
+                        "evidence": [{k: e.get(k) for k in record.EVIDENCE_KEYS} for e in c["evidence"]],
+                        "unchecked_since": c["unchecked_since"]}
+                       for c in g["conditions"]],
         "events": [{"at": ev["at"], "text": ev["text"]} for ev in g["events"]],
     }
+
+
+def _issue_reasons(g: dict) -> dict[str, str]:
+    """合意の後に足した issue の参照 → 足した理由。
+
+    変更の行を順に辿り、合意の後の add のうち、その時点で goal が引いていなかった ref への add だけを足したと数え、最後のそうした
+    add の理由を持つ。合意の前から引いていて、remove されずにもう一度 add された issue は持たない。"""
+    agreed = next((s["id"] for s in g["state_history"] if s.get("transition") == "合意"), None)
+    if agreed is None:
+        return {}
+    held: set[str] = set()
+    reasons: dict[str, str] = {}
+    for c in g["issue_changes"]:
+        if c["op"] == "add":
+            if c["id"] > agreed and c["ref"] not in held:
+                reasons[c["ref"]] = c["reason"]
+            held.add(c["ref"])
+        else:
+            held.discard(c["ref"])
+            reasons.pop(c["ref"], None)
+    return reasons
 
 
 def _waits(g: dict) -> list[dict]:
@@ -644,7 +673,7 @@ ul.plain{list-style:none;padding:0;margin:0}ul.plain>li{padding:var(--space-0-5)
 .overview a:hover{background:var(--muted)}
 .goal{max-width:60rem}
 a.ext{color:var(--primary)}a.ext:visited{color:var(--muted-foreground)}
-.issue{display:flex;flex-wrap:wrap;gap:0 var(--space-2)}
+.issue{display:flex;flex-wrap:wrap;gap:0 var(--space-2)}.issue .reason{flex-basis:100%}
 .issuehead{display:flex;flex-wrap:wrap;gap:var(--space-1);align-items:center;margin-bottom:var(--space-1)}
 @media (min-width:1180px){.panes[data-idle=true]{grid-template-columns:20rem minmax(0,1fr)}}
 @media (min-width:1440px){.goalview{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr);grid-template-areas:"goal session"}
@@ -694,7 +723,7 @@ PAGE = r"""<!doctype html><html lang="ja"><head><meta charset="utf-8">
 </section>
 </div>
 <div id="toasts" aria-live="polite"></div>
-<script>const TOKEN = __TOKEN__; const ICONS = __ICONS__; const ACTIVE_STATES = __ACTIVE_STATES__; const BADGE = __STATE_BADGES__;
+<script>const TOKEN = __TOKEN__; const ICONS = __ICONS__; const ACTIVE_STATES = __ACTIVE_STATES__; const BADGE = __STATE_BADGES__; const UNCHECKED = __UNCHECKED__;
 __SCRIPT__</script></body></html>
 """
 
@@ -1832,15 +1861,40 @@ function contractField(v) {
   }
   return h("div", {class: "pre"}, JSON.stringify(v));
 }
-function evidenceList(ev) {
-  return ev.length ? h("ul", {class: "plain"}, ev.map(function (e) {
-    return h("li", {}, md(e.condition),
-      h("div", {class: "meta"}, "確かめた対象: " + e.target + " / 確かめた時刻: " + e.checked_at), md(e.fact));
-  })) : h("p", {class: "sub"}, "証拠はまだ無い。");
+// EvidenceList: 受け入れ条件 1 つを 1 行にし、条件の文と今の判定 (証拠が無ければ UNCHECKED) を出し、今の判定を goal が最後に
+// 進行中へ入った遷移の後に確かめていなければ、その遷移も添える。その条件の証拠は、行の下の折りたたみに確かめた時刻の新しい順で出す
+// (components.md「goal の進み具合の component」(C33)〜(C35)・(C38)・(C39)・(C56))。
+// 折りたたみの既定の開閉は呼び出し側が決める (GoalSection は閉じる・受け入れの DecisionCard は開く。(C40)・(C41))
+function makeConditionRow(open) {
+  const li = h("li");
+  li.headPart = h("div");
+  li.countPart = h("span");
+  li.evidencePart = h("div");
+  li.fold = h("details", {class: "fold", open: open}, h("summary", {}, li.countPart), li.evidencePart);
+  li.append(li.headPart, li.fold);
+  return li;
+}
+function fillConditionRow(li, c) {
+  patch(li.headPart, [c.condition, c.judgment, c.unchecked_since], function (v) {
+    // 条件の文は記録の値で型を検査されないので、文字列でなければ contractField と同じく JSON の文字で出す (画面を止めない)
+    return [typeof v[0] === "string" ? md(v[0]) : JSON.stringify(v[0]), h("div", {class: "meta"}, "今の判定: " + (v[1] || UNCHECKED) + (v[2] ? " (" + v[2] + "の後に確かめていない)" : ""))];
+  });
+  li.fold.hidden = !c.evidence.length;
+  li.countPart.textContent = "証拠 (" + c.evidence.length + ")";
+  patch(li.evidencePart, c.evidence, function (ev) {
+    return h("ul", {class: "plain"}, ev.map(function (e) {
+      return h("li", {}, h("div", {class: "meta"}, "確かめた対象: " + e.target + " / 確かめた時刻: " + e.checked_at + " / 判定: " + e.judgment), md(e.fact));
+    }));
+  });
+}
+const NO_CONDITIONS = "受け入れ条件は無い。";
+function evidenceList(conditions, open) {
+  if (!conditions.length) return h("p", {class: "sub"}, NO_CONDITIONS);
+  return h("ul", {class: "plain"}, conditions.map(function (c) { const li = makeConditionRow(open); fillConditionRow(li, c); return li; }));
 }
 function decisionBody(g, d) {
   if (d.kind === "合意") return CONTRACT_FIELDS.map(function (f) { return [h("h4", {}, f[1]), contractField(d.contract[f[0]])]; });
-  return [h("h4", {}, "結果"), g.result == null ? h("p", {class: "sub"}, "無い。") : md(g.result), h("h4", {}, "証拠"), evidenceList(g.evidence)];
+  return [h("h4", {}, "結果"), g.result == null ? h("p", {class: "sub"}, "無い。") : md(g.result), h("h4", {}, "受け入れ条件"), evidenceList(g.conditions, true)];
 }
 function makeDecisionCard(g, d, isNew) {
   const goal = g.id;
@@ -1922,7 +1976,7 @@ function midDecision(c) { return c.confirming || c.sending !== null || !!(c.ta &
 // (focus があって描き直さなかった回は、前の版のまま残し、書き換わった後の版で送らない)
 function fillDecisionBody(c, g, d) {
   if (c.basis !== null && midDecision(c)) return;
-  if (patch(c.body, [d.kind, d.contract, g.result, g.evidence], function () { return decisionBody(g, d); })) c.basis = d.basis;
+  if (patch(c.body, [d.kind, d.contract, g.result, g.conditions], function () { return decisionBody(g, d); })) c.basis = d.basis;
 }
 function renderDecisions(goals, freshKeys) {
   const want = new Map();
@@ -2162,8 +2216,9 @@ function renderOverview(goals, counts) {
 }
 
 function makeSection(g) {
-  const s = Object.assign(sectionState(g.id, ui.atOpen), {gone: false, refs: [], fetching: false, fetchError: null, lastTry: 0,
-    head: h("h3"), result: h("div"), evidence: h("div"),
+  const s = Object.assign(sectionState(g.id, ui.atOpen), {gone: false, refs: [], issueReasons: {}, fetching: false, fetchError: null, lastTry: 0,
+    head: h("h3"), result: h("div"), conditionList: h("ul", {class: "plain"}), conditionEmpty: h("p", {class: "sub"}, NO_CONDITIONS),
+    scopeBody: h("div"),
     answeredHead: h("h4", {}, "答えた判断待ち"), answered: h("div"),
     eventsTitle: h("h4"), eventList: h("ul", {class: "plain"}),
     eventsEmpty: h("div", {}, h("h4", {}, "起きたこと"), h("p", {class: "sub"}, "まだ無い。")),
@@ -2172,9 +2227,13 @@ function makeSection(g) {
     refreshBtn: h("button", {class: "secondary", type: "button"})});
   s.refreshBtn.addEventListener("click", function () { fetchIssues(s); });
   s.events = h("details", {class: "fold"}, h("summary", {}, s.eventsTitle), s.eventList);
-  s.el = h("section", {class: "goal", id: domId(g.id)}, s.head, s.result, s.evidence, s.answeredHead, s.answered,
+  // 不変条件と範囲外は 1 つの折りたたみに入れる。details は 1 度だけ作り、読み直しでは中身だけを描き直す (開閉を保つ。components.md (C37))
+  s.scope = h("details", {class: "fold"}, h("summary", {}, h("h4", {}, "不変条件と範囲外")), s.scopeBody);
+  // 並びは 見出し・結果・受け入れ条件・不変条件と範囲外・goal が引く issue・答えた判断待ち・起きたこと (components.md (C2))
+  s.el = h("section", {class: "goal", id: domId(g.id)}, s.head, s.result,
+    h("h4", {}, "受け入れ条件"), s.conditionList, s.conditionEmpty, s.scope,
     h("h4", {}, "goal が引く issue"), h("div", {class: "issuehead"}, s.issueTime, s.refreshBtn), s.issueAlerts, s.issueList, s.issueEmpty,
-    s.events, s.eventsEmpty);
+    s.answeredHead, s.answered, s.events, s.eventsEmpty);
   s.session = makeSessionPanel(s);
   // 選んだ goal の節と SessionPanel (幅 1440px 以上で横に、未満で SessionPanel を上に積む。screens.md「領域」(C27)〜(C29))
   s.view = h("div", {class: "goalview", hidden: true}, s.el, s.session.el);
@@ -2200,8 +2259,10 @@ function renderSections(goals) {
 function fillSection(s, g) {
   patch(s.head, [g.id, g.state], function (v) { return [v[0], badge(v[1])]; });
   patch(s.result, g.result, function (r) { return r == null ? null : [h("h4", {}, "結果"), md(r)]; });
-  patch(s.evidence, g.evidence, function (ev) {
-    return [h("h4", {}, "証拠"), evidenceList(ev)];
+  s.conditionEmpty.hidden = g.conditions.length > 0;
+  patchKeyed(s.conditionList, g.conditions.map(function (c, n) { return [n + ":" + c.condition, c]; }), function () { return makeConditionRow(false); }, fillConditionRow);
+  patch(s.scopeBody, [g.invariants, g.out_of_scope], function (v) {
+    return [h("h4", {}, "不変条件"), contractField(v[0]), h("h4", {}, "範囲外"), contractField(v[1])];
   });
   const answered = g.questions.filter(function (q) { return !q.open; });
   s.answeredHead.hidden = !answered.length;
@@ -2220,7 +2281,11 @@ function fillSection(s, g) {
       return h("li", {}, h("div", {class: "meta"}, e.at), md(e.text));
     });
   });
-  if (JSON.stringify(s.refs) !== JSON.stringify(g.issues)) { s.refs = g.issues; paintIssues(s); }
+  if (JSON.stringify([s.refs, s.issueReasons]) !== JSON.stringify([g.issues, g.issue_reasons])) {
+    s.refs = g.issues;
+    s.issueReasons = g.issue_reasons;
+    paintIssues(s);
+  }
 }
 // 人の答えが答えの当てはめに勝つ (人の答えがあれば、その受け取りで見出しを決める)。運んだ答えの受け取りを先に見せる
 function answeredMark(q) {
@@ -2326,7 +2391,7 @@ function trackerTick() {
     if (((s.id === ui.selected && detailShown()) || (g && ACTIVE_STATES.includes(g.state))) && !s.gone && now - s.lastTry >= TRACKER_MS) fetchIssuesAuto(s);
   }
 }
-function fillIssueRow(li, i) {
+function fillIssueRow(li, i, reason) {
   patch(li.refPart, [li.dataset.key, i && i.url], function (v) { return extLink(v[1], v[0]); });
   patch(li.statePart, i, function (x) {
     if (!x) return null;
@@ -2334,6 +2399,9 @@ function fillIssueRow(li, i) {
     return [x.state, x.labels.length ? " [" + x.labels.join(", ") + "]" : ""];
   });
   patch(li.titlePart, i && i.title, function (t) { return t; });
+  // 合意の後に足した issue だけ、行の下に足した理由を出す (components.md (C36))
+  patch(li.reasonPart, reason || null, function (r) { return r && [h("span", {class: "meta"}, "足した理由:"), md(r)]; });
+  li.reasonPart.hidden = !reason;
   patch(li.clPart, i && !i.error ? i.closing_cls : undefined, function (cls) {
     if (cls === undefined) return null;
     if (!cls.length) return "CL: なし";
@@ -2365,9 +2433,10 @@ function paintIssues(s) {
     li.statePart = h("span");
     li.titlePart = h("span");
     li.clPart = h("span");
-    li.append(h("span", {class: "ihead"}, li.refPart, " ", li.statePart), li.titlePart, li.clPart);
+    li.reasonPart = h("div", {class: "reason"});
+    li.append(h("span", {class: "ihead"}, li.refPart, " ", li.statePart), li.titlePart, li.clPart, li.reasonPart);
     return li;
-  }, fillIssueRow);
+  }, function (li, i) { fillIssueRow(li, i, s.issueReasons[li.dataset.key]); });
 }
 
 // GoalTabs: 進んでいる goal (画面を開いた時点の群) の tab を 1 行に並べる (components.md「goal の進み具合の component」(C42)〜(C47))
@@ -2520,6 +2589,7 @@ def page(token: str) -> str:
             .replace("__ICONS__", json.dumps(ICONS))
             .replace("__ACTIVE_STATES__", json.dumps(ACTIVE_STATES, ensure_ascii=False))
             .replace("__STATE_BADGES__", json.dumps(STATE_BADGES, ensure_ascii=False))
+            .replace("__UNCHECKED__", json.dumps(record.UNCHECKED, ensure_ascii=False))
             .replace("__SCRIPT__", LOGIC + SCRIPT))
 
 

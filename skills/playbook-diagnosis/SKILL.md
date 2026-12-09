@@ -2,6 +2,8 @@
 name: playbook-diagnosis
 description: bug の診断を、原則の索引 Read から根本原因の記録・返却までの番号付き step で通す playbook。
 disable-model-invocation: true
+metadata:
+  dispatch-when: bug の根本原因を特定して記録する issue だけ (修正と、修正の PR は対象外)。
 ---
 
 # 診断の playbook
@@ -10,7 +12,7 @@ bug の根本原因を特定し、修正の判断材料として issue に残す
 
 ## 使い方
 
-入口は 2 つあり、どちらも届くのは本文 1 枚だけ。人が `/swat-skills:playbook-diagnosis` で開くか、spawn prompt から本 file の path を Read して開く。Read で開いたときは本文の `${CLAUDE_SKILL_DIR}` が literal のまま見えるので、本 file のディレクトリと読み替えて path を解決する。
+入口は 3 つあり、どれも届くのは本文 1 枚だけ。人が `/swat-skills:playbook-diagnosis` で開くか、人が名指しで起動した `task-router` が依頼を分類して本 file を Read で開くか、spawn prompt から本 file の path を Read して開く。Read で開いたときは本文の `${CLAUDE_SKILL_DIR}` が literal のまま見えるので、本 file のディレクトリと読み替えて path を解決する。
 
 - **step は本文のまま、番号順に 1 つずつ通す。** 要約・統合・並べ替えで変形した分だけ、必須工程が silent に欠ける。条件付きの step は、条件に当たらなければ何もせずに次の step へ進む
 
