@@ -37,7 +37,9 @@ metadata:
    - 当てる原則 leaf の絶対 path (`${CLAUDE_SKILL_DIR}/../principle-index/references/leaves/<name>.md` を絶対 path に直す)。どの依頼にも `principle-verify-the-real-artifact` を渡す。実装には `principle-structure-simplicity` (責務の置き場と共通化の有無) / `principle-intention-revealing-names` (識別子と概念名) / `principle-signature-intent` (引数とシグネチャ) / `principle-fail-loudly` (エラー処理とフォールバック) を渡す。テストを先に書かせるなら `principle-tdd-rhythm` (失敗するテストを先に置く) / `principle-test-level-allocation` (レベル) / `principle-test-as-spec` (名前と構造) も渡す
    - テストを先に書くか。条件: 振る舞いを追加・修正し、その対象にテストを書くと `principle-test-thickness-by-property` が決めるとき、先に書かせる。振る舞いが変わらない作業 (文書・設定・構造だけのリファクタリング) と、テストを書かない性質の対象 (推論で効く文を含む) では先に書かせない
 
-   直しを頼むとき (step 6 で落ちた受け入れ条件・step 7 のレビューで直すとした変更) は、終了した書く役を再開させず、元の依頼と前の報告と直す指摘の逐語を渡して新しく起動する。
+   書く役を起動する前に `${CLAUDE_SKILL_DIR}/../claude-config-reference/references/wait-for-report.md` を Read し (同じ context で Read 済みなら読み直さない)、そのとおりに起動して待つ。
+
+   直しを頼むとき (step 6 で落ちた受け入れ条件・step 7 のレビューで直すとした変更・書く役が報告を返さずに止まったときの残りの作業) は、終了した書く役を再開させず、元の依頼と前の報告と直す指摘の逐語を渡して新しく起動する。
 
 6. 受け入れ条件ごとに実物で確かめる。書く役の報告 (判定と証拠) は意図として受け、確かめる対象と手段を引くのに使う。`principle-verify-the-real-artifact` の根拠の強さの段で受け入れ条件を 1 つずつ確かめ、判定 (検証済み・未検証・判断不能) と到達した段を書き留める — step 7 の PR 説明文で使う。検証済みと書ける段はこの leaf に従い、判断不能は合格に数えない。書く役の commit は `git log` と `git diff` で確かめる。
 

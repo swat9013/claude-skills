@@ -3,8 +3,6 @@ name: cl-author
 description: 並列 CL 実装の CL 計画の 1 行を受け、変更を書く役に委ねてその行の CL を出し、レビューの出力を CL へ投稿するまでを受け持つ subagent。並列 CL 実装の親セッションが Agent tool の subagent_type で指名する。
 model: opus
 effort: medium
-experimental:
-  cacheTtl: 1h
 ---
 
 # CL を出す役

@@ -19,29 +19,41 @@ CL を出す前の差分を、差分の重さで選んだ **レビュー段階**
 
 **同時に立てる subagent の上限**: 5 体 (上の表の観点の数で、担い手を 1 度に並べる数と同じ)。本 skill を並列に走らせる呼び出し元は、1 巡が同時に占める subagent をこの値で数える。
 
+進行役・担い手・反証者のどれを起動する前にも、`${CLAUDE_SKILL_DIR}/../claude-config-reference/references/wait-for-report.md` を Read し (同じ context で Read 済みなら読み直さない)、そのとおりに起動して待つ。
+
 ## 進行の置き場
 
 範囲・段階・Spec 源の確定と入力の準備 ([references/runner.md](references/runner.md)) は 1 巡ごとに立てる **進行役** (subagent) が進め、手順 2 の担い手の起動から手順 5 までは進行役を起動した呼び出し元が進める。範囲と入力の準備は呼び出し元の作業の経過を使わないので、呼び出し元の context で進めると、その経過を tool 呼び出しのたびに読み直すことになる。担い手は呼び出し元が起動する — 進行役が起動すると、担い手の報告を進行役が書き写して返すことになり、長い書き写しは途中で止められることがある。区分には作業の文脈が要るので呼び出し元に残す。
 
-args に `runner` があれば、自分が進行役なので [references/runner.md](references/runner.md) を Read して「範囲」から「入力をそろえる」までを進め、手順 2 の「進行役の報告」を返して終える (担い手は起動しない)。無ければ自分が呼び出し元なので、PR・MR 本文が既にあれば file に置いて args に `pr-body=<file>` を足し (進行役は PR の有無を知らない)、`Agent` tool で `subagent_type: general-purpose` を指名して進行役を 1 体起動する。`name` を付けず (結果を受け取るだけの役割)、`isolation` を付けず (進行役は呼び出し元の作業ツリーの commit を読む)、`model` / `effort` を渡さず、prompt は次の 1 行だけにする — 作業の経緯を足すと、担い手へ渡らないはずの作者の意図が、進行役が組み立てる入力へ漏れる。
+呼び出し元は、PR・MR 本文が既にあれば file に置いて args に `pr-body=<file>` を足し (進行役は PR の有無を知らない)、`Agent` tool で `subagent_type: general-purpose` を指名して進行役を 1 体起動する。`name` を付けず (結果を受け取るだけの役割)、`isolation` を付けず (進行役は呼び出し元の作業ツリーの commit を読む)、`model` / `effort` を渡さず、prompt は次の形だけにする — 作業の経緯を足すと、担い手へ渡らないはずの作者の意図が、進行役が組み立てる入力へ漏れる。
 
 ```
-Skill tool で `swat-skills:review-stage` を args `runner <受け取った args>` で invoke し、references/runner.md の「範囲」から「入力をそろえる」までを進めて手順 2 の「進行役の報告」を返す。
+最初の message で、次のコマンドの起動と file の Read をすべて並べる (`docs/agents/` の file は、対象 repo に無ければ無いものとして進む)。コマンドの出力と file の中身は、その応答の結果として全文を受け取る (変数に入れて後の応答で表示し直さない・途中で切らない)。以降も、読んだもの・撃ったものの結果は同じ応答の結果で受け取り、1 つの message に並べられる呼び出しは並べる。続けて runner.md の手順を「範囲」から「入力をそろえる」まで進めて、同書の「進行役の報告」を返す。
+
+コマンド:
+cd '<対象 repo の作業ツリーの絶対 path>' && ${CLAUDE_SKILL_DIR}/scripts/prepare-inputs.py start --args='<受け取った args。無ければ空>'
+
+file:
+- ${CLAUDE_SKILL_DIR}/references/runner.md
+- ${CLAUDE_SKILL_DIR}/../issue-tracker-operations/references/placement.md
+- ${CLAUDE_SKILL_DIR}/../principle-index/references/leaves/principle-design-conformance.md
+- <対象 repo の作業ツリーの絶対 path>/docs/agents/issue-tracker.md
+- <対象 repo の作業ツリーの絶対 path>/docs/agents/domain.md
 ```
 
-`<受け取った args>` には、受け取った args に上の `pr-body=<file>` を足した文字列をそのまま渡す — 渡す側が解釈し直して書き換えると、`base=` や `issue=` が初回と食い違う。
+`<受け取った args>` には、受け取った args に上の `pr-body=<file>` を足した文字列をそのまま渡す (args の中の `'` だけは `'\''` と書く) — 渡す側が解釈し直して書き換えると、`base=` や `issue=` が初回と食い違う。
 
 進行役の最終報告の本文は、手順 5 の停止出力か「進行役の報告」の形をとる。本文の確かめ方と待ち方は、手順 2 の「全観点の待ち合わせと停止」の観点の報告と同じにする。
 
 - 手順 5 の停止出力が届いたら、それを本 skill の出力にして終える
 - 「進行役の報告」の形が届いたら、手順 2 の担い手の起動へ進む
-- 上の 2 つのどちらにも当たらないとき (起動できなかった・途中経過の文で終わった・完了通知が届いた後に tool の戻り・`<result>`・別の message のどれにも本文が無く走っている tool 呼び出しも残っていない) は、[references/runner.md](references/runner.md) を Read してその「範囲」から「入力をそろえる」までを自分の context で進めて担い手の起動へ進み、手順 5 の全節の注記の先頭に `進行役 未完了: <起きたこと>` を足す。その巡が止まるとき (「範囲」で止まる巡と、手順 2 の「全観点の待ち合わせと停止」で止まる巡) は、停止出力を組む `render-output.py` に `--runner-incomplete <起きたこと>` を足す (`停止理由:` の値の頭に `進行役 未完了: <起きたこと>;` が付く) — 費用が増えても、レビューを落とさない側を取る
+- 上の 2 つのどちらにも当たらないとき (起動できなかった・途中経過の文で終わった・完了通知が届いた後に tool の戻り・`<result>`・別の message のどれにも本文が無く走っている tool 呼び出しも残っていない) は、[references/runner.md](references/runner.md) を Read してその「範囲」から「入力をそろえる」までを自分の context で進める。停止出力になったら、それを本 skill の出力にして終える。ならなければ担い手の起動へ進み、手順 5 の全節の注記の先頭に `進行役 未完了: <起きたこと>` を足す。この巡で手順 2 の `render-output.py halted` を起動するときは `--runner-incomplete=<起きたこと>` も渡す (`停止理由:` の値の頭に付く)。費用が増えても、レビューを落とさない側を取る
 
 ## 1. 範囲・段階・Spec 源を確定する
 
 ### args
 
-args はどれも省略でき、順序は問わない。
+args はどれも省略でき、順序は問わない。空白で区切るので、空白を含む値は引用符で囲む。読めない語があっても止まらず、出力の注記に `args を読めず:` の行が載る。
 
 | 書式 | 意味 |
 |---|---|
@@ -51,9 +63,8 @@ args はどれも省略でき、順序は問わない。
 | `issue=<ref>[,<ref>…]` | Spec 源の issue。CL が複数の issue を閉じるなら `,` 区切りで全部。再レビューでも初回と同じ値を渡す (増分の commit message には issue の参照が無いことが多い) |
 | `prev=<file>` | 前巡の出力を保存した file。再レビューの `<prev>` をここから読む。[references/merge-check.md](references/merge-check.md) の「ready にするときの判定」の「判定の行の読み方」が判定の行とする行は読まない — 呼び出し元が CL を ready にするときに書き足す行で、本 skill の出力ではない |
 | `pr-body=<file>` | 既にある PR・MR の本文を置いた file。Spec 源と攻撃役の出どころになる |
-| `runner` | 自分が進行役である印 (節「進行の置き場」)。進行役の起動の prompt だけが付け、本 skill を呼ぶ側は書かない |
 
-範囲・段階・Spec 源を確定する手順は [references/runner.md](references/runner.md) の「範囲」「段階」「Spec 源」が持ち、進行役と代行の枝だけが Read する。その手順が起動する script は `${CLAUDE_SKILL_DIR}/scripts/resolve-range.py`・`${CLAUDE_SKILL_DIR}/scripts/prepare-inputs.py` (`collect` / `rule-refs` / `prompts`)・`${CLAUDE_SKILL_DIR}/scripts/render-output.py`・`${CLAUDE_SKILL_DIR}/../issue-tracker-operations/scripts/issue-fetch.py` (`command` / `read` / `body`) の 4 本 — 配布先の permission の提案は SKILL.md 本文から script を列挙するので、runner.md だけに置くと進行役が script を呼ぶたびに permission の確認で止まる。
+範囲・段階・Spec 源を確定する手順は [references/runner.md](references/runner.md) の「範囲」「段階」「Spec 源」が持ち、進行役と代行の枝だけが Read する。その手順が起動する script は `${CLAUDE_SKILL_DIR}/scripts/prepare-inputs.py` (`start` / `prompts`) と `${CLAUDE_SKILL_DIR}/scripts/render-output.py` の 2 本 — 配布先の permission の提案は SKILL.md 本文から script を列挙するので、runner.md だけに置くと進行役が script を呼ぶたびに permission の確認で止まる。
 
 本 skill の手順は `${CLAUDE_SKILL_DIR}/scripts/merge-check.py` (`command` / `check`) を起動しない。起動するのは merge 判定 ([references/merge-check.md](references/merge-check.md)) を Read した側で、上と同じ permission の理由でここに挙げる。
 
@@ -63,39 +74,7 @@ args はどれも省略でき、順序は問わない。
 
 ### 進行役の報告
 
-進行役の最終報告は、手順 5 の停止出力か次の形のどちらかだけにする — 「準備した」「これから起動する」といった途中経過を最終報告にすると、そこで進行役が終わり、巡が止まる。進行役は担い手を起動せず、この報告を返して終える。
-
-```markdown
-mode: <「範囲」の mode>
-再レビューの巡: <「範囲」の rereview_round。初回は なし>
-段階: <手順 5 の `段階:` 行の値>
-reviewed: <「範囲」の reviewed>
-paths: dir=<path> diff=<path> commit_messages=<path> spec=<path か なし> claim_sources=<path か なし>
-design-doc: <「入力をそろえる」で `--design-doc` に渡した行。行ごとに `design-doc:` を繰り返す。無ければ なし>
-観点: <「入力をそろえる」の `perspectives_line` (script が失敗した巡は、runner.md「段階」の表でこの巡に走らせる観点)。`増分なし:` の巡は なし>
-次巡: <「入力をそろえる」の `next_round_line` (script が失敗した巡は、同じ表の次巡の観点)。`増分なし:` の巡は なし>
-prompts: principle=<path か なし> spec=<path か なし> design=<path か なし> adversarial=<path か なし>
-
-## 欠陥探し
-
-<「範囲」「段階」「入力をそろえる」でその節へ積む注記。無ければ なし>
-
-## adversarial verification
-
-(同じ形)
-
-## 原則
-
-(同じ形)
-
-## Spec
-
-(同じ形)
-
-## 設計
-
-(同じ形)
-```
+進行役の報告の形は [references/runner.md](references/runner.md)「進行役の報告」が持つ。以降の手順が進行役の報告の `dir`・`diff`・`commit_messages`・`spec`・`claim_sources` と呼ぶのは、`paths:` 行の同じ名前の path。
 
 呼び出し元は、`観点:` 行の観点のうち、欠陥探しと、`prompts:` 行に path がある観点の担い手を起動する。`prompts:` 行に path が無い観点は起動しない (理由はその節の注記にある)。
 
@@ -115,7 +94,7 @@ Skill tool で Claude Code 組み込みの `code-review` skill (prefix なし。
 
 args は **effort `high` を先頭に置き**、続けて commit range を渡す — 先頭以外に書いた effort は読まれず、level を渡さないときと同じく session で前に指定した level を引き継いで走り、巡ごとに深さが揺れる。range は `reviewed:` 行の SHA で渡す (branch 名や単一 commit を渡すとそれ自体の差分と解釈され、別の差分をレビューする)。`code-review` の findings は、手順 3 以降の欄へ次のように読み替える: 指摘の要約 → Finding、それが起きる道筋 (どの入力・状態で、どこを通って壊れるか) → impact scenario、指す箇所 → Location、指摘が引いた差分の行 (無ければ Location の hunk の該当行) → Evidence、修正案 → Suggestion (無ければ省く)。
 
-subagent が `code-review` を invoke できなかったと返したときは欠陥探しを skip し、`## 欠陥探し` の注記へ `欠陥探し skip: <error>` と書く (他の観点は止めない)。subagent が報告を返さずに止まったとき (完了通知が失敗を示し、本文がどこにも無い) は、呼び出し元が自分の context で `code-review` を同じ args で invoke し、`## 欠陥探し` の注記へ `欠陥探しを呼び出し元で実行: <起きたこと>` と書く — 費用が増えても、欠陥探しを落とさない側を取る。
+subagent が `code-review` を invoke できなかったと返したときは欠陥探しを skip し、`## 欠陥探し` の注記へ `欠陥探し skip: <error>` と書く (他の観点は止めない)。subagent が報告を返さずに止まったとは、完了通知が失敗を示して本文がどこにも無いか、途中経過だけで終わって本文が後から届かないことをいう (見分け方は、冒頭で Read させる `wait-for-report.md` に従う)。このときは、呼び出し元が自分の context で `code-review` を同じ args で invoke し、`## 欠陥探し` の注記へ `欠陥探しを呼び出し元で実行: <起きたこと>` と書く — 費用が増えても、欠陥探しを落とさない側を取る。
 
 ### 原則・Spec・設計
 
@@ -139,7 +118,7 @@ prompt は進行役の報告の `prompts:` 行の `adversarial` の file の pat
 
 欠陥探し・adversarial verification・原則・Spec・設計のうち、その巡で起動した観点 (reviewer・攻撃役と欠陥探しの subagent) の最終報告が全部届いてから手順 3 へ進む。最終報告が届いたとは、その観点の報告の本文 (指摘の一覧か、指摘なしの旨か、`入力を読めず:` の行) を会話の中で読める状態をいう。本文の届く先は tool の戻り・完了通知の `<result>`・それらとは別の message のどれかで、tool の戻りや `<result>` が起動の通知か別の message の案内なら、それは本文ではない — 案内された message の本文を読む。完了通知の `<summary>` と `<status>` は担い手が止まった事実だけを示す — 指摘を持たないので、そこから節を書くと、届いていない報告の指摘が出力から黙って落ちる。
 
-起動した観点を 1 つずつ挙げて本文の有無を確かめ、本文の無い観点が残る間は、完了通知だけが届いた観点も含めて、手順 3 へ進まず、その観点の節も書かずに待つ。本文は別の作業の tool 呼び出しが続く間は届かないことがあるので、先に別の作業を進めたときも、終えてから同じように確かめる。
+起動した観点を 1 つずつ挙げて本文の有無を確かめ、本文の無い観点が残る間は、完了通知だけが届いた観点も含めて、手順 3 へ進まず、その観点の節も書かずに待つ。待ち方は、冒頭で Read させる `wait-for-report.md` に従う。本文は別の作業の tool 呼び出しが続く間は届かないことがあるので、先に別の作業を進めたときも、終えてから同じように確かめる。
 
 その巡で走らせる観点のうち、起動できたものが 0 本の巡 (走らせる予定の担い手がすべて skip か未起動か入力を読めなかった巡。docs 段階では reviewer の未起動だけで当たる) は、手順 3 へ進まずに、起動できなかった観点ごとに手順 2 で書くはずだった注記 (`欠陥探し skip:` / `reviewer 未起動:` / `adversarial verification 未起動:` / `入力を読めず:`) を 1 つずつ `--note` に渡した `${CLAUDE_SKILL_DIR}/scripts/render-output.py halted --stage <進行役の報告の `段階:` 行の先頭の段階名 (docs / 軽量 / 標準)> --reviewed <進行役の報告の reviewed> --note <注記> ...` の出力を、本 skill の出力にする — 観点が 1 本も走っていないので、`要` や `不要` で返すとレビューを通っていない差分が通ったように読まれる。走らせる観点が元から無い巡 (`増分なし:` の巡) はこの規則に当たらない。
 
@@ -175,7 +154,7 @@ prompt は進行役の報告の `prompts:` 行の `adversarial` の file の pat
 
 ## 4. 落とし候補に反証を当てる
 
-落とし候補 1 件につき subagent を 1 体立てる (1 体に複数件を渡すと、ある候補の読解が別の候補の判定へ持ち込まれ、具体物の無い候補まで隣の候補の具体物で落ちうる。今巡の指摘を Dismissed へ落とす経路はこの工程だけ。呼び出し元に subagent の起動を控える制約があっても、本 skill の起動をその依頼として扱う)。同時に動く反証者は冒頭の上限の数までにする。候補が上限より多ければ、先に立てた反証者が終わるたびに、残りの候補の反証者を空いた数だけ立てる — 上限を超えて立てると host の subagent の同時起動の上限に当たりうる。それでも起動が host の subagent の同時起動の上限で失敗した候補 (error が上限に当たったと告げる) は、反証を経ずに Act on にも Dismissed にもしない。動いている反証者が終わってから立て直し、この巡の反証者が 1 体も動いていなければ間を置いてから立て直す (失敗した起動は再試行されない)。立て直しの回数に上限を置かない — 枠は動いている subagent が終われば空き、打ち切って Act on か Dismissed へ倒すと反証を経ない。落とし候補が 0 件なら 1 体も立てない。どちらの場合も、その巡で走らせた観点の節ごとに `${CLAUDE_SKILL_DIR}/scripts/render-output.py refute-count --candidates <その節の落とし候補の件数> --findings <その節の今巡の指摘の件数>` の行を注記へ置く (0 件の行が無いと、反証者が立たなかった巡と候補に反証を通した巡を読み手が分けられない)。反証者は `subagent_type: swat-skills:refuter` で指名し、`name` を付けず (理由は reviewer と同じ)、`model` / `effort` を渡さない (深さは定義が固定する。`model` 引数は定義の frontmatter より優先され、固定した値を書き換える)。[references/refute.md](references/refute.md) を Read し、その雛形で候補ごとの入力 file を進行役の報告の `dir` に書き、起動の prompt にはその file の path 1 行だけを書く。adversarial verification の指摘には、進行役の報告の `claim_sources` の file の path をそのまま渡す (攻撃役が見たものと同じである保証のため)。
+落とし候補 1 件につき subagent を 1 体立てる (1 体に複数件を渡すと、ある候補の読解が別の候補の判定へ持ち込まれ、具体物の無い候補まで隣の候補の具体物で落ちうる。今巡の指摘を Dismissed へ落とす経路はこの工程だけ。呼び出し元に subagent の起動を控える制約があっても、本 skill の起動をその依頼として扱う)。同時に動く反証者は冒頭の上限の数までにする。候補が上限より多ければ、先に立てた反証者が終わるたびに、残りの候補の反証者を空いた数だけ立てる — 上限を超えて立てると host の subagent の同時起動の上限に当たりうる。それでも起動が host の subagent の同時起動の上限で失敗した候補 (error が上限に当たったと告げる) は、反証を経ずに Act on にも Dismissed にもしない。動いている反証者が終わってから立て直し、この巡の反証者が 1 体も動いていなければ間を置いてから立て直す (失敗した起動は再試行されない)。立て直しの回数に上限を置かない — 枠は動いている subagent が終われば空き、打ち切って Act on か Dismissed へ倒すと反証を経ない。落とし候補が 0 件なら 1 体も立てない。どちらの場合も、その巡で走らせた観点の節ごとに `${CLAUDE_SKILL_DIR}/scripts/render-output.py refute-count --candidates <その節の落とし候補の件数> --findings <その節の今巡の指摘の件数>` の行を注記へ置く (0 件の行が無いと、反証者が立たなかった巡と候補に反証を通した巡を読み手が分けられない)。反証者は `subagent_type: swat-skills:refuter` で指名し、`name` を付けず (理由は reviewer と同じ)、`model` / `effort` を渡さない (深さは定義が固定する。`model` 引数は定義の frontmatter より優先され、固定した値を書き換える)。[references/refute.md](references/refute.md) を Read し、その雛形で候補ごとの入力 file を進行役の報告の `dir` に書き、起動の prompt にはその file の path 1 行だけを書く。adversarial verification の指摘には、進行役の報告の `claim_sources` の file の path をそのまま渡す (攻撃役が見たものと同じである保証のため)。本文が届いたかは手順 2 の「全観点の待ち合わせと停止」と同じに確かめる。
 
 この名前が解決しないときは `general-purpose` で代替しない — 代替すると反証工程だけが呼び出し元のモデルへ黙って戻る。**代わりに反証工程だけを打ち切り、落とし候補を Act on に載せて手順 5 へ進む** (反証していないので落とせない。症状の上限は手順 3 に従う)。その巡で走らせた観点の節すべての注記へ (落とし候補の有無によらない — 反証者の欠落は巡全体の事実で、候補 0 件の節でも次巡で同じことが起きる) `反証 skip: <error が挙げた available agents の一覧>` を足す。手順 2 の結果は既に揃っているので、ここで出力ごと止めるとその分が捨てられる。
 
@@ -191,11 +170,11 @@ prompt は進行役の報告の `prompts:` 行の `adversarial` の file の pat
 
 各節は先頭に注記行を積み、続けて区分ごとの見出しを置く。注記は、節「進行の置き場」と各手順がその節の注記へ置くとした行と、進行役の報告がその節に積んだ注記の全行。段階の表で走らせない観点の節の `走らせず: <理由>` は進行役の報告がその節に積んでおり、それを写し、`## adversarial verification` には攻撃役の報告の `壊せなかった主張:` の項目をそのまま写す — 攻めて何も破れなかった巡と、攻めが浅かった巡を読み手が見分ける材料になる。空の見出しには「該当なし」と 1 行書く。
 
-観点が 1 つも走らずに止まる巡 (「範囲」の `stop` と、resolve-range か prepare-inputs collect の失敗、手順 2 の「全観点の待ち合わせと停止」の巡) は、観点の節を並べず、`render-output.py` (`stop` / `failed` / `halted`) が組む次の形の 4 行だけを返す (並べる相手の走った観点が無い)。止まった巡も出力を返すのは、呼び出し元がこの出力を保存して PR へ残すため。
+観点が 1 つも走らずに止まる巡 (範囲で止まる巡、範囲か差分の確定に失敗した巡、手順 2 の「全観点の待ち合わせと停止」の巡) は、観点の節を並べず、`render-output.py` (`stop` / `failed` / `halted`) が組む次の形の 4 行だけを返す (並べる相手の走った観点が無い)。止まった巡も出力を返すのは、呼び出し元がこの出力を保存して PR へ残すため。
 
 ```
 段階: <未判定 | docs | 軽量 | 標準> — 停止
-reviewed: <「範囲」の reviewed。呼び出し元が書くときは進行役の報告の `reviewed:` 行>
+reviewed: <レビューする範囲。呼び出し元が書くときは進行役の報告の `reviewed:` 行>
 再レビュー: 停止 — <未 commit | reviewer 未起動 | その他: <自由文>>
 停止理由: <詳細 1 行>
 ```

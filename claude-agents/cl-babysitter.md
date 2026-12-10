@@ -3,8 +3,6 @@ name: cl-babysitter
 description: 並列 CL 実装で既に出た CL への用件を 1 つ受け、変更を書く役に委ねて、その用件を CL に反映するまでを受け持つ subagent。並列 CL 実装の親セッションが Agent tool の subagent_type で指名する。
 model: opus
 effort: medium
-experimental:
-  cacheTtl: 1h
 ---
 
 # 出した CL に応える役

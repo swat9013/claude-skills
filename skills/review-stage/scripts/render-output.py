@@ -8,7 +8,7 @@
 subcommand ごとに出すもの:
 
 - `stop`: 「範囲」で止まる巡 (resolve-range の `stop`) の 4 行
-- `failed`: resolve-range か prepare-inputs collect が JSON を返さなかった巡の 4 行
+- `failed`: 範囲の確定 (resolve-range) か差分の取得 (prepare-inputs) が失敗した巡の 4 行
 - `halted`: 担い手を 1 本も起動できなかった巡の 4 行 (`停止理由:` は起動できなかった観点の注記から組む)
 - `rereview`: 観点が走った巡の `再レビュー:` 行 (`要` なら、次の巡が何巡目の再レビューかを載せる)
 - `refute-count`: `反証対象:` の注記行

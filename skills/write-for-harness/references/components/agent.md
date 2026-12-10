@@ -28,7 +28,14 @@ inline subagent を agent 定義に切り出すのは、次の**どれか 1 つ*
 
 ## prompt cache の TTL
 
-- **呼び出し元や他の agent の返事を 5 分以上待つことがある役割 (起動後に SendMessage で再開される役割を含む) は、frontmatter に次の形で書く。** subagent の prompt cache は既定で 5 分で切れ、待った後の最初の呼び出しが context 全体を書き直す。待たずに終わる役割には書かない — 1 時間の TTL は cache の書き込み単価を上げるので、待たない役割では費用が増えるだけになる。
+- **既定では `cacheTtl` を書かず、subagent の既定の 5 分で動かす。** 変えるかは、待つ長さでなく実行の記録で決める — 長く待つ役割でも、harness の定期の起床などで要求が入れば間隔は 5 分以内に収まることがあり、入らない環境では 5 分を超えうる。`5m` も書かない — 既定と同じ値で、利用者が環境変数 `ENABLE_PROMPT_CACHING_1H` で選んだ 1 時間を上書きする。
+- **`cacheTtl: 1h` を書くのは、続く 2 つの要求の間隔が 5 分を超えることが多く、書き直しの費用が 1h の割増を上回ると確かめた役割だけ。多いかは次の費用の比較で判定し、回数や割合の閾値を別に置かない。** 確かめるのは実行の記録 (transcript の usage と時刻) で、記録の無い新しい役割には書かない。write の単価は、5 分が入力の 1.25 倍、1h が 2 倍。cache read の単価は model ごとに違う。公式の pricing (<https://platform.claude.com/docs/en/about-claude/pricing>) で引く。
+  - 割増 = 1h で動かしたときの cache write の全 token × (1h の write の単価 − 5 分の write の単価)
+  - 書き直しの費用 = 書き直しの token × (5 分の write の単価 − cache read の単価)。書き直しの token は、5 分を超え 1 時間以内の間隔の後の各要求が、1h なら cache から読める token の合計
+  - 1h で動いた記録では、書き直しの token は、該当する各要求の cache read の合計。割増の cache write は、記録の値をそのまま使う
+  - 5 分で動いた記録では、書き直しの token は、該当する要求ごとに、直前の要求の cache read と cache write の和からその要求の cache read を引いた値 (0 未満なら 0) の合計。割増の cache write は、記録の cache write の全 token から書き直しの token を引いた値
+
+`1h` を書くときの形:
 
 ```yaml
 experimental:
@@ -80,7 +87,7 @@ haiku を選ぶのは、次の **4 つをすべて**満たす仕事だけ。1 �
 | `tools` | - | 使える tool の列挙。省略すると全 tool を継承する |
 | `model` | - | alias・モデル ID・`inherit`。選べる値は [models](../models.md) の表。省略すると環境変数 `CLAUDE_CODE_SUBAGENT_MODEL`、それも無ければ呼び出し元の model になる |
 | `effort` | - | `low` / `medium` / `high` / `xhigh` / `max`。モデルが対応しない段を指定すると、指定以下で対応する最高の段で動く |
-| `experimental` | - | 実験的な設定の入れ物。`cacheTtl` (`5m` / `1h`) で subagent の prompt cache の TTL を決める。書く条件は「prompt cache の TTL」 |
+| `experimental` | - | 実験的な設定の入れ物。`cacheTtl` (`5m` / `1h`) で subagent の prompt cache の TTL を決める。既定では書かない。書く条件は「prompt cache の TTL」 |
 
 model の決まり方は、Agent tool の `model` 引数 → 定義の `model` → 環境変数 `CLAUDE_CODE_SUBAGENT_MODEL` → 呼び出し元の model の順。
 
@@ -90,7 +97,7 @@ agent 定義を新設・編集する前、または skill に subagent の起動
 
 - [ ] 切り出す条件のどれに当たるかを言えるか (言えないなら inline のままにする)
 - [ ] frontmatter に `model` と `effort` を両方書いたか (`model: inherit` の役割は `effort` を書かない)
-- [ ] 返事を 5 分以上待つ役割にだけ、`experimental` の `cacheTtl: 1h` を書いたか
+- [ ] `experimental` の `cacheTtl` を省いたか。`1h` を書いたなら、要求の間隔が 5 分を超えることが多く、書き直しの費用が 1h の割増を上回ると、実行の記録の費用の比較で確かめたか
 - [ ] haiku を選んだなら、4 条件をすべて満たすか。検索や複数手順を伴う役割に `effort: low` を付けていないか
 - [ ] `tools` が役割に要るものだけか。読み取りだけの役割から書き込み系 tool を外し、`Bash` はコマンドの実行が要る役割にだけ残したか。外部の人が書きうる文を読む読み取り・判定の役割を、読み取りの tool だけに絞ったか
 - [ ] 本文に、一部の呼び出し元しか使わない手順を入れていないか

@@ -77,7 +77,8 @@ class Refetch(Exception):
     """取得結果の file が使えない。message が取り直す理由。"""
 
 
-def fetch_commands(tracker: str, repo: str, numbers: list[int], with_blocked_by: bool) -> list[str]:
+def fetch_commands(tracker: str, repo: str, numbers: list[int] | list[str], with_blocked_by: bool) -> list[str]:
+    """issue ごとの取得コマンド。番号と置き場に埋める前の印 (`<N>` など) を渡すと、雛形になる。"""
     repo = shlex.quote(repo)  # 出力の行はそのまま Bash で撃たれる
     if tracker == "gh":
         fields = f"{GH_FIELDS},{GH_BLOCKED_BY}" if with_blocked_by else GH_FIELDS
@@ -172,6 +173,15 @@ def normalize(form: str, data: dict) -> dict:
     }
 
 
+def read_result(path: Path, number: int) -> dict:
+    """取得結果の file を検査し、共通の鍵にして返す。使えなければ Refetch。"""
+    form, data = _load(path, number)
+    try:
+        return normalize(form, data)
+    except (KeyError, TypeError, AttributeError) as e:
+        raise Refetch(f"{form} の形で値の形が違う ({path}: {e!r})") from e
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -196,14 +206,9 @@ def main(argv: list[str] | None = None) -> int:
         print("\n".join(fetch_commands(args.tracker, args.repo, args.numbers, args.with_blocked_by)))
         return 0
     try:
-        form, data = _load(args.file, args.number)
+        normalized = read_result(args.file, args.number)
     except Refetch as e:
         print(f"取り直す: {e}", file=sys.stderr)
-        return 2
-    try:
-        normalized = normalize(form, data)
-    except (KeyError, TypeError, AttributeError) as e:
-        print(f"取り直す: {form} の形で値の形が違う ({args.file}: {e!r})", file=sys.stderr)
         return 2
     if args.cmd == "read":
         print(json.dumps(normalized, ensure_ascii=False, indent=2))

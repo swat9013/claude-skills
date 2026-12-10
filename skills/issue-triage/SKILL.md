@@ -55,7 +55,7 @@ issue ごとに 1 つの区分に決める。規範とは対象 repo の CLAUDE.
 
 ## 3. `ready-for-agent` にする前の検査 (区分 1・3)
 
-1. 区分 1・3 の issue をまとめて `swat-skills:ready-for-agent-review` を Skill tool で invoke する。args は issue 置き場と `#<N>` の見出しで、見出しの下に §1 の取得結果の file の path と、書き換え案がある issue はその逐語を、`ready-for-agent-review` の手順 1 が定める並びで置く (下の手順 2 で invoke し直すときも同じ file を渡す — 検査した本文と `ready-for-agent` を付ける時点の本文の食い違いは、§5 の比較が検知する)
+1. 区分 1・3 の issue をまとめて `swat-skills:ready-for-agent-review` を Skill tool で invoke する。args は issue 置き場と `#<N>` の見出しで、見出しの直下に §1 の取得結果の file の path を `取得結果: <path>` の 1 行で置き、書き換え案がある issue はその逐語を、`ready-for-agent-review` の手順 1 が定める並びで置く (下の手順 2 で invoke し直すときも同じ file を渡す — 検査した本文と `ready-for-agent` を付ける時点の本文の食い違いは、§5 の比較が検知する)
 2. 返答を逐語で file に写し、`${CLAUDE_SKILL_DIR}/scripts/review-reply.py <返答の file> --invoked <N>=<その issue で invoke した回数> ...` で issue ごとの行き先を出す (手順 1 のまとめての invoke を 1 回目と数え、invoke は 1 issue につき 2 回まで) — 要約や自分の見立てで行き先を決めると、検査を通っていない本文に `ready-for-agent` が付く。行き先ごとに次のとおり扱う:
 
    - `invoke し直す`: 指摘の修正案を書き換え案に当て、その issue だけで invoke し直す。invoke し直すときも Skill tool で invoke する — Agent に手順を読ませて代わりに回すと、その回が上限に数えられない

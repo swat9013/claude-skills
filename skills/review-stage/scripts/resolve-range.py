@@ -85,7 +85,7 @@ PREV_STAGE_LINE = re.compile(r"^段階: (\S+)(.*)$", re.MULTILINE)
 # 名前が括弧を含む (「永続データの更新 (削除・migration 等の不可逆操作を含む)」) ので、行末の `)` まで読む
 PREV_CRITICAL_AREAS = re.compile(r"\(重要領域: (.+)\)\s*$")
 
-# prepare-inputs.py prompts の --round に渡す値
+# 巡の種類の値。prepare-inputs.py start が round.json の "round" に書き、prompts が読み戻す
 ROUND_FIRST = "first"
 ROUND_REREVIEW = "re-review"
 ROUND_WIDENED = "re-review-widened"
