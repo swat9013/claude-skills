@@ -174,7 +174,7 @@ Claude Code 内蔵 sandbox の設定。macOS / Linux / WSL2 で動く。
 | 群 | entry | 根拠 |
 |---|---|---|
 | sandbox 本体 | `enabled: true` / `failIfUnavailable: true` / `autoAllowBashIfSandboxed: true` / `allowUnsandboxedCommands: false` | 起動不能時に unsandboxed へ黙って fallback させない。`dangerouslyDisableSandbox` による脱出を全面禁止 |
-| sandbox 脱出 (普遍) | `excludedCommands` に `gh:*` / `glab:*` / `herdr:*` と、subprocess で gh・herdr を起動する skill script の tilde path | **sandbox の設計由来**の制約。`gh` / `glab` は credential (`~/.config/gh` 等) が sandbox の credential 保護で読めず起動失敗、`herdr` は socket connect が遮断される。**除外したコマンドには sandbox の制約が一切かからない**ので、守りは permission 層だけになる — 破壊的な subcommand を含むものは deny と対で扱う |
+| sandbox 脱出 (普遍) | `excludedCommands` に `gh:*` / `glab:*` / `hc:*` / `herdr-app:*` と、subprocess で gh・glab を起動する skill script の tilde path | **sandbox の設計由来**の制約。`gh` / `glab` は credential (`~/.config/gh` 等) が sandbox の credential 保護で読めず起動失敗、`hc` と `herdr-app` は socket connect が遮断される。**除外したコマンドには sandbox の制約が一切かからない**ので、守りは permission 層だけになる — 破壊的な subcommand を含むものは deny と対で扱う |
 | filesystem 書込 | `allowWrite` に `~/.claude/metrics` / `~/.cache/uv` / `~/.local/state/swat-skills` | 順に permission 記録・uv 実行の cache・goal-drive の goal の記録。いずれも cwd 外なので既定では書けない |
 | network | `allowedDomains` に `github.com` / `api.github.com` / `*.githubusercontent.com` / `codeload.github.com` / `api.anthropic.com` / `statsig.anthropic.com` | ここまでが実依存の最小。言語 ecosystem の domain (`pypi.org` / registry 系) は**適用先の依存に合わせてアレンジ提案で足す** |
 
@@ -205,7 +205,7 @@ swat-skills の script を指す entry は、marketplace 形を install 形態�
 
 **表の tilde の entry だけでは足りないことがある。** 照合は両辺とも文字列そのままで、rule 側の `~` はホームへ展開されない。skill が `${CLAUDE_PLUGIN_ROOT}` / `${CLAUDE_SKILL_DIR}` 経由で script を起動して絶対 path に解決される環境では、tilde entry に当たらない。**この症状 (表の entry を入れても ask が出続ける) が出たら**、`$HOME` を展開した絶対 path 版 (marketplace 形は version segment のみ `*`) を足す。適用先の settings は個別環境のファイルなので絶対 path を書いてよい。
 
-`sandbox.excludedCommands` にも同じ parse 規則が効く。script を除外するときは表と同じ形式で書き、**literal な tilde path の単文で起動する** — `${CLAUDE_SKILL_DIR}` 展開 (絶対 path) / 変数間接 / 複合コマンド (`for` ループ・`VAR=x` 前置) 経由の起動は照合されず、script が sandbox 内に落ちて subprocess の gh / herdr が即死する。
+`sandbox.excludedCommands` にも同じ parse 規則が効く。script を除外するときは表と同じ形式で書き、**literal な tilde path の単文で起動する** — `${CLAUDE_SKILL_DIR}` 展開 (絶対 path) / 変数間接 / 複合コマンド (`for` ループ・`VAR=x` 前置) 経由の起動は照合されず、script が sandbox 内に落ちて subprocess の gh / glab が即死する。
 
 ## entry を足す / 足さない基準 (手順 4-5 アレンジ提案の判断軸)
 

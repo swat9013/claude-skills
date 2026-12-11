@@ -9,7 +9,8 @@ goal を進めるセッション・対話用のセッション・dashboard (goal
 goal の状態の行 (契約・状態・issue・証拠・起きたこと) は `driver_rows` に、goal を進めるセッションだけが書く。
 依頼・知らせ・問い・人の答え・答えの当てはめ・取り消しと acknowledgement は、同じ file の中の goal の logbook に書く (読み書きは knowledge の logbook の
 `logbook.py` を module として読んで行う)。logbook の書き込み先は書き手ごとに分かれ、`driver` は goal を進めるセッション、
-`dialog` は対話用のセッション、`dashboard` は dashboard だけが書く。subcommand の群 (`driver` / `dialog`) が書き手を決める。
+`dialog` は対話用のセッション、`dashboard` は dashboard と人の画面 (`human` の群を通す) だけが書く。subcommand の群 (`driver` / `dialog` /
+`human`) が書き手を決め、`human` の群は `dashboard` の書き込み先に書く。
 依頼は種類が request、知らせは notice、dashboard が書く人の答えと Command Message (人が画面で送った合意・受け入れ・差し戻しの言葉。
 どの言葉かを header の `command` に、画面に出した記録の版を header の `basis` に持つ) は reply の message にする。本文は文面だけで、goal が要る欄
 (依頼の宛先の名前・問いの番号) は message の header に置く。知らせが応える依頼の行は、header ではなく message の応える先
@@ -60,7 +61,7 @@ goal を進めるセッション (`driver`):
   受け手は dashboard で、人が画面で確かめたと操作したときに acknowledgement が、応えたときに応える行 (このセッションに宛てた返答) が付く。
   `--issue` は依頼が指す issue で、同じ issue への依頼に応える行の無いもの (今の行に応える行も取り消しも無い依頼) があれば、書かずに exit 1。
   goal が受け入れ済みか取り下げなら、dashboard は終わった goal の対応待ちを出さず依頼が人に届かないので、書かずに exit 1
-  (人には `herdr notification show` で知らせる)
+  (同じ中身を goal を進めるセッションの発話で人に伝える)
 - `driver human-request-reply <db> dashboard:<行の番号> --reply-file <file>`: dashboard の人の応えの行から人に宛てた依頼の扱いが決まらない
   とき、人の文への返事の file (空は exit 1) を本文にした問い直しの行をその依頼に書き、行の番号を出す。header に、決まらなかった応えの行
   (`unresolved`) と、元の依頼が issue を指せば同じ `issue` を持つ。問い直しの行が依頼の今の行になり、依頼は応える行の無い依頼に戻る
@@ -163,6 +164,18 @@ goal を進めるセッション (`driver`):
   行の番号を出す。受け手は dashboard で、人が確かめたと操作したときに acknowledgement が付く。応える行は付かない。
   `--request` は、このセッションが受けた依頼の行 (画面に出す書き手の名前を、その宛先の名前から引く。その依頼に応える行が付くと、dashboard は知らせを出さなくなる)。
   その依頼に応える行が既にあるか、その依頼についての知らせが既にあれば、書かずに exit 1
+
+人の画面 (`human`。dashboard と同じ判定で読み、dashboard と同じ関数で dashboard の書き込み先に書く。人の画面だけが呼び、goal を進める
+セッション・対話用のセッション・issue を実装する役は呼ばない):
+
+- `human pending <db>`: 答えの無い問いと、応える行の無い人に宛てた依頼 (知らせは含めない) を、今の行・thread・問い直しを踏まえて
+  `{"items": [...]}` の JSON で出す。item は goal に依らない形で、種類 `kind` (`question` か `request`)・今の行 `ref`・`id` (問いの番号か、
+  依頼の最初の行)・問いの文か依頼文 `text`・選択肢 `options`・推奨 `recommendation`・問いを上げた作業 `raised_by` (依頼は `[]`・null・null)・
+  最初の行の時刻 `at`・`thread` を持つ。goal が受け入れ済みか取り下げなら、items は空
+- `human answer <db> Q<n> --file <答えの file>`: 問い 1 つへの人の答えを、dashboard の答えと同じ行として書き、行の番号を出す
+- `human reply <db> driver:<行の番号> (--file <応えの file> | --done)`: 人に宛てた依頼の今の行に、dashboard の人の応えと同じ応える行を書き、
+  行の番号を出す (acknowledgement が無ければ一緒に書く)。`--done` は dashboard の「済んだ」と同じ決まった文を書く
+- `human answer`・`human reply` は、goal が受け入れ済みか取り下げなら書かずに exit 1 (dashboard は終わった goal の対応待ちを出さない)
 
 exit code: 0 = 成功 / 1 = 記録の規則に反する操作か、読めない記録 (理由を stderr) / 2 = 引数の誤り /
 3 = `wait-ack` の時間切れ。
@@ -1119,7 +1132,7 @@ def _require_active_goal(conn: sqlite3.Connection) -> None:
     state = current_state(conn)
     if state not in ACTIVE_STATES:
         raise RecordError(f"goal は {state} で、受け入れ済み・取り下げの goal には人に宛てた依頼を書かない (dashboard が対応待ちに出さず、"
-                          "人に届かない)。同じ中身を herdr notification show で人に知らせる")
+                          "人に届かない)。同じ中身を goal を進めるセッションの発話で人に伝える")
 
 
 def driver_human_request(conn: sqlite3.Connection, text: str, issue: str | None = None) -> int:
@@ -1312,6 +1325,48 @@ def open_human_requests(conn: sqlite3.Connection) -> list[dict]:
     if current_state(conn) not in ACTIVE_STATES:
         return []
     return [r for r in human_requests(conn) if r["open"]]
+
+
+def _pending_item(kind: str, ref: str, item_id: str, text: str, header: dict, at: str, thread: list[dict]) -> dict:
+    """人の画面が出す対応待ちの 1 件。問いの選択肢・推奨・問いを上げた作業は header の鍵 (QUESTION_HEADER_KEYS) から引く (依頼は持たない)。"""
+    asked = kind == "question"
+    return {"kind": kind, "ref": ref, "id": item_id, "text": text, "options": header.get("options", []) if asked else [],
+            "recommendation": header.get("recommendation") if asked else None,
+            "raised_by": header.get("raised_by") if asked else None, "at": at, "thread": thread}
+
+
+def pending(conn: sqlite3.Connection) -> list[dict]:
+    """goal の記録から読む対応待ち: 答えの無い問いと応えの無い人に宛てた依頼を、dashboard と同じ判定 (今の行・thread・問い直しを踏まえる) で。"""
+    questions = [] if current_state(conn) not in ACTIVE_STATES else [
+        _pending_item("question", f"driver:{q['rows'][-1]}", q["qid"], q["question"], q, q["at"], q["thread"])
+        for q in _questions(conn) if q["open"]
+    ]
+    requests = [
+        _pending_item("request", r["ref"], r["first"], r["text"], {}, r["at"], r["thread"])
+        for r in open_human_requests(conn) if r["kind"] == "request"
+    ]
+    return questions + requests
+
+
+def _require_human_writes(conn: sqlite3.Connection) -> None:
+    """終わった goal には人の画面から書かない (dashboard が終わった goal の対応待ちを出さないのと揃える)。"""
+    state = current_state(conn)
+    if state not in ACTIVE_STATES:
+        raise RecordError(f"goal は {state} で、受け入れ済み・取り下げの goal の対応待ちには答えも応えも書かない")
+
+
+def human_screen_answer(conn: sqlite3.Connection, qid: str, text: str) -> int:
+    """人の画面が、問い 1 つへの人の答えを dashboard の答えと同じ行として書く。"""
+    with _write(conn):
+        _require_human_writes(conn)
+        return answer(conn, qid, text)
+
+
+def human_screen_reply(conn: sqlite3.Connection, target: tuple[str, int], text: str) -> int:
+    """人の画面が、人に宛てた依頼の今の行 target に dashboard の人の応えと同じ行を書く。"""
+    with _write(conn):
+        _require_human_writes(conn)
+        return human_reply(conn, target, text)
 
 
 def undelivered(conn: sqlite3.Connection) -> list[dict]:
@@ -1797,6 +1852,19 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     s.add_argument("--request", type=int, required=True)
     s.add_argument("--question", type=_qid)
     s.add_argument("--file", required=True)
+
+    h = roles.add_parser("human").add_subparsers(dest="cmd", required=True)
+    h.add_parser("pending").add_argument("db", type=Path)
+    s = h.add_parser("answer")
+    s.add_argument("db", type=Path)
+    s.add_argument("question", type=_qid)
+    s.add_argument("--file", required=True)
+    s = h.add_parser("reply")
+    s.add_argument("db", type=Path)
+    s.add_argument("request", type=_row_ref("driver"))
+    text = s.add_mutually_exclusive_group(required=True)
+    text.add_argument("--file")
+    text.add_argument("--done", action="store_true")
     return p.parse_args(argv)
 
 
@@ -1828,6 +1896,14 @@ def run(a: argparse.Namespace) -> int:
                 print(dialog_human_notice(conn, a.request, _read_text(a.file)))
             else:
                 print(notice(conn, a.request, a.question, _read_text(a.file)))
+            return 0
+        if a.role == "human":
+            if a.cmd == "pending":
+                _print_json({"items": pending(conn)})
+            elif a.cmd == "answer":
+                print(human_screen_answer(conn, a.question, _read_text(a.file)))
+            else:
+                print(human_screen_reply(conn, a.request, HUMAN_DONE if a.done else _read_text(a.file)))
             return 0
         if a.cmd == "contract":
             set_contract(conn, _read_json(a.file))
