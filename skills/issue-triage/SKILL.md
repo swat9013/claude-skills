@@ -21,7 +21,7 @@ issue 置き場と CL 置き場は `${CLAUDE_SKILL_DIR}/../issue-tracker-operati
 - issue を閉じる open CL を控える。数える CL も見つけ方も `body-rewrite.md` の「open CL の確かめ」に従い、同節の script で列挙する (gh の閉じる関連は上の取得結果の file を script に渡して引く。`read` の出力の `closed_by` が null の tracker では同書のとおり別に引く)
 - close の 3 種 (重複・既に直っている・前提が変わった) は、この題名の一覧と、`git fetch` 後の `origin/<既定 branch>` で本文が名指す file・識別子を `git show` / `git grep` した結果の 2 つだけで確かめる。どちらにも当たらなければ、3 種のどれでもない (未着手) とみなす — 決定記録や過去 PR を広く読みに行くと、1 件の triage の費用が上限なく増える (この限りは close の確かめに当てる。close 以外の区分の判定では、§2 が定義する規範 (決定記録を含む) をこの限りに縛らずに読む。決定記録は対象 repo の `docs/agents/domain.md` が案内する置き場から引き、案内が無ければ読まない — 規約の path や既定の名前で探すと、置き場を宣言で入れ替えた repo では別の場所を読む)。cwd は人の checkout でありうるので HEAD は動かさない
 - 未着手とみなす前に、本文が課題とする対象 (file・識別子・番号で挙げた規則や節。番号で挙げたものは番号ごとに 1 つ) を全部、`git show origin/<既定 branch>:<path>` で読み、本文が課題とする状態を示す今の文を file:line つきで引用する。今は無いものを足す対象は、足す先の file と、`git grep` で当たらなかった語を引用の代わりにする。挙げた対象の一部しか引用しないと、起票の前に直った対象を未着手と書き、直す所の無い対象に worker が着手する。引用できない対象 (既に直っている・無くなった) が全部なら close にし、一部なら §2 の引用できない対象の項に従う。本文が前提とする変更 (別の issue の実装や open CL がこれから足す file・規範) に当たる対象は、どちらにも数えずに §2 の前提の項で扱う
-- `wontfix` は、本文の中身を `docs/agents/issue-tracker.md` の「follow-up issue の起票」節の「単位の外」の箇条と、その節に repo が足した補足に照らして決め、`wontfix` の判定の基準に当てるのはその節だけにする — 補足を外すと、起票する側だけが補足を当て、閉じる判定と起票の判定の基準が割れる。「単位の外」の箇条は、cwd を対象 repo にして `${CLAUDE_SKILL_DIR}/../issue-tracker-operations/scripts/follow-up-criteria.py --defaults ${CLAUDE_SKILL_DIR}/../issue-tracker-operations/references/filing-criteria-defaults.md` で引く。節に箇条が欠けていれば script は既定の値の箇条を `出典: 既定の値` の印つきで返す — skill の手順で起票する側も同じ既定の値を読むので、その起票と判定が割れない。exit 3 (節なし) と exit 2 (読めない) なら基準が無いので `wontfix` にせず、exit 2 はその旨を §6 の末尾に 1 行添える
+- `wontfix` は、本文の中身を `docs/agents/issue-tracker.md` の「follow-up issue の起票」節の「単位の外」の箇条と、その節に repo が足した補足に照らして決め、`wontfix` の判定の基準に当てるのはその節だけにする — 補足を外すと、起票する側だけが補足を当て、閉じる判定と起票の判定の基準が割れる。「単位の外」の箇条は、cwd を対象 repo にして `${CLAUDE_SKILL_DIR}/../issue-tracker-operations/scripts/follow-up-criteria.py --defaults ${CLAUDE_SKILL_DIR}/../issue-tracker-operations/references/filing-criteria-defaults.md` で引く。節に箇条が欠けていれば script は既定の値の箇条を `出典: 既定の値` の印つきで返す — skill の手順で起票する側も同じ既定の値を読むので、その起票と判定が割れない。exit 3 (節なし) と exit 2 (読めない) なら基準が無いので `wontfix` にせず、exit 2 はその旨を §6 の末尾に 1 行添える。本文の「説明する軽微な不適合」節 (`${CLAUDE_SKILL_DIR}/../issue-tracker-operations/references/minor-nonconformity.md` の「上流の課題の issue で挙げる形」) が 2 件以上を挙げる issue には、「単位の外」の箇条を `wontfix` の判定に当てない — issue-restructure が承認を経て起こした上流の課題で、起票の宣言が issue にするとした種類に数える
 - 同じ session で呼ばれ直したとき、この skill の手順で Read する plugin 内の file (`${CLAUDE_SKILL_DIR}` から辿る leaf と `references/`) は、前の実行で読んだ結果が context に見えていれば読み直さない (compaction で要約されていれば読み直す) — plugin 内の file は実行の間で変わらない。対象 repo の宣言 (`docs/agents/*.md`)・tracker の状態 (本文・コメント・label・open CL・題名の一覧)・`git fetch` は実行ごとに引き直す — 前の実行の後に、人や呼び出し元が cwd を更新し、issue を起票し、label を付け替え、CL を出しうるので、前の結果を使うと古い状態で振り分ける。基準は `body-rewrite.md` の「基準の保存」に従って実行ごとに決める。前の実行で会話へ返した文面も持ち越さない — §6 のブロックには同じ文面でも逐語で書き直し、§6 の「既にある」コメントにも数えない (呼び出し元が投稿するのは今回返したブロックの文面で、会話へ返しただけの文面は tracker に無い)
 
 ## 2. 振り分ける
@@ -55,13 +55,15 @@ issue ごとに 1 つの区分に決める。規範とは対象 repo の CLAUDE.
 
 ## 3. `ready-for-agent` にする前の検査 (区分 1・3)
 
+`ready-for-agent-review` は候補のある issue で `transcript-query` を使い、その起動に network を要しうる。依存を取得できなければ、`ready-for-agent-review` が候補のある issue を停止で返す。
+
 1. 区分 1・3 の issue をまとめて `swat-skills:ready-for-agent-review` を Skill tool で invoke する。args は issue 置き場と `#<N>` の見出しで、見出しの直下に §1 の取得結果の file の path を `取得結果: <path>` の 1 行で置き、書き換え案がある issue はその逐語を、`ready-for-agent-review` の手順 1 が定める並びで置く (下の手順 2 で invoke し直すときも同じ file を渡す — 検査した本文と `ready-for-agent` を付ける時点の本文の食い違いは、§5 の比較が検知する)
 2. 返答を逐語で file に写し、`${CLAUDE_SKILL_DIR}/scripts/review-reply.py <返答の file> --invoked <N>=<その issue で invoke した回数> ...` で issue ごとの行き先を出す (手順 1 のまとめての invoke を 1 回目と数え、invoke は 1 issue につき 2 回まで) — 要約や自分の見立てで行き先を決めると、検査を通っていない本文に `ready-for-agent` が付く。行き先ごとに次のとおり扱う:
 
    - `invoke し直す`: 指摘の修正案を書き換え案に当て、その issue だけで invoke し直す。invoke し直すときも Skill tool で invoke する — Agent に手順を読ませて代わりに回すと、その回が上限に数えられない
    - `区分 4 (判断)`: `深掘り` の論点が決まるまで本文を `ready-for-agent` にできない。ほかの指摘の修正案も当てず、invoke し直さずに区分 4 (判断) へ振り直す
    - `振り直し`: 2 回目でも指摘が残った。残った論点に応じて区分 2・4 (判断)・4 (人手)・`needs-info` へ振り直す
-   - `停止: ...`: `ready-for-agent` にせずに停止 (原因は環境・道具) として返し、script が写した停止理由と次の手順を §6 の停止に写す。次の手順が写っていない停止の、人が次にやることは triage をやり直すこととする。script が exit 2 で終えたら、その返答の issue をすべてこの停止として返す。2 回目の後も未反証が残った停止で、未反証の理由が報告の未着なら、人が次にやることは、呼び出し元がこの skill の実行を `name` なしで起動し直すこととする
+   - `停止: ...`: `ready-for-agent-review` が返した停止は invoke し直さない (道具の起動の失敗や transcript を読めないことは、やり直しても変わらない)。`ready-for-agent` にせずに停止 (原因は環境・道具) として返し、script が写した停止理由と次の手順を §6 の停止に写す。次の手順が写っていない停止の、人が次にやることは triage をやり直すこととする。script が exit 2 で終えたら、その返答の issue をすべてこの停止として返す。2 回目の後も未反証が残った停止で、未反証の理由が報告の未着なら、人が次にやることは、呼び出し元がこの skill の実行を `name` なしで起動し直すこととする
 3. 指摘が follow-up issue の文案 (規範の衝突を裁定したときの、負けた規範を直す issue) を含んでいたら、最後に返った文案を控える
 4. 手順 2 の script が `ready-for-agent` と出した issue は、行き先を `ready-for-agent` に決める (label を付けるのは §5 の 4)
 

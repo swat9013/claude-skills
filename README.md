@@ -60,7 +60,7 @@ Claude Code 自身の設定 (CLAUDE.md / permission / skill / MCP) を実際の�
 | --- | --- | --- |
 | `claude-config-reference` | 自動 | Claude Code の Computational harness (settings / permission / hook script) の仕様・レビュー観点と、仕様を一次情報で確かめるときの情報源の順を持つ参照知識。 |
 | `dev-env-best-practices` | 自動 | 開発環境構築時に言語/FW 別のベストプラクティス reference と構築観点を引き出す。 |
-| `issue-tracker-operations` | 自動 | issue tracker への操作 (本文の書き換え・状態の label の付け替え・close / reopen・親子の関係の記録・依存先の記録) の手順と、issue 置き場・CL 置き場の解決順と、issue 本文の要素と、tracker ごとの issue の取得結果の鍵の正本。 |
+| `issue-tracker-operations` | 自動 | issue tracker への操作 (本文の書き換え・状態の label の付け替え・close / reopen・親子の関係の記録・依存先の記録) の手順と、issue 置き場・CL 置き場の解決順と、issue 本文の要素と、tracker ごとの issue の取得結果の鍵の正本と、起票しないとした欠陥 (軽微な不適合) を CL の説明文に残す形と集め方。 |
 | `logbook` | 自動 | agent どうしの依頼・知らせ・返答を、届いたかを確かめられる行として受け渡す呼び出し口。 |
 | `principle-index` | コマンド / 自動 | 原則 leaf 全件の適用条件を 1 行ずつ並べた索引。 |
 | `transcript-query` | コマンド / 自動 | Claude Code の transcript を読み取り専用で問い、出力先の path と件数と劣化の meta を返す観測の呼び出し口。 |
@@ -80,6 +80,7 @@ Claude Code 自身の設定 (CLAUDE.md / permission / skill / MCP) を実際の�
 | `playbook-plan-verification` | コマンド | 計画・spec の検証を、原則の索引 Read から判定の差し戻しまでの番号付き step で通す playbook。 |
 | `playbook-ci-fix` | コマンド | 既存 CL の CI 失敗修正を、原則の索引 Read から既存 branch への push までの番号付き step で通す playbook。 |
 | `playbook-conflict-resolution` | コマンド | 既存 CL の merge conflict 解消を、原則の索引 Read から既存 branch への push までの番号付き step で通す playbook。 |
+| `playbook-dev-ops-env-audit` | コマンド | 既にある repo の開発・運用環境を観点ごとに実物で点検し、不足を人の承認の後に issue へ落とす playbook。 |
 | `playbook-research` | コマンド | 調査作業を、原則の索引 Read から成果物の受け渡しまでの番号付き step で通す playbook。 |
 | `playbook-question` | コマンド | 返答で足りる問いに、作業中の repo へ書き込まずに、主張ごとの出典を付けて答える playbook。 |
 | `playbook-review-response` | コマンド | 既存 CL の未解決 review thread への対応を、原則の索引 Read から push と thread の resolve までの番号付き step で通す playbook。 |

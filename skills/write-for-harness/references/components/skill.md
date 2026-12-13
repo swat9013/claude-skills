@@ -39,10 +39,10 @@ skill ファイルは frontmatter + 本文の構成。
 
 | フィールド | 必須 | 意味 |
 |---|---|---|
-| `name` | ✓ | skill 名 (一意。kebab-case 推奨) |
-| `description` | ✓ | いつこの skill を起動すべきかの説明。trigger 語彙を含めると model が想起しやすい |
-| `model` | - | 実行モデル指定。ID 一覧は [models](../models.md) の表が正本 (ここに再掲しない — 世代が上がると二重管理で腐る)。省略時は呼び出し元のモデルを継承。**上書きは turn スコープ** — skill が active な turn の残りにだけ効き、次の prompt で session の model に戻る (settings には保存されない) |
-| `effort` | - | reasoning effort (`low` / `medium` / `high` / `xhigh` / `max`。選べる段はモデル依存)。`model` と同じく skill が active な間だけ session の effort を上書きする |
+| `name` | - | skill 名 (一意。kebab-case 推奨)。省くとディレクトリ名になる |
+| `description` | 推奨 | いつこの skill を起動すべきかの説明。trigger 語彙を含めると model が想起しやすい。省くと本文の最初の空でない行を使う |
+| `model` | - | 実行モデル指定。ID 一覧は [models](../models.md) の表が正本 (ここに再掲しない — 世代が上がると二重管理で腐る)。省略時は呼び出し元のモデルを継承。**上書きは turn スコープ** — user が `/name` で起動したときにその turn の model になり、次の prompt で session の model に戻る (settings には保存されない)。Claude が起動したときは session の model のまま。`context: fork` の skill では、fork する subagent の model になる |
+| `effort` | - | reasoning effort (`low` / `medium` / `high` / `xhigh` / `max`。選べる段はモデル依存)。skill が active な turn の残りだけ session の effort を上書きする。`context: fork` の skill では、fork する subagent の effort になる |
 | `allowed-tools` | - | この skill 実行時に許可する tool のリスト。最小化が原則 |
 | `disable-model-invocation` | - | true にすると model が自動で skill を起動しなくなる (ユーザー明示呼び出しのみ) |
 

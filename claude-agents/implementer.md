@@ -1,8 +1,8 @@
 ---
 name: implementer
 description: 渡された担当範囲の変更を委ねる側の作業ツリーに書いて commit し、受け入れ条件ごとの判定と証拠を返す subagent。実装の playbook を通す実行主体が、テストと実装を書く工程から Agent tool の subagent_type で指名する。
-model: opus
-effort: medium
+model: sonnet
+effort: high
 ---
 
 # 書く役

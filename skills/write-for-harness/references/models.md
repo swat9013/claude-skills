@@ -10,16 +10,16 @@ Claude の主要モデル (fable / opus / sonnet / haiku) の特性を明文化�
 
 | モデル | ID (執筆時点) | 強み | 主な向き先 |
 |---|---|---|---|
-| Fable 5.1 | `claude-fable-5-1` | 最高能力 (frontier)。長時間の自律実行で計画を切り替え・自己チェックできる / vision (図表・スクリーンショットからの構造抽出) | 数時間〜数日規模の agentic タスク / 大規模移行 / 前例のない複雑さ・曖昧さを持つ問題 |
-| Opus 5.5 | `claude-opus-5-5` | Fable に迫る推論深度を Fable の 4 割ほどの単価で。**公式が推す既定の上位選択** | 設計 / 仕様検討 / 多段推論 / 創造的タスク |
+| Fable 5.2 | `claude-fable-5-2` | 最高能力 (frontier)。長時間の自律実行で計画を切り替え・自己チェックできる / vision (図表・スクリーンショットからの構造抽出) | 数時間〜数日規模の agentic タスク / 大規模移行 / 前例のない複雑さ・曖昧さを持つ問題 |
+| Opus 5.5 | `claude-opus-5-5` | Fable に迫る推論深度を Fable の半分ほどの単価で。**公式が推す既定の上位選択** | 設計 / 仕様検討 / 多段推論 / 創造的タスク |
 | Sonnet 5.5 | `claude-sonnet-5-5` | バランス (速度 × 推論 × コスト) | 通常の実装 / レビュー / 中程度の推論 |
 | Haiku 5.5 | `claude-haiku-5-5` | 最速 / 最低単価 | 分類 / 抽出 / routing / 大量・低レイテンシの subagent 作業 |
 
-**単価の段差** (選定判断に効くのは絶対額でなく比): **Fable ≒ Opus × 2.5、Opus ≒ Sonnet × 2、Sonnet ≒ Haiku × 20** (2026-10 時点の公式 pricing)。Haiku 5.5 だけは prompt の長さで単価が変わり、100k token を超える prompt では Sonnet との差が 4 倍まで縮む — 長い入力を読ませる仕事は、Haiku に下ろしても安くなる幅が小さい。絶対額は [sources](../../claude-config-reference/references/sources.md) 経由で確認する。
+**単価の段差** (選定判断に効くのは絶対額でなく比): **Fable ≒ Opus × 2、Opus ≒ Sonnet × 2、Sonnet ≒ Haiku × 20** (2026-12 時点の公式 pricing)。Haiku 5.5 だけは prompt の長さで単価が変わり、100k token を超える prompt では Sonnet との差が 4 倍まで縮む — 長い入力を読ませる仕事は、Haiku に下ろしても安くなる幅が小さい。絶対額は [sources](../../claude-config-reference/references/sources.md) 経由で確認する。
 
 **context window / max output は Fable と Opus で同等** (1M / 128k)。両者の差は「扱える長さの上限」ではなく、能力と単価にある — 長い入力を読ませたいだけなら Fable に上げる理由にならない。
 
-モデル ID は変更されうる。最新 ID は `claude-code-guide` subagent で確認する ([sources](../../claude-config-reference/references/sources.md))。本節と以降の特性・使い分けは 2026-07-30 に公式一次情報 (anthropic.com のモデル発表 / platform.claude.com の choosing-a-model・pricing・effort・prompting ガイド) で確認し、Fable 5.1 / Opus 5.5 の行は 2026-09-29 に公式の migration guide / prompting ガイドで確認した。Sonnet 5.5 / Haiku 5.5 の行と単価比は 2026-10-08 に公式の models overview・pricing・model-config で確認した (両モデルの prompting ガイドの差分は、まだ [models/](./models/) に起こしていない)。
+モデル ID は変更されうる。最新 ID は `claude-code-guide` subagent で確認する ([sources](../../claude-config-reference/references/sources.md))。本節と以降の特性・使い分けは 2026-07-30 に公式一次情報 (anthropic.com のモデル発表 / platform.claude.com の choosing-a-model・pricing・effort・prompting ガイド) で確認し、Fable 5.1 / Opus 5.5 の行は 2026-09-29 に公式の migration guide / prompting ガイドで確認した。Sonnet 5.5 / Haiku 5.5 の行と単価比は 2026-10-08 に公式の models overview・pricing・model-config で確認した (両モデルの prompting ガイドの差分は、まだ [models/](./models/) に起こしていない)。Fable 5.2 の行と単価比・Claude Code の既定 effort・thinking の無効化の可否は、2026-12-12 に changelog (2.1.321) と公式の model-config で確認した。Fable 5.2 の prompting ガイドの差分は、まだ [models/](./models/) に起こしていない。起こすのは、skill か agent 定義の `model:` に fable を指定するときと、5.2 の挙動差による逸脱を観測したとき。それまでは [models/fable-5.md](./models/fable-5.md) と [models/fable-5-1.md](./models/fable-5-1.md) の監査観点で代用する (5.2 で増えた挙動差は拾えない)。
 
 ## 文面の基準モデル
 
@@ -37,7 +37,7 @@ Claude の主要モデル (fable / opus / sonnet / haiku) の特性を明文化�
 
 - **thinking は常時 on** (無効化不可)。深さは `effort` で制御する → 「effort の使いどころ」。
 - **Opus 向け prompt をそのまま流用できない**: 上げるときは既存 prompt / skill の文面監査がコストとして付く (監査観点は [models/fable-5.md](./models/fable-5.md) と [models/fable-5-1.md](./models/fable-5-1.md))。互換範囲は公式が明示しておらず、それ以外は実測で確かめる。
-- **避ける**: 短時間で終わる定型作業。単価が Opus の約 2.5 倍で、差が出るのは長時間・高曖昧性の帯に限られる。ただし Fable 5.1 は `low` effort でもタスク当たりのコストで Opus / Sonnet に匹敵することが多いので、下位モデルを高い effort で回す案と比べる。
+- **避ける**: 短時間で終わる定型作業。単価が Opus の約 2 倍で、差が出るのは長時間・高曖昧性の帯に限られる。ただし Fable 5.1 では `low` effort でもタスク当たりのコストで Opus / Sonnet に匹敵することが多かった (5.2 では確かめていない) ので、下位モデルを高い effort で回す案と比べる。
 
 ### Opus
 
@@ -66,7 +66,7 @@ Claude の主要モデル (fable / opus / sonnet / haiku) の特性を明文化�
 |---|---|---|
 | 数時間〜数日の自律実行 / 大規模移行 / 前例のない曖昧さ | fable | 長時間の計画切り替え・部分委譲・自己チェックが前提。ここだけが opus で届かない帯 |
 | 下位で読み違えた図表・画面の再挑戦 | fable | vision 精度 (図から数値を正確に読む / 画面からソースを再構成する水準)。ただし opus が落ちる証拠を得てから上げる — 画像を扱うだけでは根拠にならない |
-| 仕様検討 / アーキテクチャ判断 | opus | 推論深度。低頻度 × 高価値で総コスト許容。fable に迫る性能を fable の 4 割ほどの単価で出す |
+| 仕様検討 / アーキテクチャ判断 | opus | 推論深度。低頻度 × 高価値で総コスト許容。fable に迫る性能を fable の半分ほどの単価で出す |
 | 創造的設計 / 複数案比較 | opus | 思考の幅 |
 | 単発の実装 / 通常レビュー | sonnet | バランス。デフォルト選択 |
 | 呼び出し元のセッションと同じ深さで動くこと自体が要件の agent 定義の役割 | `inherit` | 選ぶ条件は [agent 定義](./components/agent.md) の「model と effort の置き場」が持つ |
@@ -84,7 +84,7 @@ skill 単位で `model:` を固定するときは「最も負荷が高いケー�
 - **上げる**: 仕様検討 / 設計判断 / 複雑な debug。
 - **下げる** (`low` / `medium`): 機械的タスク / 既定パターンの実装 / 1 段判定。
 
-既定の段はモデルで違う (Claude Code では Opus 5.5 / Sonnet 5.5 / Haiku 5.5 が `medium`、それ以外は `high`。API の既定とは一致しないモデルがある) ので、skill の `effort:` や agent 定義の `effort:` で明示する。Haiku 5.5 は 5 段すべてに対応するが、深い推論を任せる帯ではない。
+既定の段はモデルで違う (Claude Code では Fable 5.2 / Opus 5.5 / Sonnet 5.5 / Haiku 5.5 が `medium`、それ以外は `high`。API の既定とは一致しないモデルがある) ので、skill の `effort:` や agent 定義の `effort:` で明示する。Haiku 5.5 は 5 段すべてに対応するが、深い推論を任せる帯ではない。
 
 **並列・無人の長い実行で model と effort を固定するとき**は、段ごとの止まり方で選ぶ。
 
@@ -92,7 +92,7 @@ skill 単位で `model:` を固定するときは「最も負荷が高いケー�
 - Opus 5.5 の `low` は coding の評価で `medium` に近い結果を低い費用で出し、公式は段に結び付いた早期停止を注意していない。ただし公式の記述ではなく 1 つの agent 定義での実測として、手順の長い定義を `low` で並列に回すと、作業量が小さいと判断して決められた step (playbook の invoke やレビュー) を省く実行が出た。`medium` で省略が止まるかはまだ確かめていない。step を省かれると困る定義は、`low` を避けて `medium` に置くか、`low` のまま省略を名指しして止める文面を置き、どちらも実測で確かめる
 - 段によらず、途中経過を書いて turn を終える止まり方は Opus 5.5 にもある。これは effort では防げないので、文面で止まり方を名指しする ([models/opus-5-5.md](./models/opus-5-5.md) の「無人の長い実行は、止まり方を名指しして防ぐ」)
 
-fable・Opus 5.5・Sonnet 5.5 は **thinking を無効化できない** (adaptive thinking が常時 on。Haiku 5.5 は無効化を受け付ける)。「thinking を切って安く回す」は選択肢にならないので、浅く回したいなら effort を下げ、それでも重いなら model を 1 段下げる。
+Claude Code では fable・Opus 5.5・Sonnet 5.5・Haiku 5.5 のどれも **thinking を無効化できない** (adaptive thinking が常時 on)。「thinking を切って安く回す」は選択肢にならないので、浅く回したいなら effort を下げ、それでも重いなら model を 1 段下げる。
 
 ## コンテキスト管理 (Inferential コンポーネントの設計制約)
 
@@ -137,7 +137,7 @@ token 数の増加に伴い signal-to-noise 比が下がり、関連情報が他
 
 - **haiku に多段推論を強要**: 「step by step で考えて」「複数案を比較して」を haiku に流すと、応答が冗長になり推論精度も上がらない。
 - **上位モデルに rote な lint チェックだけさせる**: コスト過剰。haiku か sonnet で十分な作業に opus / fable を使わない。
-- **「上位ほど良い」で fable を既定にする**: fable は opus の約 2.5 倍単価で、差が出るのは長時間・高曖昧性の帯に限られる。上位側の既定は opus に置き、fable は帯を名指しできるときだけ選ぶ。
+- **「上位ほど良い」で fable を既定にする**: fable は opus の約 2 倍単価で、差が出るのは長時間・高曖昧性の帯に限られる。上位側の既定は opus に置き、fable は帯を名指しできるときだけ選ぶ。
 - **モデル ID をハードコードして放置**: skill の `model:` に書いた ID が deprecated になっても気付かない。定期的に `claude-code-guide` で確認する ([sources](../../claude-config-reference/references/sources.md))。
 - **プロンプトと指定モデルのミスマッチ**: opus 用に書いた多段推論プロンプトを haiku モデルで動かしても効かない。逆に推論を本文に書き出させる誘導を fable / Opus 5.5 にそのまま流すと refusal を踏む。本文と `model:` は常にペアで設計する (文面側の規則は [writing](./writing.md))。
 

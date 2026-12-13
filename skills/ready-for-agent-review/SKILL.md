@@ -70,7 +70,11 @@ issue ごとに、3 軸すべてを、検査対象の本文 (書き換え案が�
 
 ## 4. 全候補に反証を当てる
 
+反証の返答は、手順の後半で `swat-skills:transcript-query` が取り出す。同 skill の起動は network を要しうる (依存を取得する) ので、この手順は取得先へ network が通ることを前提にする。候補が 1 件以上ある issue があるときだけ、refuter を立てる前に 1 回、道具が動くかを確かめる。確かめ方は、Skill tool で `swat-skills:transcript-query` を invoke し、named query `last-reply` を条件なしで問う。`--consumer` は `ready-for-agent-review` を渡す。`stopped` の JSON が返れば、道具は動いている (条件の欠けによる `bad_argument` は想定どおりの結果なので、直して問い直さない)。`stopped` の JSON が無いまま 0 以外で終わったら、道具の起動の失敗 (依存を取得できない等) である。起動の失敗では、refuter を 1 体も立てず、候補が 1 件以上ある issue を手順 5 の停止の形で返す。停止理由には stderr (取得先と拒否された通信先が分かる行) を書く。未反証の節には手順 3 の候補一覧を置く。次の手順は「`transcript-query` が依存を取得できる (取得先へ network が通る) 環境で invoke し直す」とする。止めた issue は `sort-refutations.py` の manifest に含めない。候補が 0 件の issue は止めずに、`sort-refutations.py` まで通す。
+
 手順 3 で全 issue から出た候補すべてに、1 件につき subagent を 1 体立て、並列に走らせる。`subagent_type: swat-skills:refuter` で指名し、`model` / `effort` を渡さない (深さは定義が固定する。`model` 引数は定義の frontmatter より優先され、固定した値を書き換える)。全件に当てるのは、提案がそのまま issue 本文へ反映されうるため。反証を経ない指摘が混ざると、誤った修正が本文に入るか、承認する人が指摘ごとに確からしさを確かめ直すことになる。
+
+refuter を立てる前に、手順 3 の候補が出典に引く規範 (どの欄の出典も) のうち、作業ツリーの外の ref (`git show <ref>:` 等) から読んだものがあれば、その ref ごとに展開する。展開は、`mktemp -d` で作業ツリーの外に dir を作り、`set -o pipefail` の下で `git archive <ref> | tar -x -C <dir>` を行う。同じ ref は invoke の中で 1 回だけ展開し、その ref を引く全候補で使い回す。`git archive` か `tar` が 0 以外で終わった ref は、その ref を引く候補の refuter を立てず、manifest の `reply` を null、`reply_error` を stderr の理由にする。展開 dir は invoke の後も消さない — 反証者が読んだ版を、invoke の後から確かめられるようにする。反証者は Read / Grep / Glob だけで git を撃てない。作業ツリーの同じ path は別の版なので、展開が無いと、同じ文書の別の節や別の文書からの反証が消える。
 
 prompt は下の雛形の `- 軸:` から `- 対象 repo:` までの行の `<...>` を入力だけで埋め、`{{issue}}` 以降の行はそのまま残した文面を書く。この手順で作る file (この文面・書き換え案の逐語・`--out`) は、どれも `mktemp` で作業ツリーの外に作る。その file を `${CLAUDE_SKILL_DIR}/scripts/build-refuter-prompt.py <その file> --issue <手順 1 で保存した read の出力> [--rewrite <書き換え案の逐語の file>] --out <prompt の file>` に通す。起動の prompt には `--out` の file の絶対 path 1 行だけを書く。script は出典の欄の `<path>:<line>` に skill ディレクトリの変数が残っていれば絶対 path に展開し、`- 対象 repo:` の後の `{{issue}}` の行を `<issue>` ブロックに組む。script が exit 1 で終わったら、stderr の理由で直せる誤り (雛形の `{{issue}}` の欠け・`--issue` の鍵の欠け) を直して通し直す。直せなければ、その候補の refuter を立てずに manifest の `reply` を null、`reply_error` を stderr の理由にする。
 
@@ -78,9 +82,10 @@ prompt は下の雛形の `- 軸:` から `- 対象 repo:` までの行の `<...
 - 軸: <① 規範違反の指定 / ② 本文の要素の未閉鎖 / ③ 規範同士の衝突>
 - 指摘: <指摘の 1 文>
 - issue 側の引用: <本文またはコメントの該当箇所の逐語>
-- 規範の出典: <絶対 path:line と該当箇所の逐語。軸 ② では本文の要素の該当行。軸 ③ では衝突する 2 本をそれぞれ。作業ツリーの外 (`git show <ref>:` 等) から読んだ規範は、反証者が開けず、作業ツリーの同じ path は別の版なので、`<ref>:<repo 相対 path>:line` で書き、引用行を含む節の全体を逐語で貼って「判定には貼った本文を使う」と添える>
+- 規範の出典: <絶対 path:line と該当箇所の逐語。軸 ② では本文の要素の該当行。軸 ③ では衝突する 2 本をそれぞれ>
 - 設計 doc の区分 (軸 ① で設計 doc に照らした候補だけ): <修正案で直す / 深掘り対話へ回す (設計 doc の変更が要る / design drift)> と、当てた `principle-design-conformance` の行 (絶対 path:line と該当箇所の逐語)
 - 裁定 (軸 ③ だけ): <勝った規範 > 負けた規範 (当てた基準と、それを書いた `principle-norm-precedence` の絶対 path:line と該当箇所の逐語)、または「裁定しない (<優先順位で決まらない / AFK 境界の外 — 当たった条件>)」>
+- ref の展開 (作業ツリーの外の ref から読んだ規範を引く候補だけ。出典の欄のどれでも、その規範は `<ref>:<repo 相対 path>:line` と該当箇所の逐語で書き、その ref をこの欄に挙げる。ref ごとに 1 行): <ref> → <展開した dir の絶対 path>。出典の `<ref>:<repo 相対 path>` は、その dir の下の同じ repo 相対 path で読み、見つけた具体物は `<ref>:<repo 相対 path>:line` で引く。ref から読んでいない規範は `- 対象 repo:` の作業ツリーで読む
 - 対象 repo: <対象 repo の絶対 path>
 
 {{issue}}
@@ -107,15 +112,17 @@ refuted: <true / false>
 返答は、親が打ち直さずに logbook の行へ写す — 打ち直すと逐語でなくなり、script が読めない形の返答を読める形に直した保存物が反証の結果に混ざる。named query が返す返答は既知の形の秘密を `***` に伏せてあり、行の本文はその伏せ字のうえでの逐語になる。Agent tool の結果から伏せ字を戻すと打ち直しになり、invoke の後も消さない logbook に秘密が残るので、戻さない。写し方は次のとおり。
 
 1. 手順 4 の始めに (候補が 0 件でも)、この invoke 用の logbook を、`mktemp -d` で作業ツリーの外に作ったディレクトリの中に作る (`${CLAUDE_SKILL_DIR}/../logbook/scripts/logbook.py create <logbook> --writer reviewer --writer refuter`)。invoke を終えても消さない — 行を読んだかを後から logbook で確かめられるようにする
-2. refuter が返るたびに、Skill tool で `swat-skills:transcript-query` を invoke し、named query `last-reply` を問う。条件 `agent_id` には Agent tool の結果が返した agent id を、`--consumer` には `ready-for-agent-review` を渡す
+2. refuter が返るたびに、named query `last-reply` を問う。条件 `agent_id` には返った refuter の agent id を、`--consumer` には `ready-for-agent-review` を渡す。この context で `swat-skills:transcript-query` をまだ invoke していなければ、問う前に Skill tool で invoke する。以降は、その invoke が返した本文の起動の形で問う。invoke し直すのは、その本文を context で読めなくなったときだけにする
 3. 返った成果物の path を `${CLAUDE_SKILL_DIR}/scripts/post-refuter-reply.py <logbook> --artifact <成果物の path> --candidate <候補の id>` に通し、stdout の 1 行 (`refuter:<番号>`) をそのまま manifest のその候補の `reply` にする
 4. 次のどれかに当たった候補は、行を写さずに `reply` を null にし、`reply_error` に括弧の中の理由を書く — 返答の代わりを作らない
    - subagent が error を返した (error)
-   - named query が `agent_transcript_unavailable` か `reply_unfinished` で止まった (`stopped` と、あれば `cause`)
+   - named query が `reply_unfinished` で止まった、または `transcript_unreadable` 以外の `cause` の `agent_transcript_unavailable` で止まった (`stopped` と、あれば `cause`)
    - named query か script が `stopped` の JSON なしに 0 以外で終えた (stderr)
    - named query がほかの `stopped` で止まり、transcript-query の返り値の読み方に従って直して問い直しても答えが無い (`stopped`)
 
-全候補の返答がそろったら、logbook の path と、入力の issue 番号の全件と、全 issue の候補の一覧を作業ツリーの外の manifest に書いて `${CLAUDE_SKILL_DIR}/scripts/sort-refutations.py <manifest>` に通す (候補が 0 件でも通す)。manifest の形と振り分けの規則は `sort-refutations.py --help` (docstring) で確かめる。出力の `disposition` ごとに次へ置く (`swat-skills:refuter` が解決できないときは通さず、手順 4 の末尾の段落の停止に従う)。
+named query が `agent_transcript_unavailable` で `cause` が `transcript_unreadable` (読めない transcript か dir がある。やり直しても変わらない) の候補は、`reply_error` の未反証にしない。その候補を持つ issue を手順 4 の冒頭の起動の失敗と同じ停止の形で返し、manifest に含めない。停止理由には `stopped` と `cause` を書き、次の手順は「transcript を読める状態にしてから invoke し直す」とする。
+
+全候補の返答がそろったら、logbook の path と、止めた issue を除く入力の issue 番号の全件と、その全 issue の候補の一覧を作業ツリーの外の manifest に書いて `${CLAUDE_SKILL_DIR}/scripts/sort-refutations.py <manifest>` に通す (候補が 0 件でも通す)。manifest の形と振り分けの規則は `sort-refutations.py --help` (docstring) で確かめる。出力の `disposition` ごとに次へ置く (`swat-skills:refuter` が解決できないときは通さず、手順 4 の末尾の段落の停止に従う)。
 
 - `落とす`: 反証の具体物とともに `### 落とした候補` — 承認する人が、どの候補をどの具体物で落としたかを確かめられる
 - `未反証`: `reason` を理由に、その issue のブロックの「未反証 — 承認材料にしない」の節 — 反証を経ない指摘が反証済みの指摘と並ぶと、承認する人がどれを確かめ直すべきか見分けられない
@@ -141,7 +148,7 @@ issue 置き場: <置き場> (<呼び出し元の指定 / 宣言 / 宣言が指�
 
 #### <軸番号> <指摘の 1 文>
 - issue 側: <出典 (本文 / コメントの author と日時 / 書き換え案 (未反映))> — 「<逐語引用>」
-- 規範: <file:line。作業ツリーの外から読んだ規範は手順 4 の雛形と同じ `<ref>:<repo 相対 path>:line`> — 「<逐語引用>」 (軸 ③ では衝突する 2 本をそれぞれ)
+- 規範: <file:line。作業ツリーの外から読んだ規範は手順 4 の雛形と同じ `<ref>:<repo 相対 path>:line` (展開した dir の path は書かない)> — 「<逐語引用>」 (軸 ③ では衝突する 2 本をそれぞれ)
 - 修正案: <issue 本文の書き換え案 (書き換える箇所と書き換え後の文面。指摘が書き換え案 (未反映) から出たときは、その書き換え案の差し替え文面)。軸 ③ を裁定したときは勝った規範に合わせる書き換え案 (issue がすでに勝った規範に沿っていれば「なし」)>
 - 深掘り (軸 ③ を裁定しないときと、軸 ① で設計 doc に照らして深掘り対話へ回すとき、修正案の行の代わりに): <`needs-grilling` の綴り、または「深掘り対話が要る」> (<優先順位で決まらない / AFK 境界の外 / 設計 doc の変更が要る / design drift — 当たった条件>)
 - 裁定 (軸 ③ を裁定したときだけ): <勝った規範の file:line> > <負けた規範の file:line> (<当てた `principle-norm-precedence` の基準>)

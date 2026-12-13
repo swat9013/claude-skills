@@ -1,12 +1,12 @@
 ---
 name: issue-tracker-operations
 user-invocable: false
-description: issue tracker への操作 (本文の書き換え・状態の label の付け替え・close / reopen・親子の関係の記録・依存先の記録) の手順と、issue 置き場・CL 置き場の解決順と、issue 本文の要素と、tracker ごとの issue の取得結果の鍵の正本。Use when「issue 本文を書き換える」「issue 本文の要素を確かめる」「issue の label を付け替える」「issue を close / reopen する」「子 issue を親に結ぶ」「issue の依存先を記録する」「issue 置き場・CL 置き場を決める」「issue の取得結果 (JSON) を tracker の形で読む」.
+description: issue tracker への操作 (本文の書き換え・状態の label の付け替え・close / reopen・親子の関係の記録・依存先の記録) の手順と、issue 置き場・CL 置き場の解決順と、issue 本文の要素と、tracker ごとの issue の取得結果の鍵の正本と、起票しないとした欠陥 (軽微な不適合) を CL の説明文に残す形と集め方。Use when「issue 本文を書き換える」「issue 本文の要素を確かめる」「issue の label を付け替える」「issue を close / reopen する」「子 issue を親に結ぶ」「issue の依存先を記録する」「issue 置き場・CL 置き場を決める」「issue の取得結果 (JSON) を tracker の形で読む」「軽微な不適合を集める・上流の課題の issue に挙げる」.
 ---
 
 # issue-tracker-operations
 
-skill の手順が issue tracker に行う操作の手順と、操作を撃つ先 (置き場) の解決順と、issue 本文の要素。どの skill から操作するときも、操作ごとに下の file を Read して従う。手順は、呼び出し元の判定で決まる値 (裁いた行き先の label と付け替えで外す label・止めたときの宛先) を受ける形で書いてあり、呼び出し元はその値だけを持つ。
+skill の手順が issue tracker に行う操作の手順と、操作を撃つ先 (置き場) の解決順と、issue 本文の要素と、軽微な不適合を CL の説明文に残す形と集め方。どの skill から操作するときも、操作ごとに下の file を Read して従う。手順は、呼び出し元の判定で決まる値 (裁いた行き先の label と付け替えで外す label・止めたときの宛先) を受ける形で書いてあり、呼び出し元はその値だけを持つ。
 
 | file | いつ Read するか |
 |---|---|
@@ -19,7 +19,8 @@ skill の手順が issue tracker に行う操作の手順と、操作を撃つ�
 | [parent-child](references/parent-child.md) | 子 issue を親 issue に結ぶとき・issue を子に分けたとき |
 | [dependency](references/dependency.md) | issue の依存先を記録するとき・記録済みかを確かめるとき・記録を消すとき |
 | [filing-criteria-defaults](references/filing-criteria-defaults.md) | 対象 repo の「follow-up issue の起票」節の基準の箇条を、既定の値の見出し語と照らすとき |
+| [minor-nonconformity](references/minor-nonconformity.md) | 窓の中の軽微な不適合 (起票しないとした欠陥) を集めるとき・上流の課題の issue の本文で挙げるとき・CL の説明文に残す形の正本を確かめるとき |
 
-gh と glab の issue の取得コマンド・取得結果の検査・共通の鍵への正規化・本文の切り出しは `${CLAUDE_SKILL_DIR}/scripts/issue-fetch.py` (subcommand `command` / `read` / `body`) で行い、表の fetch-result-keys はその鍵の対応の正本として読む。
+gh と glab の issue の取得コマンド・取得結果の検査・共通の鍵への正規化・本文の切り出しは `${CLAUDE_SKILL_DIR}/scripts/issue-fetch.py` (subcommand `command` / `read` / `body`) で行い、表の fetch-result-keys はその鍵の対応の正本として読む。軽微な不適合の集計は `${CLAUDE_SKILL_DIR}/scripts/minor-nonconformity.py` (subcommand `collect`) で行い、取得コマンドと出力の読み方は表の minor-nonconformity が持つ。
 
-issue の起票と、`body-rewrite.md` の待ちのコメントを除く自由文のコメントの手続きは持たない。起票は対象 repo の issue の規範に従う。持つのは、節から欠けた基準の箇条の既定の値だけ。
+issue の起票と、`body-rewrite.md` の待ちのコメントを除く自由文のコメントの手続きは持たない。起票は対象 repo の issue の規範に従う。持つのは、節から欠けた基準の箇条の既定の値と、軽微な不適合を残す形と集め方だけ。

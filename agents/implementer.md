@@ -8,7 +8,7 @@ tools:
 - run_command
 - search_web
 - write_file
-model: pro
+model: flash
 ---
 
 # 書く役

@@ -15,7 +15,7 @@
                      "from_norm_disagreement": <bool。規範どうしの食い違いから軸 ③ に回した候補だけ true>,
                      "reply": "<返答の行の番号 (refuter:<番号>)>" | null}]}
 
-`issues` は入力の issue 番号 (整数) の全件で、必須。候補の無い issue も件数 0 で出力に載る。候補の `issue` は `issues` のどれか。
+`issues` は入力の issue 番号のうち、停止で返さない issue の全件 (整数) で、必須。候補の無い issue も件数 0 で出力に載る。候補の `issue` は `issues` のどれか。
 返答は logbook の行の本文を逐語で読む。行の header の `candidate` は候補の `id` と一致しなければならない。
 `reply` が null の候補は、反証の結果を得られなかったものとして扱う。理由は任意の `reply_error` (文字列) に書き、
 無ければ「subagent が error を返した」と読む。

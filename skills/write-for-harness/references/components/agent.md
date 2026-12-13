@@ -8,14 +8,14 @@ agent 定義 (`.claude/agents/<name>.md` / plugin の `agents/<name>.md`) を新
 
 agent 定義は、名前で指名される subagent の本文 (system prompt) と実行条件 (`tools` / `model` / `effort`) をまとめた markdown ファイル。呼び出し元は Agent tool の `subagent_type` に名前を渡すだけで、役割の手順と深さは定義側が持つ。
 
-- **inline subagent との違い**: inline subagent は呼び出し元が prompt に手順を書く。model は環境変数 `CLAUDE_CODE_SUBAGENT_MODEL` があればその値、無ければ呼び出し元のセッションの model になり、effort は呼び出し元のセッションから継承する。agent 定義は手順・tool・model・effort を 1 箇所に固定する。
+- **inline subagent との違い**: inline subagent は呼び出し元が prompt に手順を書く。model は環境変数 `CLAUDE_CODE_SUBAGENT_MODEL` があればその値、無ければ呼び出し元のセッションの model になる。effort は、呼び出し元と同じ model ならセッションの effort を継承し、違う model ならその model に保存された effort かその既定で動く。agent 定義は手順・tool・model・effort を 1 箇所に固定する。
 - **定義に書かないもの**: 起動の作法は呼び出し元 skill の本文に書く。書き方の規範は本書の「起動の仕方」が持つ。
 
 ## 切り出す条件
 
 inline subagent を agent 定義に切り出すのは、次の**どれか 1 つ**に当たるとき。どれにも当たらなければ inline のままにする — 定義を増やすと、呼び出し元を読むだけでは手順が見えなくなり、保守する file も増える。
 
-1. **呼び出し元のセッションと違う model / effort が要る**。skill frontmatter の `model` / `effort` は skill が active な turn にしか効かず、その skill が起こす subagent には届かない。
+1. **呼び出し元のセッションと違う model / effort が要る**。skill frontmatter の `model` / `effort` では、skill が Agent tool で起こす subagent の深さを固定できない ([skill](./skill.md) の frontmatter の表)。
 2. **tool を絞る必要がある**。外部の人が書きうる文を読む役割 (範囲は「tools」節)や、作業ツリーを書き換えさせたくない役割。
 3. **同じ役割の prompt が 2 つ以上の呼び出し元にある**。手順を呼び出し元ごとに持つと、片方だけ直って食い違う。
 
@@ -109,9 +109,9 @@ agent 定義を新設・編集する前、または skill に subagent の起動
 
 ## アンチパターン
 
-- **`general-purpose` に毎回同じ役割を書く**: 同じ手順が呼び出し元の数だけ散り、model は環境の既定か呼び出し元、effort は呼び出し元のセッション任せになる。2 箇所目が出た時点で定義に切り出す。
+- **`general-purpose` に毎回同じ役割を書く**: 同じ手順が呼び出し元の数だけ散り、model は環境の既定か呼び出し元、effort は呼び出し元のセッションか model ごとの保存値・既定の任せになる。2 箇所目が出た時点で定義に切り出す。
 - **共用の定義に手順を足し続ける**: 例として、決済差分のレビューと設定ファイルのレビューが 1 つの reviewer 定義を共有していて、片方の手順を定義の本文に足すと、もう片方の呼び出しが毎回それを読み込む。手順が分かれた時点で定義を分ける。
-- **skill の frontmatter で subagent の深さを決めたつもりになる**: skill の `model` / `effort` は subagent に届かない。subagent の深さは agent 定義でしか固定できない。
+- **skill の frontmatter で subagent の深さを決めたつもりになる**: skill の `model` / `effort` は、skill が Agent tool で起こす subagent の深さを固定できない ([skill](./skill.md) の frontmatter の表)。固定できるのは agent 定義だけ。
 - **判断の重い仕事を haiku に置く**: 指摘の反証や設計判断は、出力の形式が決まっていても中身の正しさを後段で検出しにくい。
 
 ## 参照

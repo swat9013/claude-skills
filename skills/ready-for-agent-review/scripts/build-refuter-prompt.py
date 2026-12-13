@@ -11,11 +11,11 @@
     build-refuter-prompt.py <雛形の file> --issue <read の出力の file> [--rewrite <書き換え案の file>] --out <prompt の file>
 
 - 出典の欄 (`- 規範の出典:`・`- 設計 doc の区分`・`- 裁定` で始まる行から、雛形の次の欄の行の手前まで。
-  2 本目の出典を子の箇条で続けた行と、貼った節の空行・箇条の後の行も含む) の `<path>:<line>` の path の頭にある
+  2 本目の出典を子の箇条で続けた行と、空行・箇条の後の行も含む) の `<path>:<line>` の path の頭にある
   `${CLAUDE_SKILL_DIR}` を、この script を持つ skill の絶対 path (symlink は解かず、`..` は字面で畳む) に展開する
   (subagent 側ではこの変数が解決されない)。ほかの行 (`- issue 側の引用:` など) と `<issue>` ブロックの中は展開しない
 - 最後の `- 対象 repo:` の行より後で最初の `{{issue}}` の行を `<issue>` ブロックに置き換える (それより前の
-  `{{issue}}` の行は、逐語で貼った規範の中のものとして残す)。ブロックは題名・label・本文・(書き換え案があれば)「本文の書き換え案 (未反映)」の
+  `{{issue}}` の行は、出典や引用の逐語の中のものとして残す)。ブロックは題名・label・本文・(書き換え案があれば)「本文の書き換え案 (未反映)」の
   見出しと書き換え案・author と日時付きのコメントの逐語。旧本文の記録のコメント (`read` の出力の
   `old_body_records` と、`comments` のうち 1 行目が `旧本文の記録 (現行の仕様ではない)` のもの) は入れない
 
@@ -40,8 +40,9 @@ SKILL_DIR = Path(os.path.abspath(__file__)).parents[1]
 PLACEHOLDER = "{{issue}}"
 SKILL_DIR_SOURCE = re.compile(r"\$\{CLAUDE_SKILL_DIR\}([^\s:`」]*)(?=:\d)")
 SOURCE_FIELDS = ("- 規範の出典:", "- 設計 doc の区分", "- 裁定")
-# 雛形 (SKILL.md 手順 4) の欄の頭。欄はこのどれかで始まる行から次の欄の行の手前まで (貼った節の空行や箇条では切らない)
-FIELDS = ("- 軸:", "- 指摘:", "- issue 側の引用:", *SOURCE_FIELDS, "- 対象 repo:")
+# 雛形 (SKILL.md 手順 4) の欄の頭。欄はこのどれかで始まる行から次の欄の行の手前まで (空行や子の箇条では切らない)。
+# "- ref の展開" は SOURCE_FIELDS に入れない (ref の dir の絶対 path は手順側が書くので展開しない)
+FIELDS = ("- 軸:", "- 指摘:", "- issue 側の引用:", *SOURCE_FIELDS, "- ref の展開", "- 対象 repo:")
 LAST_FIELD = "- 対象 repo:"
 OLD_BODY_RECORD_HEADING = "旧本文の記録 (現行の仕様ではない)"
 

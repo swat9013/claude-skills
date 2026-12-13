@@ -8,6 +8,8 @@ transcript の観測を呼ぶ手順を書くときの約束。呼び出し元が
 
 手順からは Skill tool で `swat-skills:transcript-query` を invoke し、named query の名前と引数を渡す。invoke が返す本文の起動の形に従って問いを実行し、返り値は本文の「返り値の読み方」に従って読む。
 
+同じ context の中で問いを繰り返す手順 (候補ごと・名指しした subagent ごとに問うなど) では、invoke を最初の 1 回にする。2 回目以降は、その invoke が返した本文の起動の形で問う。invoke し直すのは、その本文を context で読めなくなったときだけにする。
+
 手順の本文と `references/` には、問いの名前と返り値の列の名前を書く。script の path・view の名前・SQL・transcript の生の key 名は、書くと形式や view の組み替えのたびに全呼び出し元を直すことになるので、観測の skill の中に置く。
 
 出力 dir の名前は呼び出し元の skill の名前にする。別の呼び出し元の成果物と混ざらず、`/tmp/<consumer>/` が 0700 で作られる。

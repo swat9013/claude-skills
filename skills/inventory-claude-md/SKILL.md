@@ -26,7 +26,7 @@ project 範囲の CLAUDE.md 系 (root `CLAUDE.md` + project-local `CLAUDE.local.
 - **transcript の扱い**: bucket 判定の材料 (行・section・参照) はすべて静的 repo 内 file から取る。transcript は**注入実績 (どの file が何 session に載ったか) と compaction 実害**を named query `overhead` 経由で (手順 1b)、**索引行が指す文書を Read した session の数**を named query `read-sessions` 経由で (手順 1c) 読むだけにする
 - **非依存**: claude-mem / dotfiles / swat-skills 固有 gate 実装。**git の tracked/untracked も観測しない** (script は git に依存しない)
 
-**汎用スキル制約**: 参照するのは Claude Code 標準ファイルと `write-for-harness` (references の Read と、反映段での invoke) と `transcript-query` (手順 1b・1c の invoke) と `compact-skill` (手順 5 の依頼文の形の Read) と、手順 5 の起票で従う cwd の repo の issue の規範のみ。repo 固有の gate 構成 (pre-commit gate script の有無) には触らない — 「lint 化可能か」の判断は LLM 段階で提案するが、配線は repo 側の別作業。
+**汎用スキル制約**: 参照するのは Claude Code 標準ファイルと `write-for-harness` (references の Read と、反映段での invoke) と `transcript-query` (手順 1b・1c の invoke と問い。invoke は context で 1 回) と `compact-skill` (手順 5 の依頼文の形の Read) と、手順 5 の起票で従う cwd の repo の issue の規範のみ。repo 固有の gate 構成 (pre-commit gate script の有無) には触らない — 「lint 化可能か」の判断は LLM 段階で提案するが、配線は repo 側の別作業。
 
 ## 引数
 
@@ -63,7 +63,7 @@ ${CLAUDE_SKILL_DIR}/scripts/scan-claude-md.py --repo-root .
 
 ### 1c. 索引行が指す文書の Read の実績 (決定的)
 
-手順 1 の `reach.index_targets` が空でなければ、`swat-skills:transcript-query` を Skill tool で invoke し、named query `read-sessions` を、`paths` に `reach.read_sessions_paths` の値、直近 30 日の観測窓、出力 dir の名前 `inventory-claude-md` で呼ぶ。
+手順 1 の `reach.index_targets` が空でなければ、手順 1b の invoke が返した本文の起動の形で named query `read-sessions` を、`paths` に `reach.read_sessions_paths` の値、直近 30 日の観測窓、出力 dir の名前 `inventory-claude-md` で呼ぶ。transcript-query の本文をこの context で読めない (1b の invoke が返さなかったか、読めなくなった) ときは、呼ぶ前に `swat-skills:transcript-query` を Skill tool で invoke する。
 
 - 1b と同じく返り値の `path` の成果物を Read する。`rows` が文書ごとの `sessions_read`、`meta` の `sessions_observed` が分母。列の読み方は成果物の `contract` が持つ
 - 成果物の `contract` の `notes` が「数えない」とする経路 (repo の subdirectory で始めた session・symlink 経由の Read など) を、レポート §4「観測範囲外」に転記する。値が 0 の文書があるときは、その行の証拠にも「数えていない経路あり」と添える

@@ -31,6 +31,7 @@
     "./skills/playbook-plan-verification",
     "./skills/playbook-ci-fix",
     "./skills/playbook-conflict-resolution",
+    "./skills/playbook-dev-ops-env-audit",
     "./skills/playbook-research",
     "./skills/playbook-question",
     "./skills/playbook-review-response",
