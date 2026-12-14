@@ -176,9 +176,14 @@ goal を進めるセッション (`driver`):
   `--request` は、このセッションが受けた依頼の行 (画面に出す書き手の名前を、その宛先の名前から引く。その依頼に応える行が付くと、dashboard は知らせを出さなくなる)。
   その依頼に応える行が既にあるか、その依頼についての知らせが既にあれば、書かずに exit 1
 
-人の画面 (`human`。dashboard と同じ判定で読み、dashboard と同じ関数で dashboard の書き込み先に書く。人の画面だけが呼び、goal を進める
-セッション・対話用のセッション・issue を実装する役は呼ばない):
+人の画面 (`human`。dashboard と同じ判定で読み、dashboard と同じ関数で dashboard の書き込み先に書く。人の画面は利用者の環境が開き、goal を進める
+セッションは開かない。呼ぶのは人の画面と、人の画面を開く側だけで、goal を進めるセッション・対話用のセッション・issue を実装する役は呼ばない):
 
+- `human logbook <置き場の root> --session <session の id>`: その session が今の goal を進める session (記録の session の id。最後に書いた id) で、受け入れ済みでも取り下げでもない記録ごとに、
+  `{"logbook": <記録の絶対 path>, "worklist": <worklist の口 (`worklist.py`) の絶対 path>, "handler": "dashboard"}` を 1 行ずつ出す
+  (`handler` は worklist handler の書き込み先の名前)。人の画面を開く側が、Claude Code の session の id から、自分が持ち主の記録を引くために呼ぶ。
+  該当が無い (root が無い・一致する記録が無い・読めない記録しか無い) ときは何も出さずに exit 0 (毎回呼んでも失敗にならない)。読めない記録は飛ばし、
+  飛ばした記録ごとに `skipped: <path>: <理由>` を stderr に 1 行書く (stdout と exit code は変えない)
 - `human pending <db>`: 答えの無い問いと、応える行の無い人に宛てた依頼 (知らせは含めない) を、今の行・thread・問い直しを踏まえて
   `{"items": [...]}` の JSON で出す (worklist の形の問いと依頼は worklist の口の `pending` から、旧形の行は goal の記録の読みから。問いは積んだ順、依頼は `driver open-human-requests` の順に、
   問いを先に並べる。dashboard の並びとは同じと限らない)。item は goal に依らない形で、種類 `kind` (`question` か `request`)・今の行 `ref`・`id` (問いの番号か、
@@ -263,7 +268,8 @@ def _load(name: str, path: Path):
 
 
 logbook = _load("swat_logbook", (HERE / "../../logbook/scripts/logbook.py").resolve())
-worklist = _load("swat_worklist", (HERE / "../../worklist/scripts/worklist.py").resolve())
+WORKLIST_SCRIPT = (HERE / "../../worklist/scripts/worklist.py").resolve()
+worklist = _load("swat_worklist", WORKLIST_SCRIPT)
 
 VERSION = "5"
 # goal の logbook の書き手 (書き込み先は書き手ごと)
@@ -1725,21 +1731,50 @@ def summarize(conn: sqlite3.Connection) -> dict:
     }
 
 
-def list_records(root: Path) -> list[dict]:
-    out = []
+def _open_records(root: Path):
+    """置き場の `*/*.db` を順に開き、(path, 開いた記録, None) か、開けない記録なら (path, None, 理由) を返す。開いた記録は、呼び手が次へ進むときに閉じる。"""
     for path in sorted(root.glob("*/*.db")):
         try:
             conn = connect(path)
         except RecordError as e:
-            out.append({"path": str(path), "unreadable": str(e)})
+            yield path, None, str(e)
+            continue
+        except (sqlite3.Error, OSError) as e:
+            yield path, None, f"goal の記録として読めない ({path}: {e})"
+            continue
+        try:
+            yield path, conn, None
+        finally:
+            conn.close()
+
+
+def list_records(root: Path) -> list[dict]:
+    out = []
+    for path, conn, reason in _open_records(root):
+        if conn is None:
+            out.append({"path": str(path), "unreadable": reason})
             continue
         try:
             out.append({"path": str(path), "state": current_state(conn)})
         except (sqlite3.Error, IndexError) as e:
             out.append({"path": str(path), "unreadable": f"goal の記録として読めない ({path}: {e})"})
-        finally:
-            conn.close()
     return out
+
+
+def session_logbooks(root: Path, session: str) -> list[dict]:
+    """session が今の goal を進める session で、受け入れ済みでも取り下げでもない記録ごとの、人の画面が worklist の口を通すのに要る path と名前。
+    読めない記録は、持ち主を決められないので飛ばし、飛ばした記録の path と理由を stderr に 1 行書く (stdout と exit code は変えない)。"""
+    found = []
+    for path, conn, reason in _open_records(root):
+        if conn is not None:
+            try:
+                if session_id(conn) == session and current_state(conn) in ACTIVE_STATES:
+                    found.append({"logbook": str(path.resolve()), "worklist": str(WORKLIST_SCRIPT), "handler": WORKLIST_HANDLER})
+                continue
+            except (sqlite3.Error, RecordError, ValueError, KeyError, TypeError, IndexError, OSError) as e:
+                reason = f"{type(e).__name__}: {e}"
+        print(f"skipped: {path}: {reason}", file=sys.stderr)
+    return found
 
 
 def _signal_text(m: dict, row_qid: dict[int, str]) -> str:
@@ -1956,6 +1991,9 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
 
     h = roles.add_parser("human").add_subparsers(dest="cmd", required=True)
     h.add_parser("pending").add_argument("db", type=Path)
+    s = h.add_parser("logbook")
+    s.add_argument("root", type=Path)
+    s.add_argument("--session", required=True)
     s = h.add_parser("answer")
     s.add_argument("db", type=Path)
     s.add_argument("question", type=_qid)
@@ -1979,6 +2017,10 @@ def run(a: argparse.Namespace) -> int:
         return 0
     if a.role == "driver" and a.cmd == "list":
         for r in list_records(a.root):
+            print(json.dumps(r, ensure_ascii=False))
+        return 0
+    if a.role == "human" and a.cmd == "logbook":
+        for r in session_logbooks(a.root, a.session):
             print(json.dumps(r, ensure_ascii=False))
         return 0
     if a.role == "driver" and a.cmd == "wait":
