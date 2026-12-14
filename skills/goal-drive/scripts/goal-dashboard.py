@@ -40,7 +40,7 @@
   知らせは、書いたセッションが受けた依頼に応える行が付いたら出さない
 - 記録に書くのは、人が画面で送った判断待ちへの答えと、人が画面で操作した依頼への acknowledgement と応える行と、人が確かめた知らせへの acknowledgement と、Command Message と、
   人が session の欄で送った direct message (入力した文を逐語で。終わった goal には書かない) だけ (goal-record.py の dashboard の書き込み先)。「推奨で答える」と
-  「全部を推奨で答える」は、記録にある推奨の文をそのまま答えの行にする。「まとめて答える」は、入力した文をそのまま、送った時点で
+  「全部を推奨で答える」は、記録にある推奨 (選択肢の label。旧形の問いは推奨の文) をそのまま答えの行にする。「まとめて答える」は、入力した文をそのまま、送った時点で
   画面に出ていた答えの無い問いの番号を持つ一括の答えの行にし、答えの無い判断待ちを持つ goal ごとに 1 行書く
 - 答えの無い問いは goal-record.py が組み立てる (問い 1 つへの人の答えも、選択肢を持つ答えの当てはめも無い問い)。答えの当てはめは
   人の答えと分けて「システムの読み」として出す
@@ -353,7 +353,7 @@ def write_answer(root: Path, goal: str, qid: str, text: str) -> int:
 
 
 def write_recommendation(root: Path, goal: str, qid: str) -> int:
-    """人が「推奨で答える」を押した問いに、記録にある推奨の文を逐語で答えの行として書き、書いた行の番号を返す。"""
+    """人が「推奨で答える」を押した問いに、記録にある推奨 (選択肢の label。旧形の問いは推奨の文) を逐語で答えの行として書き、書いた行の番号を返す。"""
     with _connect_listed(root, goal) as conn:
         return record.answer_with_recommendation(conn, qid)
 
@@ -646,6 +646,9 @@ padding:var(--space-1) var(--space-2) var(--space-2);border-radius:0 0 var(--rad
 .md code{white-space:pre-wrap;font-family:ui-monospace,monospace;font-size:var(--text-sm);background:var(--muted);padding:0 var(--space-0-5);border-radius:var(--radius-sm)}
 .md pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--muted);padding:var(--space-1);border-radius:var(--radius-sm)}
 .md pre code{padding:0;background:none}
+.md pre.diff span{display:block;min-height:1lh;border-left:2px solid transparent;padding-left:var(--space-1)}
+.md pre.diff .del{color:var(--muted-foreground)}
+.md pre.diff .add{font-weight:bold;border-left-color:var(--border)}
 .md blockquote{border-left:2px solid var(--border);padding-left:var(--space-2);margin-left:0}
 .md hr{border:0;border-top:1px solid var(--border)}
 .md .mdtable{overflow-x:auto}.md table{border-collapse:collapse}
@@ -837,7 +840,9 @@ function mdBlocks(text, depth) {
       const body = [];
       for (i++; i < lines.length && !close.test(lines[i]); i++) body.push(lines[i]);
       i++;
-      out.push({t: "code", lang: m[2], text: body.join("\n")});
+      // info が diff の fence は行ごとに前 (-)・後 (+)・そのほかへ分ける。前後の意味はここで決め、見た目は mdNodes が決める (components.md「記録の文の描き方」(C10))
+      if (m[2] === "diff") out.push({t: "diff", lines: body.map(function (l) { return {kind: l[0] === "-" ? "del" : l[0] === "+" ? "add" : "ctx", text: l}; })});
+      else out.push({t: "code", lang: m[2], text: body.join("\n")});
       continue;
     }
     if (MD_CODE_INDENT.test(line)) {
@@ -1290,6 +1295,7 @@ function mdNodes(blocks) {
     // markdown の見出しは画面の見出しの階層に入れない (components.md「記録の文の描き方」(C6))
     if (b.t === "h") return h("p", {class: "mdh"}, mdInlineNodes(b.inl));
     if (b.t === "code") return h("pre", {}, h("code", {}, b.text));
+    if (b.t === "diff") return h("pre", {class: "diff"}, h("code", {}, b.lines.map(function (l) { return h("span", {class: l.kind}, l.text); })));
     if (b.t === "hr") return h("hr");
     if (b.t === "quote") return h("blockquote", {}, mdNodes(b.blocks));
     if (b.t === "table") {
@@ -1592,7 +1598,13 @@ function renderNotify() {
 function optionList(options) {
   if (options == null || (Array.isArray(options) && !options.length)) return null;
   const list = Array.isArray(options) ? options : [options];
-  return h("ol", {}, list.map(function (o) { return h("li", {}, typeof o === "string" ? md(o) : JSON.stringify(o)); }));
+  return h("ol", {}, list.map(function (o) { return h("li", {}, optionBody(o)); }));
+}
+// 選択肢は {label, description}。旧形の問いの選択肢は文字列で、そのまま出す
+function optionBody(o) {
+  if (typeof o === "string") return md(o);
+  if (o && typeof o.label === "string") return [h("strong", {}, o.label), md(String(o.description || ""))];
+  return JSON.stringify(o);
 }
 function hasRecommendation(q) { return q.can_recommend === true; }  // 判定は server (goal-record.py) の 1 箇所にある
 let cardSeq = 0;

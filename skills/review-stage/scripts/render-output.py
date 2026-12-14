@@ -51,7 +51,7 @@ REQUIRED_ROUND = re.compile("^" + re.escape(_ROUND_HEAD) + r"([1-9]\d*)" + re.es
 INCREMENT_CHOICES = ("あり", "なし")
 UNDECIDED_STAGE = "未判定"
 RUNNER_INCOMPLETE = "進行役 未完了:"
-# 起動できなかった観点の注記の頭 (SKILL.md 手順 2 がその観点の節に書く行)
+# 起動できなかった観点の注記の頭 (references/launch-failures.md の節がその観点の節に書かせる行)
 UNSTARTED_NOTE_PREFIXES = ("欠陥探し skip:", "reviewer 未起動:", "adversarial verification 未起動:", "入力を読めず:")
 RETRY_TAIL = "起動できなかった担い手が解決する状態にしてから (入力を読めなかった観点は、読めなかった path を確かめてから) 呼び直す"
 REVIEWER_PERSPECTIVES = ("principle", "spec", "design")

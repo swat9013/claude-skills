@@ -4,7 +4,7 @@ Claude に渡す指示文の**文面**をどう書くかの決定規則。skill 
 
 責務境界:
 
-- **文書構成** (情報の 3 段梯子・外出しの branching test・pruning・term of art による圧縮・description の invocation 別書式) の正本は `swat-skills:writing-for-agents` (同 skill の leading word のうち、事前学習の知識に定着した語が term of art に当たる)。**文面 (指示の効かせ方) の正本は本書**で、両者が食い違ったら本書に従う。term of art による圧縮をどこまで当てるか (事実の知識と repo で作った語彙には当てない) は本書が持つ。term of art の選び方と表記は原則 leaf `principle-intention-revealing-names` が持つ。skill 本文の行を残すかの判定は [components/skill.md](components/skill.md)「本文の行の種類」が持ち、writing-for-agents の pruning より優先する
+- **文書構成** (情報の 3 段梯子・外出しの branching test・pruning・term of art による圧縮・description の invocation 別書式) の正本は `swat-skills:writing-for-agents` (同 skill の leading word のうち、事前学習の知識に定着した語が term of art に当たる)。**文面 (指示の効かせ方) の正本は本書**で、両者が食い違ったら本書に従う。term of art による圧縮をどこまで当てるか (事実の知識と repo で作った語彙には当てない) は本書が持つ。term of art の選び方と表記は原則 leaf `principle-intention-revealing-names` が持つ。skill 本文の行を残すかと外出しするかの判定は [components/skill.md](components/skill.md)「本文の行の種類」が持つ。この判定は writing-for-agents の pruning と branching test より優先する
 - **skill ファイルとしての作法** (frontmatter・invocability・配置・trigger 語彙・参照の実在) は [components/skill.md](components/skill.md) が正本。本書は「その本文に何をどう書くか」だけを扱う
 - **どのモデルを選ぶか** (能力帯・単価比・モデル ID・`model:` frontmatter の選定・long-context 現象) は [models.md](models.md) が正本
 - 対象モデルの差分は末尾のモデル別 reference に降りて読む。対象モデルの決め方は [models.md](models.md) の「文面の基準モデル」が正本

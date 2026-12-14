@@ -13,6 +13,7 @@ playbook の「PR 到達前にレビュー工程を通す」step の続きとし
 - PR を出したら (既存の PR なら push したら)、remote を fetch し、`${CLAUDE_SKILL_DIR}/../review-stage/scripts/merge-check.py` の `command` が出すコマンドで CL の file を取る。その file で `lint` を走らせる (引数は `--help`)。まだ投稿していない保存した file を投稿の順に `--pending-output` で、下の `ready-for-human` の役の label の綴りを `--human-label` で渡す。exit 0 になるまで出力の指示どおりに直す。続けて、保存した file を走らせた順に 1 file 1 コメントでそのまま投稿する (`gh pr comment <番号> --body-file <file>` / `glab mr note create <番号> --resolvable=false < <file>`)。新規 PR では、最後の巡は「新規 PR」の項の判定を済ませてから投稿する
 - 直さなかった指摘と担当範囲の外で見つけた欠陥は、作業ツリーの repo の issue の規範に従って起票するかを決める。規範の起票の節に無い基準の見出し語は `${CLAUDE_SKILL_DIR}/../issue-tracker-operations/references/filing-criteria-defaults.md` の既定の値で読む
 - 人の選択が要る件 (答えのない Consider と、書かれた規範から決まらない件) が残る CL は、説明文の先頭に `## 人が判断すること` の節を置いて件を番号つきで挙げ (指摘・選択肢・推奨・人に委ねる理由)、`ready-for-human` の役の label (綴りは作業ツリーの repo の `docs/agents/triage-labels.md`。無ければ `ready-for-human`) を付ける
+  - 設計 doc か規範の文面・構造を変える件には、前後の考え方・構造を `diff` の fence の素描 (`-` が前、`+` が推奨の状態。推奨の無い件は選択肢ごとに fence を分ける) で添える — 件は判断待ちの問いとして差分から離れても読まれる
   - 推奨のある件は推奨を実装して出し、件に、実装済みであることと覆すときに戻す変更 (commit か、file と箇所) を書く。実装しないのは、下の「CL を分けるか」の箇条で分けた変更が混ざるときと、呼び出し元の CL 計画の担当範囲の外に出るときだけで、その理由を件に書く
   - 人が答えた件は節の中の `### 人が答えた件` に移し、答えの逐語と出典 (答えを書いた記録と、その中の場所) を添える。件の番号は変えない
   - 人が CL のコメントか review thread で、規範から決めた判断を覆すか、その判断に指示を出したら、その判断を `### 人が答えた件` に新しい番号の件として足す。件には人の言葉の逐語と出典 (そのコメントか thread) を添える。答えの無い件が残らない CL でも足し、`## 人が判断すること` の節が無ければ説明文の先頭に置く

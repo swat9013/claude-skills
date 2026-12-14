@@ -43,14 +43,33 @@ issue ごとに番号・題名・本文・label・全コメントを逐語で読
 - 本文の要素 `${CLAUDE_SKILL_DIR}/../issue-tracker-operations/references/body-elements.md` (軸 ① と軸 ② の判定基準)
 - 原則の索引 `${CLAUDE_SKILL_DIR}/../principle-index/SKILL.md` を Read し、索引が示す path から `principle-ai-delegation-boundary` (軸 ③ の AFK 境界) と `principle-norm-precedence` (軸 ③ の優先順位) と `principle-design-conformance` (軸 ① で設計 doc に照らすときの検査・区分と、設計 doc の置き場の引き方) を Read する
 
-**issue の変更対象から引くもの**: issue が変更・新設する path を本文とコメントから抜き出す。path が明示されていなければ、主題語で対象 repo を grep して変更先の候補 path を特定する。path ごとに次を読む。
+**issue の変更対象から引くもの**: issue が変更・新設する path を本文とコメントから抜き出す。path が明示されていなければ、主題語で対象 repo を grep して変更先の候補 path を特定する。全 issue の path を合わせて `${CLAUDE_SKILL_DIR}/scripts/norm-coverage.py list --root <対象 repo の root> [<repo root 相対の path>...]` に 1 回で通す (特定できなければ path なし)。出力は `mktemp` で作業ツリーの外に作った file に保存する。`required` の file のうち、ここまでに読んでいないものを Read する。`required` には、毎回読むもののうち `CLAUDE.md` と plugin 同梱の file に加えて、次が入る。
 
-- 対象 repo の `.claude/rules/**/*.md` のうち、`${CLAUDE_SKILL_DIR}/../claude-config-reference/scripts/list-matching-rules.py --root <対象 repo の root> <repo root 相対の path>...` (全 issue の path を 1 回で渡す) が `rules` に返すもの (`paths` を持たない rules と、`paths` を読めず `notes` に挙がった rules も返る)
-- harness の指示文の component の reference。全 issue の path を対象 repo の root からの絶対 path にし、ディレクトリは配下の該当 file (`SKILL.md`・`.claude/rules/*.md` など) の path に直して `${CLAUDE_SKILL_DIR}/../write-for-harness/scripts/list-harness-inventory.py <path>...` に渡す。stdout の `<path> - <component>` が `skill` / `claude-md` / `rules` / `agent` の path には `${CLAUDE_SKILL_DIR}/../write-for-harness/references/components/<component>.md` を読む。`hook` と出た path は中身を読み、Claude へ届ける注入文を持つなら同じ置き場の `hook-inject.md` を読む。`settings` と `分類外:` の path には component の reference を読まない。各 component の責務定義は、issue が置き場を指定するときの適合基準になる
-- 対象 repo の `docs/agents/domain.md` が案内する ADR の置き場を、path・component 名・issue の主題語で grep して当たった ADR (案内が無ければ ADR は読まない)。根拠にするのは status が Superseded / Deprecated でないものに限る
-- その path に適用される設計 doc。どの設計 doc が当たるかは、上の「毎回読むもの」で読んだ `principle-design-conformance` の「設計 doc の置き場の引き方」で決める (当たる設計 doc が無ければ読まない)
+- path に適用される `.claude/rules/**/*.md`
+- harness の指示文の component の reference (各 component の責務定義は、issue が置き場を指定するときの適合基準になる)
+- path が適用範囲に当たる設計 doc の置き場の索引
+- `docs/agents/domain.md` が案内する ADR のうち、path か変更対象の component の名前を本文に含み、status が Superseded / Deprecated でないもの
+
+script が決めるのは機械で決まる分だけで、次は読んで決める。
+
+- `notes` が挙げた読み: hook の file (中身を読み、Claude へ届ける注入文を持つなら同じ置き場の `hook-inject.md` を読む)、`paths` を読めなかった rules、glob で書けない適用範囲の除外・適用範囲が空・索引が無い設計 doc の行 (読んで当たるかを決める)、一覧から外した path (root 相対で渡し直す)
+- 設計 doc: 索引から当たる設計 doc を、「毎回読むもの」で読んだ `principle-design-conformance` の「設計 doc の置き場の引き方」で決めて読む (当たる設計 doc が無ければ読まない)
+- ADR: `docs/agents/domain.md` が案内する ADR の置き場を、issue の主題語で grep して当たった ADR。status が Superseded / Deprecated でないものに限る
+- 構成の正本のうちカテゴリ分けと配置規則・依存の向きを定める節と、それを検査する gate: `required` に入らないので、読んだかは次の確かめで見えない
 
 揃えたら、対象 repo で `git rev-parse HEAD` と `git status --porcelain -- <読んだ対象 repo の file> <規範の置き場>` を引く。規範の置き場は `.claude/rules/` と、`docs/agents/domain.md` が案内する ADR と設計 doc の置き場 — 前回の後に新しく書かれた規範 file も、ここに untracked として出る。同じ会話の次の invoke は、この 2 つの結果で`references/reinvoke.md` の条件を確かめる。
+
+**読んだかを確かめる**: 規範を読んだことは、出力の `読んだ規範:` の行の申告ではなく、この session の transcript の観測で確かめる。次の 2 つを順に行う。
+
+1. この context で `swat-skills:transcript-query` をまだ invoke していなければ、問う前に Skill tool で invoke する。同 skill の起動は network を要しうる (依存を取得する) ので、この手順は取得先へ network が通ることを前提にする。以降は、その invoke が返した本文の起動の形で named query `session-reads` を問う。invoke し直すのは、その本文を context で読めなくなったときだけにする。条件 `session_id` にこの session の id `${CLAUDE_SESSION_ID}` を、`--consumer` に `ready-for-agent-review` を渡す。成果物は、この session の main と全 subagent の Read のうち、結果が失敗でないものを数える。確かめられるのは、同じ session のどれかの agent が読んだことまでで、どの agent が読んだかは区別しない
+2. 成果物の path を `${CLAUDE_SKILL_DIR}/scripts/norm-coverage.py check --required <上で保存した file> --reads <成果物の path>` に通す。exit 0 なら覆われている。exit 1 は `uncovered` の file を手順 2 で Read していないことを示す。全 issue を手順 5 の停止の形で返し、停止理由に `uncovered` の path と why を並べ、未反証の節は「候補なし」、次の手順は「挙がった file を Read してから invoke し直す」とする
+
+次のときも、読んだと確かめられないので、全 issue を同じ停止の形 (未反証の節は「候補なし」) で返す。停止理由には、原因に加えて上で保存した file の `required` に並んだ path を全件並べる (どれも読んだと確かめられていない規範として呼び出し元へ返す)。次の手順は原因ごとに書く。
+
+- session の id が `${` で始まる文字列のまま残るか空: 停止理由にその値を書き、次の手順は「session の id が展開される環境で invoke し直す」とする
+- named query が `stopped` で止まり、transcript-query の返り値の読み方に従って直して問い直しても答えが無い: 停止理由に `stopped` の値を書き、次の手順は「`stopped` の値が示す原因を直してから invoke し直す」とする
+- `transcript-query` の起動に失敗した (Skill の invoke か named query が、`stopped` の JSON なしに 0 以外で終わった): 停止理由に stderr (取得先と拒否された通信先が分かる行) を書く。次の手順は「`transcript-query` が依存を取得できる (取得先へ network が通る) 環境で invoke し直す」とする
+- `norm-coverage.py check` の起動に失敗した (exit 2 か起動の失敗): 停止理由に stderr を書く。次の手順は「stderr が示す原因 (`--required` の file が読めないなど) を直してから invoke し直す」とする
 
 ## 3. 3 軸で候補を出す
 
@@ -70,7 +89,7 @@ issue ごとに、3 軸すべてを、検査対象の本文 (書き換え案が�
 
 ## 4. 全候補に反証を当てる
 
-反証の返答は、手順の後半で `swat-skills:transcript-query` が取り出す。同 skill の起動は network を要しうる (依存を取得する) ので、この手順は取得先へ network が通ることを前提にする。候補が 1 件以上ある issue があるときだけ、refuter を立てる前に 1 回、道具が動くかを確かめる。確かめ方は、Skill tool で `swat-skills:transcript-query` を invoke し、named query `last-reply` を条件なしで問う。`--consumer` は `ready-for-agent-review` を渡す。`stopped` の JSON が返れば、道具は動いている (条件の欠けによる `bad_argument` は想定どおりの結果なので、直して問い直さない)。`stopped` の JSON が無いまま 0 以外で終わったら、道具の起動の失敗 (依存を取得できない等) である。起動の失敗では、refuter を 1 体も立てず、候補が 1 件以上ある issue を手順 5 の停止の形で返す。停止理由には stderr (取得先と拒否された通信先が分かる行) を書く。未反証の節には手順 3 の候補一覧を置く。次の手順は「`transcript-query` が依存を取得できる (取得先へ network が通る) 環境で invoke し直す」とする。止めた issue は `sort-refutations.py` の manifest に含めない。候補が 0 件の issue は止めずに、`sort-refutations.py` まで通す。
+反証の返答は、手順の後半で `swat-skills:transcript-query` が取り出す。道具が動くことは手順 2 の「読んだかを確かめる」で確かめ済みで、動かなければ手順 2 が全 issue を停止の形で返している。
 
 手順 3 で全 issue から出た候補すべてに、1 件につき subagent を 1 体立て、並列に走らせる。`subagent_type: swat-skills:refuter` で指名し、`model` / `effort` を渡さない (深さは定義が固定する。`model` 引数は定義の frontmatter より優先され、固定した値を書き換える)。全件に当てるのは、提案がそのまま issue 本文へ反映されうるため。反証を経ない指摘が混ざると、誤った修正が本文に入るか、承認する人が指摘ごとに確からしさを確かめ直すことになる。
 
@@ -120,7 +139,7 @@ refuted: <true / false>
    - named query か script が `stopped` の JSON なしに 0 以外で終えた (stderr)
    - named query がほかの `stopped` で止まり、transcript-query の返り値の読み方に従って直して問い直しても答えが無い (`stopped`)
 
-named query が `agent_transcript_unavailable` で `cause` が `transcript_unreadable` (読めない transcript か dir がある。やり直しても変わらない) の候補は、`reply_error` の未反証にしない。その候補を持つ issue を手順 4 の冒頭の起動の失敗と同じ停止の形で返し、manifest に含めない。停止理由には `stopped` と `cause` を書き、次の手順は「transcript を読める状態にしてから invoke し直す」とする。
+named query が `agent_transcript_unavailable` で `cause` が `transcript_unreadable` (読めない transcript か dir がある。やり直しても変わらない) の候補は、`reply_error` の未反証にしない。その候補を持つ issue を手順 5 の停止の形で返し、未反証の節には手順 3 の候補一覧を置き、manifest に含めない。停止理由には `stopped` と `cause` を書き、次の手順は「transcript を読める状態にしてから invoke し直す」とする。
 
 全候補の返答がそろったら、logbook の path と、止めた issue を除く入力の issue 番号の全件と、その全 issue の候補の一覧を作業ツリーの外の manifest に書いて `${CLAUDE_SKILL_DIR}/scripts/sort-refutations.py <manifest>` に通す (候補が 0 件でも通す)。manifest の形と振り分けの規則は `sort-refutations.py --help` (docstring) で確かめる。出力の `disposition` ごとに次へ置く (`swat-skills:refuter` が解決できないときは通さず、手順 4 の末尾の段落の停止に従う)。
 

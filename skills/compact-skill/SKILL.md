@@ -40,7 +40,7 @@ args の skill 名 (plugin prefix は外す) か path から、対象 skill の 
 
 全行で、[**禁止の形で書かれた規範**](../write-for-harness/references/patches.md#diag-prohibition)は、目標の行動を書いた肯定の形への書き換え候補にする。肯定の形で書けない hard guardrail は書き換えず、目標の行動と対になっていなければ対にする候補にする。
 
-加えて、見直す file ごとに次の script を当て、当たった行を候補に挙げ、種別は診断表で決める。候補には、当たった語か文の長さを添える。
+加えて、見直す file ごとに次の script を当て、当たった行を候補に挙げ、種別は診断表で決める。候補には、当たった語か文の長さを添え、種別 `理由節` の当たりには節の文面を添える。理由節は、手順 2 の「本文の行の種類」の理由の扱いで残すかを決め、消すなら行ごとでなく節だけを除く書き換えの候補にする。
 
 ```bash
 ${CLAUDE_SKILL_DIR}/../write-for-harness/scripts/check-instruction-text.py lint <file>...

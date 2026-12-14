@@ -8,7 +8,10 @@
 goal を進めるセッション・対話用のセッション・dashboard (goal-dashboard.py が module として読む) が同じこの script を通す。
 goal の状態の行 (契約・状態・issue・証拠・起きたこと) は `driver_rows` に、goal を進めるセッションだけが書く。
 依頼・知らせ・問い・人の答え・答えの当てはめ・取り消しと acknowledgement は、同じ file の中の goal の logbook に書く (読み書きは knowledge の logbook の
-`logbook.py` を module として読んで行う)。logbook の書き込み先は書き手ごとに分かれ、`driver` は goal を進めるセッション、
+`logbook.py` を module として読んで行う)。人に宛てた問い・依頼・知らせと、人の答え・応え・問い直し (worklist の work item と notification) は、
+knowledge の worklist の `worklist.py` を module として読み、その口を通して書く (worklist handler の書き込み先の名前には `dashboard` を渡す)。
+direct message・Command Message・一括の答え・session で受けた答えと応え・答えの当てはめ・対話用のセッションとの行は、worklist の work item でも
+notification でもない goal 固有の行なので、この script が logbook に直接書く。logbook の書き込み先は書き手ごとに分かれ、`driver` は goal を進めるセッション、
 `dialog` は対話用のセッション、`dashboard` は dashboard と人の画面 (`human` の群を通す) だけが書く。subcommand の群 (`driver` / `dialog` /
 `human`) が書き手を決め、`human` の群は `dashboard` の書き込み先に書く。
 依頼は種類が request、知らせは notice、dashboard が書く人の答えと Command Message (人が画面で送った合意・受け入れ・差し戻しの言葉。
@@ -18,11 +21,16 @@ goal の状態の行 (契約・状態・issue・証拠・起きたこと) は `d
 dashboard が書く direct message (人が画面で goal を進めるセッションに送った自由な文) は、header の `direct_message` を真にした request で、
 応える先を持たない。goal を進めるセッションの返事は、その direct message に応える reply の行にする。goal を進めるセッションの session の id は
 `driver_rows` に書き、最後に書いた id を今の id として読む。
-問いは、goal を進めるセッションが dashboard に宛てて書く request で、問いの番号 `qid`・選択肢と推奨・問いを上げた作業を header に持つ。
-問い直しの行は、問い 1 つへの dashboard の答えから答えが決まらなかったときに書く、同じ問いの番号を持つ新しい request で、
+問いは、goal を進めるセッションが worklist の口から dashboard に宛てて書く request で、worklist の問いの印 (`question`)・選択肢ごとの説明を持つ選択肢
+(`{label, description}`)・推奨 (選択肢の label の 1 つか null)・問いを上げた作業と、goal の問いの番号 `qid` を header に持つ。口ができる前に積んだ問い (旧形の問い。
+header に問いの印が無く、選択肢が文字列で、推奨が文) と人に宛てた依頼 (旧形の依頼。header に依頼の印が無い) は、この script が読み (`driver show`・`human pending`・`relay` など)、
+答え・応え・問い直しも旧形の行のまま書く (worklist の口は旧形の行を work item と認めない。書く関数は「旧形の行の互換」の節にまとめ、外す条件もそこに書く)。
+新しく積む問いと依頼は worklist の形で書き、新形の行への答え・応え・問い直しは worklist の口だけを通る。
+問い直しの行は、問い 1 つへの dashboard の答えから答えが決まらなかったときに worklist の口から書く、同じ問いの番号を持つ新しい request で、
 人の文への返事を本文に、決まらなかった答えの行を header の `unresolved` に持つ。問いの今の行は、問い直しの行があれば最後の
 問い直しの行、無ければ問いの行。問い 1 つへの答え (dashboard の答え・人の答えを運ぶ知らせ・session で受けた答え) と、選択肢を持つ
-答えの当てはめは、問いの今の行に応える行にする。人に宛てた依頼も、dashboard の人の応えから扱いが決まらなければ問い直しの行
+答えの当てはめは、問いの今の行に応える行にする。人に宛てた依頼は worklist の口から書く request (header に worklist の依頼の印 `request` を持つ) で、
+dashboard の人の応えから扱いが決まらなければ問い直しの行
 (人の文への返事を本文に、決まらなかった応えの行を header の `unresolved` に、元の依頼が指す issue を `issue` に持つ request) を持ち、
 依頼の今の行 (最後の問い直しの行か、無ければ依頼の行) に応える行と取り消しの行を書く。問いと依頼の thread (最初の行より後の、人の
 答えか応えの行と問い直しの行を書かれた順に並べた列) は、記録に持たず、応える先と header から読むたびに組み立てる。
@@ -51,7 +59,9 @@ goal を進めるセッション (`driver`):
   当てなかったことと理由を起きたことに書く。どちらも同じ transaction で、その行に acknowledgement を書く。stdout に、当てたか
   `applied`・今の状態 `state`・当てなかった理由 `reason` を JSON で出す。Command Message でない行と、acknowledgement の付いた行は exit 1
 - `driver issue <db> <add|remove> <置き場>#<N> --reason <文>`: goal が引く issue を足し引きする。理由が空白だけなら書かずに exit 1
-- `driver question <db> --file <JSON>`: 判断待ちに問いを、dashboard に宛てた request の行として積み (`question`・`options`・`recommendation`・`raised_by`)、番号 `Q<n>` を出す。
+- `driver question <db> --file <JSON>`: 判断待ちに問いを、worklist の口から dashboard に宛てた request の行として積み (`question`・`options`・`recommendation`・`raised_by`)、番号 `Q<n>` を出す。
+  `options` は `{"label": <選択肢>, "description": <その選択肢の説明>}` の配列 (どちらも空白だけでない文。label は重ねない)、`recommendation` は選択肢の label の 1 つと逐語で同じ文か
+  null。形に反すれば積まずに exit 1。番号は旧形の問いも合わせて数える。
   CL の説明文の人が判断する件から積む問いは、任意の鍵 `item` に `{"cl": <CL の tracker の page の URL>, "number": <件の番号 (1 から)>}` を
   持つ。同じ `item` の問いが既にあれば、答えの有無によらず積まずに exit 1 (同じ件を重ねて積まない)。取り消した問いは数えない。
   満たす道が無い受け入れ条件の扱い (未達のまま進むか) を問う問いは、任意の鍵 `condition` にその条件の文を持つ。最新の goal 契約の
@@ -71,7 +81,7 @@ goal を進めるセッション (`driver`):
 - `driver evidence <db> --file <JSON>`: 受け入れ条件の証拠 (`condition`・`target`・`checked_at`・`fact`・`judgment`) を書く。`judgment` は
   `満たした`・`まだ満たしていない`・`満たす道が無い` のどれか。`condition` は最新の goal 契約の `acceptance` の要素と逐語で一致する文、
   `checked_at` は時差を持つ ISO 8601 の時刻にする。どれかに反するか、goal 契約が無ければ書かずに exit 1
-- `driver event <db> --text <文>`: 起きたことを追記する
+- `driver event <db> (--text <文> | --file <file>)`: 起きたことを追記する。本文は `--text` の文か `--file` の file の中身
 - `driver session-id <db> --id <session の id>`: goal を進める session の id を書く。記録が持つのは最後に書いた 1 つで、前の id と置き換わる
   (dashboard がその session の transcript を読む)。英数字・`-`・`_` でない id は exit 1
 - `driver dm-reply <db> dashboard:<行の番号> --reply-file <file>`: direct message への返事の file (空は exit 1) を本文にした応える行を、その
@@ -137,7 +147,8 @@ goal を進めるセッション (`driver`):
   acknowledgement を書かないでいる行で、それでは終わらない (`--held` は繰り返しても 1 つに並べても積み上がる)。記録が読めなくなったら exit 1
 - `driver wait-ack <db> <依頼の行の番号> --timeout <秒>`: 依頼の行に対話用のセッションの acknowledgement が付けば exit 0、
   付かないまま時間が切れたら exit 3
-- `driver show <db> [--question Q<n>]`: 行から組み立てた記録の全体を JSON で出す。`conditions` は最新の goal 契約の受け入れ条件の順に、
+- `driver show <db> [--question Q<n>]`: 行から組み立てた記録の全体を JSON で出す。goal を進めた session の id は、今の id `session_id` (最後に書いた id) と、
+  記録が持つ id すべてを書かれた順に並べた `session_ids` (同じ id の書き直しは最初の位置の 1 つ) で出す。問いは、旧形の問いか `legacy` を持つ。`conditions` は最新の goal 契約の受け入れ条件の順に、
   条件ごとの `condition`・今の判定 `judgment` (確かめた時刻の最も新しい証拠の判定。同じ時刻なら後に書いた証拠。証拠が無ければ null で未確認)・
   その条件の証拠 `evidence` (確かめた時刻の新しい順)・`満たす道が無い` を `満たした` と同じに数えるか `proceed_unmet` (その条件を
   `condition` に持つ取り消されていない問いに、問い 1 つへの人の答えがあるか)・今の判定を決めた証拠が goal が最後に進行中へ入った状態の行
@@ -148,7 +159,7 @@ goal を進めるセッション (`driver`):
   持つ当てはめは応えた問いの行の番号を `on` に持つ)・問いの行より後の人の答えの行と問い直しの行を書かれた順に並べた `thread` (行ごとに
   `kind` (`human` か `reply`)・`from`・`ref`・`at`・`text`)・答えの無い問いか `open`) だけを出す。人に宛てた依頼 (`human_requests`) は
   依頼ごとに 1 件で、今の行 `ref`・最初の行 `first`・今の行に応える行 `response`・同じ形の `thread`・今の行が応える行の無い問い直しの行か
-  `replied` を持つ。
+  `replied`・最初の行が旧形の依頼か `legacy` (知らせは偽) を持つ。
   無い問いは exit 1
 - `driver list <置き場の root>`: root の下の database file (`.db`) の記録を 1 件 1 行の JSON で出す (`path`・`state`、読めない file は
   `unreadable` に理由)
@@ -169,12 +180,14 @@ goal を進めるセッション (`driver`):
 セッション・対話用のセッション・issue を実装する役は呼ばない):
 
 - `human pending <db>`: 答えの無い問いと、応える行の無い人に宛てた依頼 (知らせは含めない) を、今の行・thread・問い直しを踏まえて
-  `{"items": [...]}` の JSON で出す。item は goal に依らない形で、種類 `kind` (`question` か `request`)・今の行 `ref`・`id` (問いの番号か、
+  `{"items": [...]}` の JSON で出す (worklist の形の問いと依頼は worklist の口の `pending` から、旧形の行は goal の記録の読みから。問いは積んだ順、依頼は `driver open-human-requests` の順に、
+  問いを先に並べる。dashboard の並びとは同じと限らない)。item は goal に依らない形で、種類 `kind` (`question` か `request`)・今の行 `ref`・`id` (問いの番号か、
   依頼の最初の行)・問いの文か依頼文 `text`・選択肢 `options`・推奨 `recommendation`・問いを上げた作業 `raised_by` (依頼は `[]`・null・null)・
-  最初の行の時刻 `at`・`thread` を持つ。goal が受け入れ済みか取り下げなら、items は空
-- `human answer <db> Q<n> --file <答えの file>`: 問い 1 つへの人の答えを、dashboard の答えと同じ行として書き、行の番号を出す
-- `human reply <db> driver:<行の番号> (--file <応えの file> | --done)`: 人に宛てた依頼の今の行に、dashboard の人の応えと同じ応える行を書き、
-  行の番号を出す (acknowledgement が無ければ一緒に書く)。`--done` は dashboard の「済んだ」と同じ決まった文を書く
+  最初の行の時刻 `at`・`thread` (dashboard と同じ)・旧形の行か `legacy` を持つ。goal が受け入れ済みか取り下げなら、items は空
+- `human answer <db> Q<n> --file <答えの file>`: 問い 1 つへの人の答えを、dashboard の答えと同じ行 (worklist の形の問いは worklist の口の `answer`、旧形の問いは旧形の答えの行) として書き、行の番号を出す。
+  答えの付いた問いにも書く (2 つ目の答えの行になる)
+- `human reply <db> driver:<行の番号> (--file <応えの file> | --done)`: 人に宛てた依頼の今の行に、dashboard の人の応えと同じ応える行 (worklist の口の `reply`)
+  を書き、行の番号を出す (acknowledgement が無ければ一緒に書く。旧形の依頼は旧形の応えの行)。`--done` は dashboard の「済んだ」と同じ決まった文を書く
 - `human answer`・`human reply` は、goal が受け入れ済みか取り下げなら書かずに exit 1 (dashboard は終わった goal の対応待ちを出さない)
 
 exit code: 0 = 成功 / 1 = 記録の規則に反する操作か、読めない記録 (理由を stderr) / 2 = 引数の誤り /
@@ -187,8 +200,10 @@ invariant:
 3. 状態の遷移は TRANSITIONS の表にあるものだけで、人が決める遷移は人の言葉が無ければ書かない
 4. acknowledgement は読み手に宛てた行にだけ、1 つの行に 1 つまで書く
 5. dashboard の答えと問いの番号を付けた知らせは、ある問いにだけ書く。答えの付いた問いにも書き、その問いの 2 つ目の答えの行になる
-   (人が答え直すことと、別の経路で付いた答えの後に人が送ることがあるので、1 つの問いに複数を許す)。「推奨で答える」の答えの行は、
-   記録にある推奨の文の逐語にし、推奨の無い問いには書かない。「全部を推奨で答える」は、渡された問いのうち答えの無い問いにだけ書く
+   (人が答え直すことと、別の経路で付いた答えの後に人が送ることがあるので、1 つの問いに複数を許す)。dashboard の答えは、worklist の形の問いには
+   worklist の口から、旧形の問いには旧形の答えの行で書く。「推奨で答える」の答えの行は、worklist の形の問いでは推奨の選択肢を選んだ答え
+   (本文と header の `option` が記録にある推奨の label の逐語)、旧形の問いでは推奨の文の逐語にし、推奨の無い問いには書かない。
+   「全部を推奨で答える」は、渡された問いのうち答えの無い問いにだけ書く
 6. `unread` と `wait` が挙げるのは goal を進めるセッションに宛てた行 (答えと知らせ) のうち acknowledgement の無いものだけで、
    `wait` は起動した時点で既にある行でも終わる (起こし直す前後に書かれた行を落とさない)
 7. 既にある file に `create` しない (前の goal の記録を消さない)。作りかけの file を置き場に残さない
@@ -248,6 +263,7 @@ def _load(name: str, path: Path):
 
 
 logbook = _load("swat_logbook", (HERE / "../../logbook/scripts/logbook.py").resolve())
+worklist = _load("swat_worklist", (HERE / "../../worklist/scripts/worklist.py").resolve())
 
 VERSION = "5"
 # goal の logbook の書き手 (書き込み先は書き手ごと)
@@ -321,6 +337,16 @@ BULK_UNDECIDED = "一括の答えから、問い {} の選択肢が 1 つに決�
 RecordError = logbook.LogbookError
 now = logbook.now
 _write = logbook.transaction
+# goal が worklist の口へ渡す、worklist handler の書き込み先の名前 (人の画面を通す dashboard の書き込み先)
+WORKLIST_HANDLER = "dashboard"
+
+
+def _worklist(call, conn: sqlite3.Connection, *args, **kwargs):
+    """worklist の口 `call` を、dashboard の書き込み先を handler にして呼ぶ。worklist が読んだ logbook.py の拒否は、RecordError にして返す。"""
+    try:
+        return call(conn, WORKLIST_HANDLER, *args, **kwargs)
+    except worklist.logbook.LogbookError as e:
+        raise RecordError(str(e)) from e
 
 
 def connect(db: Path) -> sqlite3.Connection:
@@ -408,6 +434,16 @@ def _is_question_row(m: dict) -> bool:
             and isinstance(m["header"].get("qid"), str))
 
 
+def _is_legacy_question(first: dict) -> bool:
+    """問いの最初の行 first (logbook の message) が旧形の問いか (worklist の口ができる前に積んだ、header に問いの印が無い行)。"""
+    return first["header"].get("question") is not True
+
+
+def _is_legacy_request(first: dict) -> bool:
+    """人に宛てた依頼の最初の行 first (logbook の message) が旧形の依頼か (worklist の口ができる前に積んだ、header に依頼の印が無い行)。"""
+    return first["header"].get("request") is not True
+
+
 def _question_rows(conn: sqlite3.Connection) -> dict[str, list[dict]]:
     """問いの番号 → その問いの行 (問いの行と、その後の問い直しの行) を書いた順に。最後が問いの今の行。"""
     out: dict[str, list[dict]] = {}
@@ -444,7 +480,8 @@ def _question_defs(conn: sqlite3.Connection) -> list[dict]:
     for qid, ms in _question_rows(conn).items():
         first = ms[0]
         q = {"id": first["id"], "at": first["at"], "kind": "question", "qid": qid, "question": first["body"],
-             **{k: first["header"].get(k) for k in QUESTION_HEADER_KEYS}, "rows": [m["id"] for m in ms]}
+             **{k: first["header"].get(k) for k in QUESTION_HEADER_KEYS}, "rows": [m["id"] for m in ms],
+             "legacy": _is_legacy_question(first)}
         if "item" in first["header"]:
             q["item"] = first["header"]["item"]
         q[QUESTION_CONDITION] = first["header"].get(QUESTION_CONDITION)
@@ -688,26 +725,26 @@ def _item(item: object) -> dict:
 
 
 def add_question(conn: sqlite3.Connection, question: object) -> str:
-    """問いを、dashboard に宛てた依頼の行として積む。item のある問いは、同じ item の問いが答えの有無によらず既にあれば RecordError (同じ件を重ねて積まない)。
+    """問いを、worklist の口から dashboard に宛てた依頼の行として積む (選択肢は {label, description}、推奨は選択肢の label か null)。item のある問いは、同じ item の問いが答えの有無によらず既にあれば RecordError (同じ件を重ねて積まない)。
     condition のある問いは、condition が最新の goal 契約の受け入れ条件のどれとも逐語で一致しなければ RecordError。
 
     取り消した問いは数えない (close で取り消した CL が reopen されたら、同じ件を積み直せる)。"""
     body = _require_keys(question, QUESTION_KEYS, "問い")
     if not isinstance(body["question"], str) or not body["question"].strip():
         raise RecordError("問いの文 (question) は空でない文字列にする")
-    header = {k: body[k] for k in QUESTION_HEADER_KEYS}
+    extra = {}
     if "item" in question:
-        header["item"] = _item(question["item"])
+        extra["item"] = _item(question["item"])
     with _write(conn):
         if QUESTION_CONDITION in question:
-            header[QUESTION_CONDITION] = _acceptance_condition(rows(conn), question[QUESTION_CONDITION], "問いの条件 (condition)")
+            extra[QUESTION_CONDITION] = _acceptance_condition(rows(conn), question[QUESTION_CONDITION], "問いの条件 (condition)")
         canceled = canceled_questions(conn)
         defs = _question_defs(conn)
         for q in defs:
-            if "item" in header and q.get("item") == header["item"] and q["qid"] not in canceled:
-                raise RecordError(f"CL {header['item']['cl']} の件 {header['item']['number']} の問いは既にある ({q['qid']})")
+            if "item" in extra and q.get("item") == extra["item"] and q["qid"] not in canceled:
+                raise RecordError(f"CL {extra['item']['cl']} の件 {extra['item']['number']} の問いは既にある ({q['qid']})")
         qid = f"Q{len(defs) + 1}"
-        logbook.post(conn, "driver", "dashboard", "request", body["question"], {"qid": qid, **header})
+        _worklist(worklist.ask, conn, "driver", body["question"], {k: body[k] for k in QUESTION_HEADER_KEYS}, {"qid": qid, **extra})
     return qid
 
 
@@ -718,17 +755,17 @@ def answer(conn: sqlite3.Connection, qid: str, text: str) -> int:
     with _write(conn):
         _question(conn, qid)
         _not_canceled(conn, qid, "問い")
-        return _post_answer(conn, qid, text)
+        return _post_answer(conn, qid, text=text)
 
 
 def answer_with_recommendation(conn: sqlite3.Connection, qid: str) -> int:
-    """dashboard が、人が「推奨で答える」を押した問いに、推奨の文を逐語で答えの行として書く。"""
+    """dashboard が、人が「推奨で答える」を押した問いに、推奨の選択肢を選んだ答えの行 (本文は推奨の label の逐語。旧形の問いは推奨の文の逐語) を書く。"""
     with _write(conn):
         question = _question(conn, qid)
         _not_canceled(conn, qid, "問い")
         if not has_recommendation(question):
             raise RecordError(f"問い {qid} には推奨が無い")
-        return _post_answer(conn, qid, question["recommendation"])
+        return _post_answer(conn, qid, option=question["recommendation"])
 
 
 def _canceled(conn: sqlite3.Connection) -> dict[str, dict]:
@@ -758,16 +795,51 @@ def _not_canceled(conn: sqlite3.Connection, target: str, what: str) -> None:
 
 
 def has_recommendation(question: dict) -> bool:
-    """問いが「推奨で答える」で答えられるか (推奨が空白でない文字列か)。dashboard の画面もこの判定でボタンを出す。"""
+    """問いが「推奨で答える」で答えられるか。dashboard の画面もこの判定でボタンを出す。
+    worklist の形の問いは、推奨が選択肢 {label, description} の label の 1 つと逐語で同じか。旧形の問い (`legacy`) は、推奨が空白でない文字列か。"""
     recommendation = question.get("recommendation")
-    return isinstance(recommendation, str) and bool(recommendation.strip())
+    if question.get("legacy"):
+        return isinstance(recommendation, str) and bool(recommendation.strip())
+    options = question.get("options")
+    return isinstance(recommendation, str) and isinstance(options, list) and any(
+        isinstance(o, dict) and o.get("label") == recommendation for o in options)
 
 
-def _post_answer(conn: sqlite3.Connection, qid: str, text: str) -> int:
-    """dashboard が、問い 1 つへの人の答えを、問いの今の行に応える行として書く。答えた人は問いを読んでいるので、acknowledgement が無ければ書く。"""
+def _post_answer(conn: sqlite3.Connection, qid: str, *, option: str | None = None, text: str | None = None) -> int:
+    """dashboard が、問い 1 つへの人の答えを、問いの今の行に応える行として書く (選択肢の label か人の文)。worklist の形の問いは worklist の口から書き、
+    答えた人は問いを読んでいるので、acknowledgement は worklist が同じ transaction で書く。旧形の問いは旧形の答えの行で書く。"""
+    if _is_legacy_question(_question_rows(conn)[qid][0]):
+        return _legacy_post_answer(conn, qid, text if text is not None else option)
+    return _worklist(worklist.answer, conn, _current_row(conn, qid), option, text)
+
+
+# 旧形の行の互換 (書き込み)。旧形は、worklist の口ができる前に積んだ問い (header に問いの印が無く、選択肢が文字列で、推奨が文) と
+# 人に宛てた依頼 (header に依頼の印が無い)。worklist の口は旧形の行を work item と認めないので、旧形の問いへの答え・問い直しと、旧形の依頼への
+# 応え・問い直しは、口ができる前と同じ行をここの関数が logbook に書く。新しく積む問いと依頼と、新形の行への答え・応え・問い直しは worklist の口だけを通る。
+# 外す条件: 進行中の goal の記録 (受け入れ済みでも取り下げでもない記録) に、最初の行が旧形の問いか依頼である item が無くなったとき。確かめ方: 置き場の記録を
+# 1 件ずつ `driver show` で読み、問いの `legacy` と `human_requests` の `legacy` が真のものが 0 件 (答えか応えの付いた item も数える)。外すときは、この節の関数と `_is_legacy_question`・`_is_legacy_request` の分岐を消し、旧形の読みも合わせて外す。
+def _legacy_post_answer(conn: sqlite3.Connection, qid: str, text: str) -> int:
+    """旧形の問いへの dashboard の答えを、問いの今の行に応える行として書く。答えた人は問いを読んでいるので、acknowledgement が無ければ書く。"""
     target = _current_row(conn, qid)
     _seen_by_human(conn, [target])
     return logbook.post(conn, "dashboard", "driver", "reply", text, {}, target)
+
+
+def _legacy_question_reask(conn: sqlite3.Connection, qid: str, source: str, reply: str) -> int:
+    """旧形の問いの問い直しの行を書く (同じ問いの番号と、決まらなかった答えの行 source を持つ)。"""
+    return logbook.post(conn, "driver", "dashboard", "request", reply, {"qid": qid, "unresolved": source})
+
+
+def _legacy_human_reply(conn: sqlite3.Connection, target: tuple[str, int], text: str) -> int:
+    """旧形の依頼の今の行 target への dashboard の人の応えを書く。応えた人は依頼を読んでいるので、acknowledgement が無ければ書く。"""
+    if target not in logbook.acknowledged(conn, "dashboard"):
+        logbook.ack(conn, "dashboard", [target])
+    return logbook.post(conn, "dashboard", target[0], "reply", text, {}, target)
+
+
+def _legacy_human_request_reask(conn: sqlite3.Connection, source: str, text: str, issue: str | None) -> int:
+    """旧形の依頼の問い直しの行を書く (決まらなかった応えの行 source と、元の依頼が指す issue を持つ)。"""
+    return logbook.post(conn, "driver", "dashboard", "request", text, {"unresolved": source, **({"issue": issue} if issue is not None else {})})
 
 
 def _seen_by_human(conn: sqlite3.Connection, targets: list[tuple[str, int]]) -> None:
@@ -789,7 +861,7 @@ def answer_all_with_recommendation(conn: sqlite3.Connection, qids: list[str]) ->
                 raise RecordError(f"問い {qid} が無い")
         written = [qid for qid in dict.fromkeys(qids) if questions[qid]["open"] and has_recommendation(questions[qid])]
         for qid in written:
-            _post_answer(conn, qid, questions[qid]["recommendation"])
+            _post_answer(conn, qid, option=questions[qid]["recommendation"])
         return written
 
 
@@ -975,14 +1047,16 @@ def add_reading(conn: sqlite3.Connection, source: tuple[str, int], qid: str, opt
 
     元が一括の答えの行 (返事を持たない) なら答えの当てはめを書く: 選択肢を持つ当てはめは問いの今の行に応える行、決まらなかった
     当てはめは元の一括の答えの行に応える行。元が、問いの今の行に応えた dashboard の答えの行なら、答えが決まらなかったときだけ、
-    人の文への返事 reply を本文にした問い直しの行 (同じ問いの番号を持つ、dashboard に宛てた依頼の行) を書く。"""
+    人の文への返事 reply を本文にした問い直しの行 (同じ問いの番号を持つ、dashboard に宛てた依頼の行。worklist の形の問いは worklist の口から、旧形の問いは旧形の問い直しの行) を書く。
+    同じ元と問いの読みが既にあれば、問いの形によらず、問いを取り消していても、書かずにその行の番号を返す。"""
     ref = f"{source[0]}:{source[1]}"
     with _write(conn):
         question = next((q for q in _questions(conn) if q["qid"] == qid), None)
         if question is None:
             raise RecordError(f"問い {qid} が無い")
-        _not_canceled(conn, qid, "問い")
         written = [r for r in question["readings"] if r["source"] == ref]
+        if not written:  # 書いた読みの再実行は、その後に問いを取り消していても同じ行の番号を返す
+            _not_canceled(conn, qid, "問い")
         if any(b["ref"] == ref for b in question["bulk"]):
             if reply is not None:
                 raise RecordError(f"{ref} は一括の答えの行で、一括の答えの当てはめは返事を持たない。--reply-file を付けずに書く")
@@ -1006,15 +1080,18 @@ def add_reading(conn: sqlite3.Connection, source: tuple[str, int], qid: str, opt
         text = None
         if option is not None:
             options = question.get("options")
-            if not isinstance(options, list) or not 1 <= option <= len(options) or not isinstance(options[option - 1], str):
+            chosen = options[option - 1] if isinstance(options, list) and 1 <= option <= len(options) else None
+            text = chosen.get("label") if isinstance(chosen, dict) else chosen  # 旧形の問いの選択肢は文字列
+            if not isinstance(text, str):
                 raise RecordError(f"問い {qid} に {option} 番目の選択肢の文が無い")
-            text = options[option - 1]
         for r in written:
             if (r["option"], r["reply"]) != (text, reply):
                 raise RecordError(f"{ref} を問い {qid} に当てた読みは既にあり、違う読みになっている (行 {r['row']})")
             return r["row"]
         if reply is not None:
-            return logbook.post(conn, "driver", "dashboard", "request", reply, {"qid": qid, "unresolved": ref})
+            if question["legacy"]:
+                return _legacy_question_reask(conn, qid, ref, reply)
+            return _worklist(worklist.reask, conn, "driver", source, reply, {"qid": qid})
         if text is None:
             nid = logbook.post(conn, "driver", source[0], "notice", BULK_UNDECIDED.format(qid), {"undecided": qid}, source)
         else:
@@ -1100,17 +1177,17 @@ HUMAN_DONE = "済んだ"
 
 
 def human_request(conn: sqlite3.Connection, text: str, header: dict) -> int:
-    """goal を進めるセッションが、人に宛てた依頼の行を書く (受け手は dashboard)。"""
+    """goal を進めるセッションが、worklist の口から人に宛てた依頼の行を書く (受け手は dashboard)。header は依頼の印に足す欄。"""
     if not text.strip():
         raise RecordError("依頼が空")
-    return logbook.post(conn, "driver", "dashboard", "request", text, header)
+    return _worklist(worklist.request, conn, "driver", text, header)
 
 
 def human_notice(conn: sqlite3.Connection, text: str, header: dict) -> int:
-    """対話用のセッションが、人に宛てた知らせの行を書く (受け手は dashboard)。応える行は付かない。"""
+    """対話用のセッションが、worklist の口から人に宛てた知らせの行を書く (受け手は dashboard)。応える行は付かない。header は知らせに足す欄。"""
     if not text.strip():
         raise RecordError("知らせが空")
-    return logbook.post(conn, "dialog", "dashboard", "notice", text, header)
+    return _worklist(worklist.notify, conn, "dialog", text, header)
 
 
 def dialog_human_notice(conn: sqlite3.Connection, rid: int, text: str) -> int:
@@ -1151,7 +1228,7 @@ def human_request_reply(conn: sqlite3.Connection, source: tuple[str, int], text:
     """goal を進めるセッションが、dashboard の人の応えの行 source から人に宛てた依頼の扱いが決まらないとき、人の文への返事 text を
     本文にした問い直しの行を、その依頼に書く。
 
-    問い直しの行は dashboard に宛てた依頼の行で、header の `unresolved` に source を、元の依頼が issue を指せば同じ `issue` を持つ。
+    問い直しの行は dashboard に宛てた依頼の行 (worklist の形の依頼は worklist の口から、旧形の依頼は旧形の問い直しの行) で、header の `unresolved` に source を、元の依頼が issue を指せば同じ `issue` を持つ。
     問い直しの行が依頼の今の行になり、依頼は応える行の無い依頼に戻る。source が依頼の今の行に応えた dashboard の人の応えで
     なければ RecordError。同じ source の問い直しの行が既にあれば、同じ返事なら書かずにその行の番号を返し (goal が終わった後でも)、違う返事なら
     RecordError。新しい行を書くときに goal が終わっていれば RecordError。"""
@@ -1170,8 +1247,10 @@ def human_request_reply(conn: sqlite3.Connection, source: tuple[str, int], text:
                       if r["kind"] == "request" and r["response"] is not None and r["response"]["ref"] == ref), None)
         if source[0] != "dashboard" or found is None:
             raise RecordError(f"{ref} は、人に宛てた依頼の今の行に応えた dashboard の人の応えの行でない")
-        header = {"unresolved": ref, **({"issue": found["issue"]} if found["issue"] is not None else {})}
-        return logbook.post(conn, "driver", "dashboard", "request", text, header)
+        if found["legacy"]:
+            return _legacy_human_request_reask(conn, ref, text, found["issue"])
+        extra = {"issue": found["issue"]} if found["issue"] is not None else {}
+        return _worklist(worklist.reask, conn, "driver", source, text, extra)
 
 
 HUMAN_REQUEST_REF_RE = re.compile(r"(driver|dialog):([0-9]+)")
@@ -1237,25 +1316,26 @@ def human_ack(conn: sqlite3.Connection, target: tuple[str, int]) -> None:
         logbook.ack(conn, "dashboard", [target])
 
 
-def _unanswered_human_request(conn: sqlite3.Connection, target: tuple[str, int], text: str) -> None:
-    """応える行を書ける依頼の今の行かを確かめる: 文が空でなく、人に宛てた依頼の今の行で、取り消しも応える行もまだ無い。違えば RecordError。"""
+def _unanswered_human_request(conn: sqlite3.Connection, target: tuple[str, int], text: str) -> dict:
+    """応える行を書ける依頼の今の行かを確かめて、その依頼を返す: 文が空でなく、人に宛てた依頼の今の行で、取り消しも応える行もまだ無い。違えば RecordError。"""
     if not text.strip():
         raise RecordError("応えが空")
     r = _human_entry(conn, target, ("request",))
     _not_canceled(conn, r["ref"], "人に宛てた依頼")
     if r["response"] is not None:
         raise RecordError(f"人に宛てた依頼 {r['ref']} には応える行が既にある")
+    return r
 
 
 def human_reply(conn: sqlite3.Connection, target: tuple[str, int], text: str) -> int:
     """dashboard が、人が応えた依頼の今の行 target に、人の言葉を逐語で本文にした応える行を依頼の書き手に宛てて書く。知らせには書かない。
+    worklist の形の依頼は worklist の口から、旧形の依頼は旧形の応えの行で書く。
 
     応えた人は依頼を読んでいるので、acknowledgement が無ければ同じ transaction で書く。"""
     with _write(conn):
-        _unanswered_human_request(conn, target, text)
-        if target not in logbook.acknowledged(conn, "dashboard"):
-            logbook.ack(conn, "dashboard", [target])
-        return logbook.post(conn, "dashboard", target[0], "reply", text, {}, target)
+        if _unanswered_human_request(conn, target, text)["legacy"]:
+            return _legacy_human_reply(conn, target, text)
+        return _worklist(worklist.reply, conn, target, text)
 
 
 def session_human_reply(conn: sqlite3.Connection, rid: int, words: HumanWords) -> int:
@@ -1278,7 +1358,7 @@ def human_requests(conn: sqlite3.Connection) -> list[dict]:
     依頼の行は、最初の依頼の行と、その後の問い直しの行の連なり (問い直しの行は、前の行に応えた dashboard の人の応えを header の
     `unresolved` に持つ)。今の行 `ref` は最後の問い直しの行か、無ければ依頼の行で、最初の行は `first` に持つ (知らせは同じ行)。
     文 `text`・issue・時刻 `at` は最初の行の値、acknowledgement・応える行 `response`・取り消しは今の行の値。`thread` は最初の行より
-    後の行 (人の応えの行と問い直しの行) を書かれた順に並べた列。`replied` は、今の行が応える行の無い問い直しの行か。"""
+    後の行 (人の応えの行と問い直しの行) を書かれた順に並べた列。`replied` は、今の行が応える行の無い問い直しの行か。`legacy` は、最初の行が旧形の依頼か (worklist の口ができる前に積んだ、header に依頼の印が無い行。知らせは偽)。"""
     acks = logbook.acknowledged(conn, "dashboard")
     answered = logbook.replied(conn)
     # 応える行は、dashboard が書く人の応えか、goal を進めるセッションが書く session で受けた応え
@@ -1308,6 +1388,7 @@ def human_requests(conn: sqlite3.Connection) -> list[dict]:
             "text": m["body"], "acknowledged": (current["writer"], current["id"]) in acks,
             "response": {"ref": _ref(response), "at": response["at"], "text": response["body"]} if response else None,
             "thread": thread,
+            "legacy": m["kind"] == "request" and _is_legacy_request(m),
             "canceled": canceled.get(ref),
             # 知らせは、書いたセッションが受けた依頼に応える行が付いたら、用が済んでいる
             "settled": m["kind"] == "notice" and isinstance(m["header"].get("request"), int)
@@ -1327,25 +1408,37 @@ def open_human_requests(conn: sqlite3.Connection) -> list[dict]:
     return [r for r in human_requests(conn) if r["open"]]
 
 
-def _pending_item(kind: str, ref: str, item_id: str, text: str, header: dict, at: str, thread: list[dict]) -> dict:
-    """人の画面が出す対応待ちの 1 件。問いの選択肢・推奨・問いを上げた作業は header の鍵 (QUESTION_HEADER_KEYS) から引く (依頼は持たない)。"""
+def _pending_item(kind: str, ref: str, item_id: str, text: str, header: dict, at: str, thread: list[dict], legacy: bool) -> dict:
+    """旧形の対応待ちの 1 件 (goal の記録の読みから組む)。問いの選択肢・推奨・問いを上げた作業は header の鍵 (QUESTION_HEADER_KEYS) から引く (依頼は持たない)。"""
     asked = kind == "question"
     return {"kind": kind, "ref": ref, "id": item_id, "text": text, "options": header.get("options", []) if asked else [],
             "recommendation": header.get("recommendation") if asked else None,
-            "raised_by": header.get("raised_by") if asked else None, "at": at, "thread": thread}
+            "raised_by": header.get("raised_by") if asked else None, "at": at, "thread": thread, "legacy": legacy}
 
 
 def pending(conn: sqlite3.Connection) -> list[dict]:
-    """goal の記録から読む対応待ち: 答えの無い問いと応えの無い人に宛てた依頼を、dashboard と同じ判定 (今の行・thread・問い直しを踏まえる) で。"""
-    questions = [] if current_state(conn) not in ACTIVE_STATES else [
-        _pending_item("question", f"driver:{q['rows'][-1]}", q["qid"], q["question"], q, q["at"], q["thread"])
-        for q in _questions(conn) if q["open"]
-    ]
-    requests = [
-        _pending_item("request", r["ref"], r["first"], r["text"], {}, r["at"], r["thread"])
-        for r in open_human_requests(conn) if r["kind"] == "request"
-    ]
-    return questions + requests
+    """goal の記録から読む対応待ち: 答えの無い問いと応えの無い人に宛てた依頼を、dashboard と同じ判定 (今の行・thread・問い直しを踏まえる) で。
+
+    worklist の形の問いと依頼は worklist の口の読み込みの item (`legacy` は偽)、旧形 (header に問いか依頼の印が無い行) は goal の記録の読みから出す
+    (`legacy` は真。旧形の互換を外せるかを置き場の記録ごとに確かめる印)。問いの `id` は問いの番号、依頼の `id` は依頼の最初の行。
+    問いは積んだ順、依頼は open_human_requests の順に、問いを先に並べる (dashboard の並びとは同じと限らない)。thread は dashboard と同じく goal の記録の読みで組む
+    (書き手の呼び名 `session` と、システムの読みを含めない並びが dashboard と同じ)。"""
+    if current_state(conn) not in ACTIVE_STATES:
+        return []
+    listed = {}
+    for i in _worklist(worklist.pending, conn):
+        key = ("question", i["header"].get("qid")) if i["kind"] == "question" else ("request", i["id"])
+        listed[key] = {**{k: v for k, v in i.items() if k != "header"}, "id": key[1], "legacy": False}
+    out = []
+    for q in (q for q in _questions(conn) if q["open"]):
+        item = listed.get(("question", q["qid"]))
+        out.append({**item, "thread": q["thread"]} if item is not None and not q["legacy"] else
+                   _pending_item("question", f"driver:{q['rows'][-1]}", q["qid"], q["question"], q, q["at"], q["thread"], q["legacy"]))
+    for r in (r for r in open_human_requests(conn) if r["kind"] == "request"):
+        item = listed.get(("request", r["first"]))
+        out.append({**item, "thread": r["thread"]} if item is not None and not r["legacy"] else
+                   _pending_item("request", r["ref"], r["first"], r["text"], {}, r["at"], r["thread"], r["legacy"]))
+    return out
 
 
 def _require_human_writes(conn: sqlite3.Connection) -> None:
@@ -1486,6 +1579,11 @@ def session_id(conn: sqlite3.Connection) -> str | None:
     return found[-1]["id"] if found else None
 
 
+def session_ids(conn: sqlite3.Connection) -> list[str]:
+    """goal を進めた session の id すべて (書かれた順。同じ id を書き直したものは最初に書いた位置の 1 つ)。"""
+    return list(dict.fromkeys(r["id"] for r in rows(conn, "session")))
+
+
 def _is_direct_message(m: dict) -> bool:
     """dashboard が goal を進める役に宛てて書いた direct message (種類は依頼、応える先を持たない) か。"""
     return (m["writer"] == "dashboard" and m["to"] == "driver" and m["kind"] == "request" and not m["reply_to"]
@@ -1596,6 +1694,7 @@ def summarize(conn: sqlite3.Connection) -> dict:
         "state": states[-1]["state"],
         "state_history": states,
         "session_id": session_id(conn),
+        "session_ids": session_ids(conn),
         "contract": contracts[-1] if contracts else None,
         "issues": [ref for ref, on in issues.items() if on],
         "issue_changes": rows(conn, "issue"),
@@ -1771,7 +1870,9 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     s.add_argument("--reply-file", required=True)
     s = d.add_parser("event")
     s.add_argument("db", type=Path)
-    s.add_argument("--text", required=True)
+    text = s.add_mutually_exclusive_group(required=True)
+    text.add_argument("--text")
+    text.add_argument("--file")
     for name in ("unread", "open-requests", "open-human-requests"):
         d.add_parser(name).add_argument("db", type=Path)
     s = d.add_parser("show")
@@ -1922,7 +2023,7 @@ def run(a: argparse.Namespace) -> int:
         elif a.cmd == "evidence":
             add_evidence(conn, _read_json(a.file))
         elif a.cmd == "event":
-            append(conn, "event", {"text": a.text})
+            append(conn, "event", {"text": a.text if a.file is None else _read_text(a.file)})
         elif a.cmd == "unread":
             _print_json(unread(conn))
         elif a.cmd == "open-human-requests":
