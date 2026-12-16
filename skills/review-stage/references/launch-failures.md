@@ -17,6 +17,16 @@ SKILL.md の条件に当たったときは、[runner.md](runner.md) を Read し
 - subagent が `code-review` を invoke できなかったと返したときは、欠陥探しを skip し、`## 欠陥探し` の注記へ `欠陥探し skip: <error>` と書く。他の観点は止めない
 - subagent が報告を返さずに止まったときは、呼び出し元が自分の context で `code-review` を同じ args で invoke し、`## 欠陥探し` の注記へ `欠陥探しを呼び出し元で実行: <起きたこと>` と書く。費用が増えても、欠陥探しを落とさない側を取る
 
+## 別の提供元のレビューを実行できない
+
+欠陥探しの担い手を `code-review` の subagent にする。別の提供元のレビューを起動しなかった巡ではほかの担い手と同じ message で、失敗した巡では失敗を見た時点で起動する。`## 欠陥探し` の注記へ次の行を書く。
+
+```
+欠陥探しの担い手: code-review — <使える adapter が無い | 範囲を渡せない | exit <N> | 出力の file が無い | 出力の形を読めない | 時間切れ>
+```
+
+別の提供元のレビューは起動し直さない。他の観点は止めない。`code-review` の subagent も結果を返せなければ、上の「欠陥探しを実行できない」に従う。
+
 ## reviewer の名前が解決しない
 
 `general-purpose` で代替しない。原則・Spec・設計を走らせず、その巡で走らせる予定だった reviewer の観点 (`## 原則` / `## Spec` / `## 設計`) の注記へ `reviewer 未起動: <error が挙げた available agents>` と書く。この注記の末尾に、swat-skills plugin の agent が読み込まれる状態にしてから呼び直す旨を書く。

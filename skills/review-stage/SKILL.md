@@ -11,7 +11,7 @@ CL を出す前の差分を、差分の重さで選んだ **レビュー段階**
 
 | 観点 | 見るもの | 担い手 |
 |---|---|---|
-| 欠陥探し | 差分が持ち込んだ正しさの欠陥 (crash / データ破損 / 到達可能性) | 標準 `code-review` skill |
+| 欠陥探し | 差分が持ち込んだ正しさの欠陥 (crash / データ破損 / 到達可能性) | 別の提供元の coding agent のレビュー。使えない巡では標準 `code-review` skill |
 | adversarial verification | 差分が宣言する主張 (issue・docstring・既存の契約・暗黙の主張) を壊しにいき、破れた主張 | adversarial-verifier subagent |
 | 原則 | 規約違反 (repo の規約を逐語で引用できる違反) と症状 (rubric に照らした書き方の判断呼び) | reviewer subagent |
 | Spec | 発端の issue との食い違い | reviewer subagent |
@@ -84,7 +84,9 @@ args はどれも省略でき、順序は問わない。空白で区切るので
 
 ### 欠陥探し
 
-`Agent` tool で `subagent_type: general-purpose` を指名し、`name` と `isolation` を付けず、`model` / `effort` を渡さずに subagent を 1 体起動する。prompt は次の 1 行だけにする。
+欠陥探しの担い手は、下の「別の提供元のレビュー」にする。それを起動しない巡と失敗した巡だけ、`code-review` の subagent を担い手にする。
+
+**`code-review` の subagent**: `Agent` tool で `subagent_type: general-purpose` を指名し、`name` と `isolation` を付けず、`model` / `effort` を渡さずに subagent を 1 体起動する。prompt は次の 1 行だけにする。
 
 ```
 Skill tool で Claude Code 組み込みの `code-review` skill (prefix なし。`<plugin>:code-review` のような他 plugin の同名 skill ではない) を args `high <base>..<head>` で invoke し、findings を省かずに最終報告として返す。file は書き換えない。invoke できなければ、error をそのまま返す。
@@ -93,6 +95,10 @@ Skill tool で Claude Code 組み込みの `code-review` skill (prefix なし。
 args は **effort `high` を先頭に置き**、続けて commit range を渡す (先頭以外の effort は読まれない)。range は `reviewed:` 行の SHA で渡す (branch 名や単一 commit を渡すと、それ自体の差分と解釈される)。`code-review` の findings は、手順 3 以降の欄へ次のように読み替える。指摘の要約は Finding、それが起きる道筋は impact scenario、指す箇所は Location に写す。指摘が引いた差分の行 (無ければ Location の hunk の該当行) は Evidence、修正案 (無ければ省く) は Suggestion に写す。
 
 subagent が `code-review` を invoke できなかったと返したときと、報告を返さずに止まったとき (見分け方は冒頭で Read した `wait-for-report.md` に従う) は、[references/launch-failures.md](references/launch-failures.md) の「欠陥探しを実行できない」に従う。
+
+**別の提供元のレビュー**: 担い手を起動する前に [references/coding-agents.md](references/coding-agents.md) を Read し、そこに並ぶ adapter を上から順に「使えるかの確かめ」に当てる。通る adapter が無い巡と、通った adapter の「範囲を渡せる条件」に当たらない巡は起動しない。起動する巡は、ほかの担い手の起動と同じ message で、その adapter の「base に対する差分のレビュー」を背景で起動する (終わりを待たずに次へ進む形。Bash なら `run_in_background`)。subagent ではないので、冒頭の上限には数えない。背景の出力は読まず、最後の message を返した file だけを読み、adapter の「出力の読み替え」で手順 3 以降の欄へ写す。区分と反証は他の指摘と同じに当てる。`## 欠陥探し` の注記には `欠陥探しの担い手: <adapter の名前>` を書く。
+
+別の提供元のレビューを起動しなかった巡と失敗した巡 (exit 非 0・最後の message の file が無い・出力の形を読めない・時間切れ) の扱いは、[references/launch-failures.md](references/launch-failures.md) の「別の提供元のレビューを実行できない」が持つ。
 
 ### 原則・Spec・設計
 
@@ -114,7 +120,7 @@ prompt は進行役の報告の `prompts:` 行の `adversarial` の file の pat
 
 ### 全観点の待ち合わせと停止
 
-欠陥探し・adversarial verification・原則・Spec・設計のうち、その巡で起動した観点 (reviewer・攻撃役と欠陥探しの subagent) の最終報告が全部届いてから手順 3 へ進む。最終報告が届いたとは、その観点の報告の本文 (指摘の一覧か、指摘なしの旨か、`入力を読めず:` の行) を会話の中で読める状態をいう。本文の届く先は tool の戻り・完了通知の `<result>`・別の message のどれかで、前の 2 つが起動の通知か別の message の案内なら、それは本文ではない。案内された message の本文を読む。完了通知の `<summary>` と `<status>` は、担い手が止まった事実だけを示す。指摘を持たないので、そこから節を書かない。
+欠陥探し・adversarial verification・原則・Spec・設計のうち、その巡で起動した観点 (reviewer・攻撃役と、欠陥探しの担い手 (別の提供元のレビューか `code-review` の subagent)) の最終報告が全部届いてから手順 3 へ進む。別の提供元のレビューは、背景で起動したコマンドの終了が届いて最後の message の file を Read したときに届いたとする。ほかの観点の本文がそろうか待つ観点が無くなってから 10 分たっても終わらなければ、自分が起動したその task だけを止め、時間切れとして扱う。別の提供元のレビューが失敗して `code-review` の subagent を起動したら、その本文も待つ。最終報告が届いたとは、その観点の報告の本文 (指摘の一覧か、指摘なしの旨か、`入力を読めず:` の行) を会話の中で読める状態をいう。本文の届く先は tool の戻り・完了通知の `<result>`・別の message のどれかで、前の 2 つが起動の通知か別の message の案内なら、それは本文ではない。案内された message の本文を読む。完了通知の `<summary>` と `<status>` は、担い手が止まった事実だけを示す。指摘を持たないので、そこから節を書かない。
 
 起動した観点を 1 つずつ挙げて本文の有無を確かめ、本文の無い観点が残る間は、完了通知だけが届いた観点も含めて、手順 3 へ進まず、その観点の節も書かずに待つ。ただし、報告を返さずに止まった観点 (見分け方は冒頭で Read した `wait-for-report.md` に従う) は待ちを終える。reviewer・攻撃役なら、[references/launch-failures.md](references/launch-failures.md) の「reviewer・攻撃役・反証者が報告を返さずに止まった」を Read して進める。欠陥探しと進行役は、それぞれの節の分岐に従う。本文は別の作業の tool 呼び出しが続く間は届かないことがあるので、先に別の作業を進めたときも、終えてから同じように確かめる。
 
