@@ -5,8 +5,9 @@
 # ///
 """goal の dashboard: 記録の置き場の全部の goal を 1 つの画面に組み立て、判断待ちへの答えと、人に宛てた依頼への acknowledgement と応えと、人に宛てた知らせへの acknowledgement と、合意・受け入れ・差し戻しと、goal を進めるセッションへの direct message を受ける。
 
-`goal-dashboard.py <記録の置き場の root>`: 起こした機械の中 (127.0.0.1) の空いた port だけで待ち受け、起動ごとに
-秘密の値 (token) を作って、画面の URL を 1 行 `dashboard: <URL>` で stdout へ出す。URL は token を含む。止めるまで動く。
+`goal-dashboard.py <記録の置き場の root> --session-pid <pid>`: 起こした機械の中 (127.0.0.1) の空いた port だけで待ち受け、起動ごとに
+秘密の値 (token) を作って、画面の URL を 1 行 `dashboard: <URL>` で stdout へ出す。URL は token を含む。止めるか、`--session-pid` の
+process (goal を進めるセッション) が無くなるまで動く。無くなったかは SESSION_POLL 秒ごとに確かめ、無くなったら待ち受けを閉じて exit 0 で終わる。
 
 - 画面 (`/`) は 1 枚の HTML で、画面の中の script が記録 (`/state`) と選んだ goal の session (`/session`) を 5 秒ごとに、開いた goal の節の issue と CL の
   状態 (`/issues`) を 60 秒ごとに読み直し、入力の途中の答え・focus・折りたたみの開閉を書き換えずに表示へ反映する。
@@ -102,6 +103,9 @@ def _load(name: str, path: Path):
 
 
 record = _load("goal_record", HERE / "goal-record.py")
+session_pid = _load("swat_session_pid", HERE / "session-pid.py")
+# goal を進めるセッションの process が残っているかを確かめる間隔の秒
+SESSION_POLL = 5.0
 # 進んでいる goal の状態 (まだ遷移の先がある状態)。それ以外は終わった goal
 ACTIVE_STATES = record.ACTIVE_STATES
 # goal の状態ごとの GoalStateBadge の面の色 (components.md「知らせと状態の component」の GoalStateBadge)
@@ -2736,17 +2740,29 @@ def make_server(root: Path, projects: Path = PROJECTS) -> tuple[ThreadingHTTPSer
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("root", type=Path)
+    p.add_argument("--session-pid", type=int, required=True, help="goal を進めるセッションの process の pid")
     a = p.parse_args(argv)
     if not a.root.is_dir():
         print(f"error: 記録の置き場が無い: {a.root}", file=sys.stderr)
         return 2
     server, url = make_server(a.root)
     print(f"dashboard: {url}", flush=True)
+    stop = threading.Event()
+
+    def close_when_session_is_gone() -> None:
+        while session_pid.alive(a.session_pid):
+            if stop.wait(SESSION_POLL):
+                return
+        session_pid.announce_gone(a.session_pid)
+        server.shutdown()
+
+    threading.Thread(target=close_when_session_is_gone, daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        stop.set()
         server.server_close()
     return 0
 

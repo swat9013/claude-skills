@@ -3,17 +3,20 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""goal を進めるセッションの中で、open の CL の状態を見張り、merged か closed になった CL があれば終わる。
+"""hc の子の terminal で、open の CL の状態を見張り、merged か closed になった CL があれば終わる。
 
-goal を進めるセッションが Bash の run_in_background で起こし、終わった知らせでセッションを起こす。見張りは状態を goal の
+goal を進めるセッションが hc の子の terminal (`hc run --bg`) で起こし、終わった知らせ (hc の exit の note) でセッションを起こす。見張りは状態を goal の
 記録に書かず、何が変わったかの扱いは起きたセッションが tracker を引き直して決める。CL の状態の取得コマンドと取得結果の読み方は
 同じディレクトリの cl-state.py (`command` と同じコマンド・`normalize` と同じ鍵) を module として読んで使う。
 
-- `cl-watch.py --tracker <gh|glab> --repo <CL の repo> <番号>...`: 60 秒 (dashboard が tracker を引き直す間隔) 待ってから
+- `cl-watch.py --tracker <gh|glab> --repo <CL の repo> --session-pid <pid> <番号>...`: 60 秒 (dashboard が tracker を引き直す間隔) 待ってから
   CL を 1 本ずつ引くことを繰り返す。merged か closed の CL があれば `<番号> <merged|closed>` を 1 行ずつ出して exit 0 で終わる。
-  どの CL も open の間と、引けなかった CL も続けて引けなかった回数が MAX_CONSECUTIVE_FAILURES に達していない間は、何も出さずに待つ
+  どの CL も open の間と、引けなかった CL も続けて引けなかった回数が MAX_CONSECUTIVE_FAILURES に達していない間は、何も出さずに待つ。
+  `--session-pid` は goal を進めるセッションの process の pid で、間隔ごとに確かめ、その process が無くなったら引かずに
+  何も出さず exit 0 で終わる (理由を stderr)
 
-exit code: 0 = merged か closed の CL があった (同じ引きで、続けて引けなかった回数が上限に達した CL があれば、その理由を stderr) /
+exit code: 0 = merged か closed の CL があった (同じ引きで、続けて引けなかった回数が上限に達した CL があれば、その理由を stderr) か、
+goal を進めるセッションの process が無くなった (CL の行を出さず、理由を stderr) /
 1 = merged か closed の CL が無く、同じ CL を続けて上限の回数引けなかった (続けて引けなかった回数・引いたコマンド・理由を stderr) / 2 = 引数の誤り。
 
 invariant:
@@ -48,6 +51,7 @@ def _load(name: str, path: Path):
 
 
 cl_state = _load("swat_cl_state", HERE / "cl-state.py")
+session_pid = _load("swat_session_pid", HERE / "session-pid.py")
 
 # dashboard が tracker を引き直す間隔 (goal-dashboard.py の TRACKER_MS) と同じ秒
 INTERVAL = 60.0
@@ -83,13 +87,16 @@ def fetch(command: str) -> str:
         raise FetchError(str(e)) from e
 
 
-def watch(tracker: str, repo: str, numbers: list[int]) -> tuple[list[tuple[int, str]], list[str]]:
-    """merged か closed の CL と、同じ引きで続けて引けなかった回数が上限に達した CL の理由を返す。どちらかが出た引きで返す。"""
+def watch(tracker: str, repo: str, numbers: list[int], session: int) -> tuple[list[tuple[int, str]], list[str]] | None:
+    """merged か closed の CL と、同じ引きで続けて引けなかった回数が上限に達した CL の理由を返す。どちらかが出た引きで返す。
+    pid が session の process が無くなったら None を返す。"""
     numbers = list(dict.fromkeys(numbers))  # 同じ番号を重ねて渡されても、1 回の引きで 1 回だけ引き、1 回と数える
     commands = cl_state.commands(tracker, repo, numbers, False)
     failures = dict.fromkeys(numbers, 0)
     while True:
         time.sleep(INTERVAL)
+        if not session_pid.alive(session):
+            return None
         done, errors = [], []
         for n, c in zip(numbers, commands):
             try:
@@ -110,9 +117,14 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--tracker", choices=["gh", "glab"], required=True)
     p.add_argument("--repo", required=True, help="CL の repo")
+    p.add_argument("--session-pid", type=int, required=True, help="goal を進めるセッションの process の pid")
     p.add_argument("numbers", nargs="+", type=int, help="見張る open の CL の番号")
     a = p.parse_args(argv)
-    done, errors = watch(a.tracker, a.repo, a.numbers)
+    found = watch(a.tracker, a.repo, a.numbers, a.session_pid)
+    if found is None:
+        session_pid.announce_gone(a.session_pid)
+        return 0
+    done, errors = found
     if errors:
         print(f"tracker を引けなかった: {' / '.join(errors)}", file=sys.stderr)
     for n, s in done:

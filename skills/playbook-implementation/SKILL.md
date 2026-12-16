@@ -9,7 +9,7 @@ metadata:
 
 # 実装の playbook
 
-コードを書き換えて PR へ出し、PR を ready にして作業を終えるまでの手順。ready は実装者の作業が完了し、PR の内容がもう変わらないことを示す。step の中でどの skill と原則を使うかを名前で置いてある。
+コード・設定・docs を変更して PR へ出し、PR を ready にして作業を終えるまでの手順。ready は実装者の作業が完了し、PR の内容がもう変わらないことを示す。
 
 本 playbook を通す実行主体 (以下、委ねる側) は、受け入れ条件の確定・変更の形・検証・レビュー・PR を持ち、テストと実装 (レビュー工程で直すとした変更を含む) は書く役 `swat-skills:implementer` に委ねる。
 
@@ -18,6 +18,7 @@ metadata:
 入口は 4 つあり、どれも届くのは本文 1 枚だけ。人が `/swat-skills:playbook-implementation` で開くか、skill / セッションが Skill tool で invoke するか、人が名指しで起動した `task-router` が依頼を分類して本 file を Read で開くか、spawn prompt から本 file の path を Read して開く。Read で開いたときは本文の `${CLAUDE_SKILL_DIR}` が literal のまま見えるので、本 file のディレクトリと読み替えて path を解決する。
 
 - **step は本文のまま、番号順に 1 つずつ通す。** 要約・統合・並べ替えで変形した分だけ、必須工程が silent に欠ける。条件付きの step は、条件に当たらなければ何もせずに次の step へ進む
+- **成果を返す前に、判断に当てた原則を申告して確かめる。** 最終返答を書く前と、CL を ready にするか CL へ push する前に (途中で終える経路も含む)、`${CLAUDE_SKILL_DIR}/../principle-index/references/principle-declaration.md` を Read し、その手順を通す。渡す session の id は `${CLAUDE_SESSION_ID}`
 - **複数の issue / PR に続けて適用するときは、issue ごとに本文を読み直してから step 1 から通す**。記憶で工程を再現すると、context が薄れた分だけ必須工程 (反証・読み直し・原則 leaf の Read) が silent に欠ける。skill を invoke する step は issue ごとに invoke し直す — 前 issue の記憶から reviewer の subagent を直接立てると、invoke 先 skill の手順が抜ける
 
 ## step
@@ -43,8 +44,8 @@ metadata:
 
 6. 受け入れ条件ごとに実物で確かめる。書く役の報告 (判定と証拠) は意図として受け、確かめる対象と手段を引くのに使う。`principle-verify-the-real-artifact` の根拠の強さの段で受け入れ条件を 1 つずつ確かめ、判定 (検証済み・未検証・判断不能) と到達した段を書き留める — step 7 の PR 説明文で使う。検証済みと書ける段はこの leaf に従い、判断不能は合格に数えない。書く役の commit は `git log` と `git diff` で確かめる。
 
-7. PR 到達前にレビュー工程を通す。通ったら PR を draft で出してレビューの出力をコメントで投稿し、作業が完了したら ready にする。`swat-skills:review-stage` を Skill tool で invoke する。
-   - `swat-skills:review-stage` を Skill tool で invoke する前に `${CLAUDE_SKILL_DIR}/references/review-to-pr.md` を Read し、その手順を通す。PR 説明文は同書の「新規 PR」の項に従う
+7. PR 到達前にレビュー工程を通す。
+   - `${CLAUDE_SKILL_DIR}/references/review-to-pr.md` を Read し、その手順で `swat-skills:review-stage` を Skill tool で invoke する。PR 説明文は同書の「新規 PR」の項に従う
    - step 4 で書き留めた理由と退けた案は、呼び出し元が判断を書く節を求めればその節に書く。求めなければ、`## 判断` の節を template の節と並べて足して短く載せる (`## 人が判断すること` に挙げた件は除く。中身が無ければ省く)
    - 同書の手順で直すとした変更 (Act on など) は、step 5 の直しの頼み方で書く役に書かせる。報告を受けたら step 6 で受け入れ条件を確かめ直し、同書の手順の続き (invoke し直すかレビューを終えるか) へ進む
    - step 6 で書き留めた受け入れ条件ごとの判定と到達した段は、`## 受け入れ条件の検証` の節を template の節と並べて足して載せる

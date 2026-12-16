@@ -141,10 +141,11 @@ goal を進めるセッション (`driver`):
   理由の文が空・対象が無い・答えか応える行が既に付いている・既に取り消しているなら exit 1。どちらも logbook の取り消しの行 (宛先は dashboard) に書き、問いは問いの今の行を、依頼は依頼の今の行を取り消す (`--request` は依頼の最初の行か問い直しの行の番号)
 - `driver ack <db> <dashboard|dialog>:<行の番号>...`: 読んだ行に acknowledgement を書く。宛てた行でない・既に付いている行と、
   Command Message (`driver apply-command` で扱う) と、応える行の無い direct message (`driver dm-reply` で返事を書いてから ack する) は exit 1
-- `driver wait <db> [--held <dashboard|dialog>:<行の番号>...] [--interval <秒>]`: goal を進めるセッションに宛てた行のうち、
+- `driver wait <db> --session-pid <pid> [--held <dashboard|dialog>:<行の番号>...] [--interval <秒>]`: goal を進めるセッションに宛てた行のうち、
   acknowledgement が無く `--held` に無いものが 1 つでもあれば、それを 1 行ずつ出して exit 0 で終わる。無い間は何も出さずに待つ
   (起動した時点で既にある行でも終わるので、待っていない間に書かれた行を落とさない)。`--held` は、読んだが扱い終えずに
-  acknowledgement を書かないでいる行で、それでは終わらない (`--held` は繰り返しても 1 つに並べても積み上がる)。記録が読めなくなったら exit 1
+  acknowledgement を書かないでいる行で、それでは終わらない (`--held` は繰り返しても 1 つに並べても積み上がる)。記録が読めなくなったら exit 1。
+  `--session-pid` は goal を進めるセッションの process の pid で、その process が無くなったら何も出さずに exit 0 で終わる (理由を stderr)
 - `driver wait-ack <db> <依頼の行の番号> --timeout <秒>`: 依頼の行に対話用のセッションの acknowledgement が付けば exit 0、
   付かないまま時間が切れたら exit 3
 - `driver show <db> [--question Q<n>]`: 行から組み立てた記録の全体を JSON で出す。goal を進めた session の id は、今の id `session_id` (最後に書いた id) と、
@@ -270,6 +271,7 @@ def _load(name: str, path: Path):
 logbook = _load("swat_logbook", (HERE / "../../logbook/scripts/logbook.py").resolve())
 WORKLIST_SCRIPT = (HERE / "../../worklist/scripts/worklist.py").resolve()
 worklist = _load("swat_worklist", WORKLIST_SCRIPT)
+session_pid = _load("swat_session_pid", HERE / "session-pid.py")
 
 VERSION = "5"
 # goal の logbook の書き手 (書き込み先は書き手ごと)
@@ -1799,9 +1801,13 @@ def question_summary(conn: sqlite3.Connection, qid: str) -> dict:
     return found[0]
 
 
-def wait(db: Path, held: list[tuple[str, int]], interval: float) -> int:
-    """宛てた行のうち acknowledgement が無く held に無いものが出るまで、何も出さずに待つ。出たらそれを 1 行ずつ出して終わる。"""
+def wait(db: Path, held: list[tuple[str, int]], interval: float, session: int) -> int:
+    """宛てた行のうち acknowledgement が無く held に無いものが出るまで、何も出さずに待つ。出たらそれを 1 行ずつ出して終わる。
+    pid が session の process が無くなったら、何も出さずに終わる。"""
     while True:
+        if not session_pid.alive(session):
+            session_pid.announce_gone(session)
+            return 0
         conn = connect(db)
         try:
             conn.execute("BEGIN")  # 未読と acknowledgement を同じ時点の記録から読む
@@ -1968,6 +1974,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     s.add_argument("db", type=Path)
     s.add_argument("--held", nargs="+", action="extend", default=[], type=_row_ref("dashboard|dialog"))
     s.add_argument("--interval", type=float, default=2.0)
+    s.add_argument("--session-pid", type=int, required=True)
     s = d.add_parser("wait-ack")
     s.add_argument("db", type=Path)
     s.add_argument("request", type=int)
@@ -2024,7 +2031,7 @@ def run(a: argparse.Namespace) -> int:
             print(json.dumps(r, ensure_ascii=False))
         return 0
     if a.role == "driver" and a.cmd == "wait":
-        return wait(a.db, a.held, a.interval)
+        return wait(a.db, a.held, a.interval, a.session_pid)
     if a.role == "driver" and a.cmd == "wait-ack":
         return 0 if wait_ack(a.db, a.request, a.timeout) else 3
     conn = connect(a.db)
