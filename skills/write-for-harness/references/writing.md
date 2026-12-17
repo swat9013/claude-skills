@@ -1,6 +1,6 @@
 # 指示文の文面規則
 
-Claude に渡す指示文の**文面**をどう書くかの決定規則。skill 本文・hook の注入文とメッセージ・subagent への依頼文・CLAUDE.md / rules・API システムプロンプトのいずれも対象。
+Claude に渡す指示文の**文面**をどう書くかの決定規則。skill 本文・hook の注入文とメッセージ・subagent への依頼文・CLAUDE.md / rules・API システムプロンプトのいずれも対象。別の提供元の coding agent への依頼文も対象で、そのときは末尾の表のその model の差分が本書の共通原則に優先する。
 
 責務境界:
 
@@ -83,7 +83,7 @@ Claude に渡す指示文の**文面**をどう書くかの決定規則。skill 
 
 ## モデル別の差分
 
-共通原則で足りない差分だけを reference に置いた。読むのは対象モデル (決め方は [models.md](models.md) の「文面の基準モデル」) の 1 系統だけ。宣言の無い指示文は基準モデルに寄せるので、差分を当てる先は常に 1 つに決まる。指示文の file から表の行を引くのは `../scripts/resolve-target-model.py`。
+共通原則で足りない差分だけを reference に置いた。読むのは対象モデル (決め方は [models.md](models.md) の「文面の基準モデル」) の 1 系統だけ。宣言の無い指示文は基準モデルに寄せるので、差分を当てる先は常に 1 つに決まる (別の提供元の coding agent への依頼文は例外で、その agent が動かすモデルの行を当てる)。指示文の file から表の行を引くのは `../scripts/resolve-target-model.py` で、別の提供元の model の行は script が引かない。
 
 | 対象モデル | Read する reference | 主に効く場面 |
 |---|---|---|
@@ -94,12 +94,16 @@ Claude に渡す指示文の**文面**をどう書くかの決定規則。skill 
 | Sonnet 5 | [models/sonnet-5.md](models/sonnet-5.md) | effort 厳守と思考不足 / 文字通りの指示追従 / デザイン既定 |
 | Sonnet 5.5 | [models/sonnet-5.md](models/sonnet-5.md) (5.5 の差分 reference は未作成。作るまでは Sonnet 5 の差分を当てる) | 同上 |
 | Haiku (Haiku 5.5 を含む) | [models.md](models.md) の Haiku 節 | 単純指示 + チェックリスト / 推論誘導は逆効果 / `low` での早期停止 |
+| GPT-6.3 Astra | [models/gpt-6.md](models/gpt-6.md) + [models/gpt-6-3-astra.md](models/gpt-6-3-astra.md) | 許可を待つ操作 / 既存の指示の見直し |
+| GPT-6.2 Sol・GPT-6.2 Astra | [models/gpt-6.md](models/gpt-6.md) + [models/gpt-6-2.md](models/gpt-6-2.md) | 確認待ち / 簡潔さ / 画面の意匠 |
+| GPT-6.1 Terra・GPT-6 Luna | [models/gpt-6.md](models/gpt-6.md) | Codex への依頼範囲・完了条件・検証・返す形 |
+| GPT-6 Astra・GPT-6.1 Sol・GPT-6 Sol | [models/gpt-6.md](models/gpt-6.md) | 同上 |
 
 ## 根拠 (正本)
 
-本書とモデル別 reference は Claude 公式 prompt engineering ガイドからの蒸留。原典が食い違ったら原典が勝つ。
+本書とモデル別 reference は Claude 公式 prompt engineering ガイドからの蒸留。原典が食い違ったら原典が勝つ。GPT-6 系の各 reference は OpenAIの公式ガイドからの蒸留。
 
 - <https://platform.claude.com/docs/ja/build-with-claude/prompt-engineering/claude-prompting-best-practices> (共通原則)
 - モデル別 reference の URL は各 reference の末尾に記載
 
-公式ガイドが大きく更新されたら本書とモデル別 reference を対で見直す (models reference の更新トリガーと同じ事象なので、両方を同時に見る)。
+公式ガイド (別の提供元の model はその提供元のガイド) が大きく更新されたら本書とモデル別 reference を対で見直す (models reference の更新トリガーと同じ事象なので、両方を同時に見る)。

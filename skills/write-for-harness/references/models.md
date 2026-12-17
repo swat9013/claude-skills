@@ -2,7 +2,7 @@
 
 ## このドキュメントの目的
 
-Claude の主要モデル (fable / opus / sonnet / haiku) の特性を明文化し、skill の `model:` frontmatter 選定と、本文 prompt の書き方の判断軸を提供する。
+Claude の主要モデル (fable / opus / sonnet / haiku) の特性を明文化し、skill の `model:` frontmatter 選定と、本文 prompt の書き方の判断軸を提供する。別の提供元の coding agent が動かす model の特性も「別の提供元の model (GPT 6.x)」に置く。
 
 ## モデル一覧と現行 ID
 
@@ -19,13 +19,13 @@ Claude の主要モデル (fable / opus / sonnet / haiku) の特性を明文化�
 
 **context window / max output は Fable と Opus で同等** (1M / 128k)。両者の差は「扱える長さの上限」ではなく、能力と単価にある — 長い入力を読ませたいだけなら Fable に上げる理由にならない。
 
-モデル ID は変更されうる。最新 ID は `claude-code-guide` subagent で確認する ([sources](../../claude-config-reference/references/sources.md))。本節と以降の特性・使い分けは 2026-07-30 に公式一次情報 (anthropic.com のモデル発表 / platform.claude.com の choosing-a-model・pricing・effort・prompting ガイド) で確認し、Fable 5.1 / Opus 5.5 の行は 2026-09-29 に公式の migration guide / prompting ガイドで確認した。Sonnet 5.5 / Haiku 5.5 の行と単価比は 2026-10-08 に公式の models overview・pricing・model-config で確認した (両モデルの prompting ガイドの差分は、まだ [models/](./models/) に起こしていない)。Fable 5.2 の行と単価比・Claude Code の既定 effort・thinking の無効化の可否は、2026-12-12 に changelog (2.1.321) と公式の model-config で確認した。Fable 5.2 の prompting ガイドの差分は、まだ [models/](./models/) に起こしていない。起こすのは、skill か agent 定義の `model:` に fable を指定するときと、5.2 の挙動差による逸脱を観測したとき。それまでは [models/fable-5.md](./models/fable-5.md) と [models/fable-5-1.md](./models/fable-5-1.md) の監査観点で代用する (5.2 で増えた挙動差は拾えない)。
+モデル ID は変更されうる。最新 ID は `claude-code-guide` subagent で確認する ([sources](../../claude-config-reference/references/sources.md))。本節と以降の Claude の特性・使い分けは 2026-07-30 に公式一次情報 (anthropic.com のモデル発表 / platform.claude.com の choosing-a-model・pricing・effort・prompting ガイド) で確認し、Fable 5.1 / Opus 5.5 の行は 2026-09-29 に公式の migration guide / prompting ガイドで確認した。Sonnet 5.5 / Haiku 5.5 の行と単価比は 2026-10-08 に公式の models overview・pricing・model-config で確認した (両モデルの prompting ガイドの差分は、まだ [models/](./models/) に起こしていない)。Fable 5.2 の行と単価比・Claude Code の既定 effort・thinking の無効化の可否は、2026-12-12 に changelog (2.1.321) と公式の model-config で確認した。Fable 5.2 の prompting ガイドの差分は、まだ [models/](./models/) に起こしていない。起こすのは、skill か agent 定義の `model:` に fable を指定するときと、5.2 の挙動差による逸脱を観測したとき。それまでは [models/fable-5.md](./models/fable-5.md) と [models/fable-5-1.md](./models/fable-5-1.md) の監査観点で代用する (5.2 で増えた挙動差は拾えない)。
 
 ## 文面の基準モデル
 
 指示文をどのモデルに合わせて書くかの基準。本書は基本的に「どのモデルを選ぶか」を扱うが、この基準はモデル ID の表と同時に動くので本書に置く。**現在は Opus 5.5** (差分は [models/opus-5-5.md](./models/opus-5-5.md))。
 
-**対象モデルの決め方** (write-for-harness の各所はここを引く): 指示文の file は `../scripts/resolve-target-model.py` に渡す。frontmatter の `model:` が完全な ID ならそのモデル、`model:` が無ければ文面の基準モデルを対象モデルにし、Read する reference を出す。script が `判断` 行を返したときと、file を持たない依頼文は次で決める。Agent tool の `model` 引数で指名する subagent への依頼文はそのモデル。`opus` / `sonnet` のような alias は、解決先のモデル (`claude-code-guide` で確かめる) に合わせる。
+**対象モデルの決め方** (write-for-harness の各所はここを引く): 別の提供元の coding agent への依頼文は、file の有無によらず、その agent が動かすモデル (「別の提供元の model」) にする。この依頼文は script に渡さない。ほかの指示文の file は `../scripts/resolve-target-model.py` に渡す。frontmatter の `model:` が完全な ID ならそのモデル、`model:` が無ければ文面の基準モデルを対象モデルにし、Read する reference を出す。script が `判断` 行を返したときと、file を持たない依頼文は次で決める。Agent tool の `model` 引数で指名する subagent への依頼文はそのモデル。`opus` / `sonnet` のような alias は、解決先のモデル (`claude-code-guide` で確かめる) に合わせる。
 
 ## モデル別の向き先と避ける帯
 
@@ -57,6 +57,26 @@ Claude の主要モデル (fable / opus / sonnet / haiku) の特性を明文化�
 - **`low` effort は長い agent prompt で早期停止しやすい**: 検索の省略・確認の省略・作業途中での停止が起きる。検索や複数手順を伴う subagent は `medium` に置く。
 - **推論誘導テンプレートは逆効果**: 「まず考えてから」「複数案を出して」のような思考誘導は、応答時間とコストを悪化させる割に効果が薄い。
 - 1 段の判定 / 分類 / 抽出に絞る。複雑になりそうなら sonnet に上げる (梯子は 1 段ずつ。haiku から直接 opus / fable へ飛ばさない)。
+
+## 別の提供元の model (GPT 6.x)
+
+Claude ではなく、別の提供元の coding agent (OpenAI の codex CLI) が動かす model。host の subagent の `model:` には指定できず、選ぶのは別の提供元の coding agent に工程を委ねるかどうかになる。どの工程を委ねるかと、工程ごとの計測の値は、委ねる側の手順 (実装・レビュー) が持つ adapter が決める。本節は委ねるかを決めるときに効く特性だけを持つ。依頼文の書き方は [writing.md](./writing.md) の対象モデル別の表。
+
+| model | ID (執筆時点) | 位置づけ (公式) |
+|---|---|---|
+| GPT-6.3 Astra | `gpt-6.3-astra` | 最上位。codex CLI の既定 |
+| GPT-6.2 Sol | `gpt-6.2-sol` | 日常の coding、複数の資料を使う作業 |
+| GPT-6.1 Terra | `gpt-6.1-terra` | 文章作成、図表の理解、画面操作 |
+| GPT-6 Luna | `gpt-6-luna` | 要約・抽出・範囲を絞った coding の反復 |
+
+[Codex のモデル一覧](https://developers.openai.com/codex/models) (2026-12-17 確認)。利用できるモデルは契約・環境による。以下の強み・弱みは GPT-6.3 Astra、単価・context は同モデルと GPT-6.2 Sol の比較。
+
+- **強み**: terminal が主の作業、多数の file にわたる移行、数値・科学の計算のコード (OpenAI の発表の計測)。修正の計画 (第三者の計測)。工程ごとの計測の値と、比べた host の model と世代は adapter が持つ
+- **弱み**: 機能の実装と失敗の分析 (第三者の計測)。実装が自分の計画から逸れる。公式の system card は、許可が要る場面で尋ねずに進む・警告を越えて頼まれた範囲の外まで進む傾向が増えたと書く
+- **単価**: Astra ≒ Sol × 4 (入力・出力とも)。入力が 272k token を超える request は、request 全体が長い context の単価 (Astra で入力 2 倍・出力 1.5 倍) になる — 長い入力を読ませる工程は費用が跳ねる。絶対額は OpenAI の pricing のページで確かめる
+- **context**: Astra・Sol とも context window 1.05M、max output 128k
+
+本節の値は 2026-12-17 に OpenAI の公式 (発表記事・system card・models・pricing のページ) で確かめた。第三者の計測は Bito の比較 (<https://bito.ai/blog/gpt-6-3-astra-vs-claude-opus-5-5-fable-5-2-gemini-4-neon>、2026-12-14) による。codex CLI の既定 model は、changelog (<https://developers.openai.com/codex/changelog>) の検索結果の抜粋 (2026-12-15 から既定) と、codex CLI 0.178.0 の model の一覧で先頭に並ぶことで確かめた。changelog の本文は読んでいない。
 
 ## `model:` frontmatter 選定基準
 
@@ -149,6 +169,7 @@ token 数の増加に伴い signal-to-noise 比が下がり、関連情報が他
 - **tier の増減** (既存の上位/下位に新しい段が入る)。この場合は ID 差し替えでは済まず、「モデル別の向き先と避ける帯」「`model:` 選定基準」「effort の使いどころ」「アンチパターン」の各節に書かれた**梯子の記述をすべて組み替える**。特性が未確認のまま一覧行だけ足すのは未更新と同義
 - 既存モデルの ID 変更
 - 既存モデルの deprecation 通知
+- 別の提供元の model の新しい版・単価の変更・codex CLI の既定 model の変更 (「別の提供元の model (GPT 6.x)」と [writing.md](./writing.md) の対象モデル別の表 を見直す)
 - 公式 prompt engineering ガイドの大きな更新 (文面の正本は [writing.md](./writing.md) 側なので、本書と対で見直す)
 - Long-context 挙動 (Lost in the Middle / context dilution 等) に関する主要研究 / ベンダー doc の更新
 
