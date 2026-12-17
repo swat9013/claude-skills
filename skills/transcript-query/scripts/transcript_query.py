@@ -5,8 +5,8 @@
 # ///
 """transcript の lake を DuckDB で直接読み、成果物を出力先へ書いて path と件数 meta を返す。
 
-lake の on-disk 形式は `views.sql` と `schema-snapshot.json` だけが知る。本 script は
-lake を読み取り専用で開き、照合と実行と書き出しだけを持つ。
+lake の on-disk 形式は入力元ごとの adapter (`scripts/sources/`・`sql/<入力元>.sql`・`schemas/<入力元>.json`) だけが知る。
+本 script は lake を読み取り専用で開き、照合と実行と書き出しだけを持ち、入力元の名前で分岐しない。
 
 invariant:
 1. named query は schema snapshot の照合を通らなければ答えを返さない。ad-hoc の問いは止めずに照合の結果を meta に載せる
@@ -42,13 +42,16 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 
 from named_query import ALL_POPULATION, RECOVERY, NamedQuery, QueryRun, Stopped, Window  # noqa: E402
 from named_query import resolve_repo as _resolve_repo  # noqa: E402
+from sources import claude, codex  # noqa: E402
+from sources.base import SQL_DIR, TranscriptSource  # noqa: E402
 
 SKILL_DIR = SCRIPTS_DIR.parent
-VIEWS_SQL = SKILL_DIR / "views.sql"
 NAMED_QUERIES_DIR = SCRIPTS_DIR / "named_queries"
-SCHEMA_SNAPSHOT = SKILL_DIR / "schema-snapshot.json"
+SOURCES: dict[str, TranscriptSource] = {source.name: source for source in (claude.SOURCE, codex.SOURCE)}
+# adapter の SQL の前後に読む SQL。前は adapter と共有する道具、後は port だけを読む入力元を問わない view
+PRELUDE_SQL = SQL_DIR / "prelude.sql"
+COMMON_SQL = SQL_DIR / "common.sql"
 
-DEFAULT_LAKE = Path.home() / ".claude" / "projects"
 OUTPUT_ROOT = Path("/tmp")
 # JSON の解釈は chunk ごとに thread の数だけ領域を積むので、巨大な行が続く chunk を読める値にする。
 # spill を無効にするので、超えた問いは失敗する
@@ -68,20 +71,6 @@ def _load_named_queries() -> dict[str, NamedQuery]:
 
 
 NAMED_QUERIES = _load_named_queries()
-
-
-def _load_snapshot() -> dict[str, list[dict]]:
-    return json.loads(SCHEMA_SNAPSHOT.read_text(encoding="utf-8"))
-
-
-def record_structure(entries: list[dict]) -> str:
-    """json_transform に渡す列の宣言。入れ子を持つ top の key は JSON のまま受ける。"""
-    structure: dict[str, str] = {}
-    for entry in entries:
-        top, _, rest = entry["path"].partition(".")
-        declared = entry["type"]
-        structure[top] = "JSON" if rest else (declared[0] if isinstance(declared, list) else declared)
-    return json.dumps(structure)
 
 
 def _walk_lake(lake: Path) -> tuple[list[dict], list[str]]:
@@ -135,7 +124,7 @@ def _prepare_repo_table(con: duckdb.DuckDBPyConnection, sql: str) -> None:
     if "lake_cwd_repo" not in sql or con.execute(
             "SELECT 1 FROM duckdb_tables() WHERE table_name = 'lake_cwd_repo'").fetchone():
         return
-    cwds = [row[0] for row in con.execute("SELECT DISTINCT cwd FROM lake_record WHERE cwd <> ''").fetchall()]
+    cwds = [row[0] for row in con.execute("SELECT DISTINCT cwd FROM lake_port_session WHERE cwd <> ''").fetchall()]
     resolved = [_resolve_repo(cwd) for cwd in cwds]
     con.execute(
         "CREATE TEMP TABLE lake_cwd_repo AS "
@@ -149,17 +138,6 @@ def _named_session(lake: Path, transcript: str) -> str:
     if path.suffix != ".jsonl" or not path.is_relative_to(lake):
         raise Stopped("bad_argument", f"transcript は {lake} の下の .jsonl を渡してください")
     return str(path.relative_to(lake).with_suffix(""))
-
-
-def _session_transcript(lake: Path, session_id: str) -> str:
-    """session id に当たる main の transcript の path。当たる file が 1 つに決まらなければ、どれの session か決めずに止まる。"""
-    if not re.fullmatch(r"[A-Za-z0-9-]+", session_id):
-        raise Stopped("bad_argument", "session id は英数字と - だけで渡してください")
-    found = sorted(lake.glob(f"*/{session_id}.jsonl"))
-    if len(found) != 1:
-        raise Stopped("bad_argument", f"session id に当たる main の transcript が lake に {len(found)} 個あり、1 つに決まりません。"
-                      "渡した session id を確かめてください")
-    return str(found[0])
 
 
 def _check_named_agent(con: duckdb.DuckDBPyConnection, unreadable_dirs: int) -> None:
@@ -187,14 +165,16 @@ def _check_named_agent(con: duckdb.DuckDBPyConnection, unreadable_dirs: int) -> 
 
 
 def open_lake(lake: Path, population: tuple[str, ...], transcript: str | None = None,
-              agent: str | None = None, session: str | None = None) -> tuple[duckdb.DuckDBPyConnection, list[dict], int]:
+              agent: str | None = None, session: str | None = None,
+              source: TranscriptSource = claude.SOURCE) -> tuple[duckdb.DuckDBPyConnection, list[dict], int]:
     """読み取り専用で固めた接続に view を載せる。母集団は接続ごとに決め、`transcript` はそれを 1 session に、
     `agent` は 1 つの subagent の transcript に絞る。`session` は session id で、`transcript` の代わりに 1 session に絞る。"""
+    adapter = source
     lake = lake.resolve()
     if not lake.is_dir():
-        raise Stopped("lake_missing", f"{lake} に lake がありません。Claude Code を使った環境で呼んでください")
+        raise Stopped("lake_missing", f"{lake} に lake がありません。{adapter.product} を使った環境で呼んでください")
     if session is not None:
-        transcript = _session_transcript(lake, session)
+        transcript = adapter.resolve_session(lake, session) or transcript
     if agent is not None and not re.fullmatch(r"[^/\s]+", agent):
         raise Stopped("bad_argument", "agent id は Agent tool の結果が返した agentId を空白と / を含めずに渡してください")
     named_session = None if transcript is None else _named_session(lake, transcript)
@@ -208,21 +188,29 @@ def open_lake(lake: Path, population: tuple[str, ...], transcript: str | None = 
          [e["readable"] for e in entries], [e["size_bytes"] for e in entries]])
     con.execute("SET VARIABLE population = ?", [list(population)])
     con.execute("SET VARIABLE named_session = ?::VARCHAR", [named_session])
+    con.execute("SET VARIABLE named_session_id = ?::VARCHAR", [session])
     con.execute("SET VARIABLE named_agent = ?::VARCHAR", [agent])
     con.execute("SET VARIABLE lake_root_length = ?", [len(str(lake))])
-    con.execute("SET VARIABLE record_structure = ?", [record_structure(_load_snapshot()["record"])])
+    for name, value in adapter.variables().items():
+        con.execute(f"SET VARIABLE {name} = ?", [value])
     try:
-        con.execute(VIEWS_SQL.read_text(encoding="utf-8"))
+        for sql in (PRELUDE_SQL, adapter.sql, COMMON_SQL):
+            con.execute(sql.read_text(encoding="utf-8"))
     except duckdb.IOException as error:
         changed = _lake_change(error, con)
         if changed is None:
             raise
         raise changed from error
+    except duckdb.OutOfMemoryException as error:
+        raise _stop_on_query_failure(error) from error
     except duckdb.InvalidInputException as error:
+        if "ambiguous_session" in str(error):
+            raise Stopped("bad_argument",
+                          f"session id に当たる main の {adapter.transcript_noun} が 1 つに決まりません") from error
         if "lake_empty" not in str(error):
             raise
         if named_session is None and agent is None:
-            raise Stopped("lake_empty", f"{lake} に母集団 {list(population)} の読める transcript がありません") from error
+            raise Stopped("lake_empty", f"{lake} に母集団 {list(population)} の読める {adapter.transcript_noun} がありません") from error
     if named_session is not None and con.execute(
             "SELECT 1 FROM lake_file WHERE readable AND transcript_kind = 'main' AND rel = ?",
             [named_session + ".jsonl"]).fetchone() is None:
@@ -286,7 +274,12 @@ def _record_condition(parent: Mapping[str, Any], entry: Mapping[str, Any] | None
             in_element.setdefault(prefix, []).append(f"json_extract_string(e, {_sql_string(_json_path(rest[1:]))}) IN ({listed})")
     if entry is not None:
         prefix, rest = _array_split(entry["path"])
-        if prefix is None:
+        decoded = entry.get("decode")
+        if decoded is not None:
+            # 値を JSON の文字列で持つ path は、view と同じ macro で解いてから下の key を確かめる
+            conditions.append(_has_type(f"lake_json_value(line, {_sql_string(_json_path(decoded))})",
+                                        _json_path(entry["path"].removeprefix(decoded + ".")), entry["type"]))
+        elif prefix is None:
             conditions.append(_has_type("line", _json_path(entry["path"]), entry["type"]))
         else:
             in_element.setdefault(prefix, []).append(_has_type("e", _json_path(rest[1:]), entry["type"]))
@@ -329,7 +322,7 @@ def _meta_path_appears(con: duckdb.DuckDBPyConnection, entry: dict) -> bool:
 
 
 def check_snapshot(con: duckdb.DuckDBPyConnection, entries: list[dict], window: Window,
-                   query: str | None) -> tuple[list[str], list[str] | None]:
+                   query: str | None, source: TranscriptSource = claude.SOURCE) -> tuple[list[str], list[str] | None]:
     """schema snapshot の照合。返すのは窓で確かめられなかった path と、そのうち `query` の数え方が読む path。
 
     数え方が読む path は、snapshot の entry の `counted_by` が `query` を名指す path。どの entry も名指さない問い
@@ -337,6 +330,8 @@ def check_snapshot(con: duckdb.DuckDBPyConnection, entries: list[dict], window: 
     突き合わせは観測の側が持つ。
 
     同じ path を、view がそれを読む親の record ごとに宣言してよい。親ごとに確かめる。
+    entry の `decode` は、値を JSON の文字列で持つ path の上の段で、その段を解いてから下の key を確かめる。
+    entry の `alternatives` は同じ事実を運ぶ代わりの path で、どれかを窓で確かめれば、その path の欠けを数え方の path に返さない。
 
     path は親 (path が現れるはずの record の条件) が窓にあるときだけ確かめ、親があるのに現れなければ止める。
     親が窓に無い path と、親を書けない path (`parent` が null。無いのが正常の旗) の欠けは止めずに返す。
@@ -350,15 +345,16 @@ def check_snapshot(con: duckdb.DuckDBPyConnection, entries: list[dict], window: 
     con.execute("SET VARIABLE snapshot_paths = ?", [[e["path"] for e in recent]])
     if not recent or not _lines_match(con, [], "true", window):
         raise Stopped("empty_window", "観測窓に record がありません。窓を広げて呼び直してください")
-    snapshot = _load_snapshot()
+    snapshot = source.schema()
     missing: list[str] = []
-    unchecked_meta = [entry for entry in snapshot["subagent_meta"] if not _meta_path_appears(con, entry)]
+    unchecked_meta = [entry for entry in snapshot.get("subagent_meta", []) if not _meta_path_appears(con, entry)]
     unchecked: list[dict] = []
     confirmed: set[str] = set()
     parent_present: dict[str, bool] = {}
     for entry in snapshot["record"]:
         parent = entry["parent"]
-        leaf = entry["path"].replace("[]", "").rsplit(".", 1)[-1]
+        # 解いて読む path の下の key は行の text に引用符つきで現れないので、解く前の path の key で絞る
+        leaf = entry.get("decode", entry["path"]).replace("[]", "").rsplit(".", 1)[-1]
         if parent is None:
             if not _lines_match(con, [leaf], _record_condition({}, entry), window):
                 unchecked.append(entry)
@@ -382,7 +378,11 @@ def check_snapshot(con: duckdb.DuckDBPyConnection, entries: list[dict], window: 
         raise Stopped("schema_mismatch", RECOVERY, missing_paths=missing, absent_optional_paths=absent_optional)
     counted = {entry["path"] for section in snapshot.values() for entry in section
                if query is not None and query in entry.get("counted_by", ())}
-    return absent_optional, ([absent for absent in absent_optional if absent in counted] if counted else None)
+    # 同じ事実を運ぶ代わりの path を窓で確かめた path は、欠けても件数を変えない
+    alternatives = {entry["path"]: set(entry.get("alternatives", ())) for section in snapshot.values() for entry in section}
+    return absent_optional, ([absent for absent in absent_optional
+                              if absent in counted and not alternatives.get(absent, set()) & confirmed]
+                             if counted else None)
 
 
 def _output_file(consumer: str, kind: str) -> Path:
@@ -433,7 +433,7 @@ def _stop_on_query_failure(error: duckdb.Error) -> Stopped:
     if isinstance(error, duckdb.ParserException):
         return Stopped("syntax", "SQL を直して呼び直してください", message=str(error))
     if isinstance(error, (duckdb.BinderException, duckdb.CatalogException)):
-        return Stopped("syntax", "列と view の名前を views.sql で確かめて呼び直してください")
+        return Stopped("syntax", "列と view の名前を sql/ の定義で確かめて呼び直してください")
     if isinstance(error, duckdb.OutOfMemoryException):
         return Stopped("memory", "窓か列を絞って memory の上限に収めてください")
     return Stopped("query_failed", "SQL を見直して呼び直してください", error_type=type(error).__name__)
@@ -507,10 +507,10 @@ def _require_single_select(sql: str) -> None:
         raise Stopped("permission", "問いは 1 本の SELECT で渡してください。結果は出力先に書かれるので、書き出しは要りません")
 
 
-def _snapshot_meta(con: duckdb.DuckDBPyConnection, entries: list[dict], window: Window) -> dict:
+def _snapshot_meta(con: duckdb.DuckDBPyConnection, entries: list[dict], window: Window, source: TranscriptSource) -> dict:
     """ad-hoc の問いの照合の結果。止めずに meta へ載せる — 形式の変化を黙った 0 件にしない。"""
     try:
-        return {"missing_paths": [], "absent_optional_paths": check_snapshot(con, entries, window, None)[0]}
+        return {"missing_paths": [], "absent_optional_paths": check_snapshot(con, entries, window, None, source)[0]}
     except Stopped as stopped:
         if stopped.kind == "schema_mismatch":
             return stopped.detail
@@ -522,7 +522,8 @@ def _snapshot_meta(con: duckdb.DuckDBPyConnection, entries: list[dict], window: 
         return {"snapshot_not_checked": _stop_on_query_failure(error).kind}
 
 
-def run_ad_hoc(lake: Path, sql: str, limit: int, consumer: str, window: Window = Window()) -> dict:
+def run_ad_hoc(lake: Path, sql: str, limit: int, consumer: str, window: Window = Window(),
+               source: TranscriptSource = claude.SOURCE) -> dict:
     """想定外の問い。view か lake の生の JSON への SELECT を、行数の上限まで実行する。
 
     窓は照合の範囲で、問いの絞り込みは SQL が持つ。全期間の照合は変化の前の record で通る。
@@ -530,11 +531,11 @@ def run_ad_hoc(lake: Path, sql: str, limit: int, consumer: str, window: Window =
     if limit < 1:
         raise Stopped("bad_argument", "--limit は 1 以上で渡してください")
     _require_single_select(sql)
-    return _retry_on_lake_change(lambda: _run_ad_hoc_once(lake, sql, limit, consumer, window))
+    return _retry_on_lake_change(lambda: _run_ad_hoc_once(lake, sql, limit, consumer, window, source))
 
 
-def _run_ad_hoc_once(lake: Path, sql: str, limit: int, consumer: str, window: Window) -> dict:
-    con, entries, unreadable_dirs = open_lake(lake, ALL_POPULATION)
+def _run_ad_hoc_once(lake: Path, sql: str, limit: int, consumer: str, window: Window, source: TranscriptSource) -> dict:
+    con, entries, unreadable_dirs = open_lake(lake, ALL_POPULATION, source=source)
     try:
         _prepare_repo_table(con, sql)
         cursor = con.execute(sql)
@@ -542,7 +543,7 @@ def _run_ad_hoc_once(lake: Path, sql: str, limit: int, consumer: str, window: Wi
         rows = cursor.fetchmany(limit + 1)
         # 成果物は最後に書く。後の工程が止まると、path を返せない file が残る
         degradation = _degradation(con, unreadable_dirs)
-        snapshot = _snapshot_meta(con, entries, window)
+        snapshot = _snapshot_meta(con, entries, window, source)
         path = _write_result(consumer, "query", columns, rows[:limit], None)
         return {"path": str(path), "rows": min(len(rows), limit), "truncated": len(rows) > limit,
                 "degradation": degradation, **snapshot}
@@ -575,25 +576,28 @@ def _run_sql(con: duckdb.DuckDBPyConnection, sql: str, window: Window,
 
 
 def run_named_query(lake: Path, name: str, window: Window, consumer: str,
-                    given: Mapping[str, str] | None = None) -> dict:
+                    given: Mapping[str, str] | None = None, source: TranscriptSource = claude.SOURCE) -> dict:
     """named query を 1 本走らせる。照合を通らなければ集計を返さない。"""
     query = NAMED_QUERIES.get(name)
     if query is None:
         raise Stopped("unknown_query", f"named query の一覧にありません: {sorted(NAMED_QUERIES)}")
+    if source.queries is not None and name not in source.queries:
+        raise Stopped("unknown_query", f"{source.product} では {', '.join(sorted(source.queries))} が使えます")
     params = _resolve_params(name, query, given or {})
     transcript = params[query.named_transcript] if query.named_transcript else None
     agent = params[query.named_agent] if query.named_agent else None
     session = params[query.named_session_id] if query.named_session_id else None
     return _retry_on_lake_change(
-        lambda: _run_named_query_once(lake, name, query, params, transcript, agent, session, window, consumer))
+        lambda: _run_named_query_once(lake, name, query, params, transcript, agent, session, window, consumer, source))
 
 
 def _run_named_query_once(lake: Path, name: str, query: NamedQuery, params: dict[str, str], transcript: str | None,
-                          agent: str | None, session: str | None, window: Window, consumer: str) -> dict:
-    con, entries, unreadable_dirs = open_lake(lake, query.population(params), transcript, agent, session)
+                          agent: str | None, session: str | None, window: Window, consumer: str,
+                          source: TranscriptSource) -> dict:
+    con, entries, unreadable_dirs = open_lake(lake, query.population(params), transcript, agent, session, source)
     meta: dict[str, Any] = {}
     try:
-        absent_optional, absent_counted = check_snapshot(con, entries, window, name)
+        absent_optional, absent_counted = check_snapshot(con, entries, window, name, source)
         if query.build is None:
             columns, rows = _run_sql(con, query.sql, window, params, {})
         else:
@@ -631,7 +635,8 @@ def _param(text: str) -> tuple[str, str]:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--lake", type=Path, default=DEFAULT_LAKE)
+    parser.add_argument("--source", choices=sorted(SOURCES), default="claude")
+    parser.add_argument("--lake", type=Path)
     commands = parser.add_subparsers(dest="command", required=True)
     named = commands.add_parser("named")
     named.add_argument("name")
@@ -650,13 +655,15 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str]) -> int:
     args = _parser().parse_args(argv)
+    source = SOURCES[args.source]
+    lake = args.lake or source.default_lake()
     try:
         window = Window(_epoch(args.since), _epoch(args.until))
         if args.command == "ad-hoc":
-            result = run_ad_hoc(args.lake, args.sql, args.limit, args.consumer, window)
+            result = run_ad_hoc(lake, args.sql, args.limit, args.consumer, window, source)
         else:
-            result = run_named_query(args.lake, args.name, window, args.consumer,
-                                     dict(_param(text) for text in args.param))
+            result = run_named_query(lake, args.name, window, args.consumer,
+                                     dict(_param(text) for text in args.param), source)
     except Stopped as stopped:
         print(json.dumps(stopped.as_output(), ensure_ascii=False))
         return 1

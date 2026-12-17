@@ -13,7 +13,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, NamedTuple
 
-RECOVERY = ("transcript の形式が変わっています。この skill の views.sql と schema-snapshot.json の修正が要るので、"
+RECOVERY = ("transcript の形式が変わっています。この skill の sql/ と schemas/ の修正が要るので、"
             "plugin の保守者へ missing_paths を報告してください")
 MAIN_POPULATION = ("main",)
 ALL_POPULATION = ("main", "subagent")

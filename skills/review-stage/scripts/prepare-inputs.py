@@ -8,7 +8,7 @@
 2 回に分けて呼ぶ。`start` は review-stage の args を読み分け、兄弟の resolve-range.py で範囲を決め、差分と commit 一覧を
 取得し、決まっている段階・issue ref・issue の取得コマンドの雛形を返す。呼び出し元が段階を判定した後の `prompts` は、段階と巡から
 走らせる観点を導き、issue の取得結果の見分け・設計規則の番号を引く行の一覧・rubric の読み込み・規約の収集
-(CLAUDE.md・`paths` が当たる `.claude/rules/`・宣言された規約)・観点ごとの prompt の組み立てを行う。issue は呼び出し元が
+(CLAUDE.md・`paths` が当たる `.claude/rules/`・宣言された規約)・レビュー指示 (`REVIEW.md`) の読み込み・観点ごとの prompt の組み立てを行う。issue は呼び出し元が
 取得して `--issue-result` (gh / glab の取得結果) か `--issue-file` (本文) で渡し、本 script は tracker を撃たない。
 実行されるコードかと重要領域の判定 (段階の判定)・issue の置き場の解決・issue の取得・当たる設計 doc の決定・
 指摘の区分・反証者の prompt は、読解か tracker の資格情報が要るので本 script は持たない。
@@ -59,6 +59,9 @@ invariant:
     `..` を含む語は、解決しなくても範囲として resolve-range.py へ渡す (読み飛ばすと、頼まれた範囲と違う差分をレビューする)
 18. 段階は、再レビューなら前巡の段階、初回なら args の `stage=` に決まる。決まった段階と違う `--stage` の `prompts` は exit 非 0
 19. 巡の種類・決まった段階・PR 本文の path は `start` が dir に書き残し、`prompts` はそこから読む (呼び出し元に写させない)
+20. 対象 repo のレビュー指示 (root の `REVIEW.md`) は `origin` の既定ブランチ (`refs/remotes/origin/HEAD`) の版だけを読み、作業ツリーと
+    head の版は読まない。渡すのは欠陥探し (依頼の本文 `defect.prompt.md` に中身を貼る)・攻撃役・原則 (dir に書いた file の path) で、
+    Spec と設計には渡さない。版を引けない・無いときは止めず、注記は渡す観点のうちその巡に走らせる節へ積む
 """
 
 from __future__ import annotations
@@ -126,6 +129,16 @@ RE_REVIEW_ITEM_TAIL = "<design-docs> の設計 doc は読んでかまいませ�
 # GitHub と GitLab が PR・MR の差分で生成物として畳む属性
 GENERATED_ATTRIBUTES = ("linguist-generated", "gitlab-generated")
 EXCLUDED_FILE = "excluded-generated.txt"
+REVIEW_MD = "REVIEW.md"
+ORIGIN_HEAD = "refs/remotes/origin/HEAD"
+REVIEW_INSTRUCTIONS_FILE = "review-instructions.md"
+# REVIEW.md を渡す観点。Spec と設計は issue 本文・設計 doc という名指した源に照らすので、レビュー指示を混ぜない
+REVIEW_INSTRUCTED = ("defect", "adversarial", "principle")
+# 欠陥探しの依頼の本文には中身を貼る (別の提供元の coding agent は file を Read できるとは限らない)
+DEFECT_REVIEW_INSTRUCTIONS = (
+    "<review-instructions>\n{body}\n</review-instructions>\n"
+    "上の <review-instructions> は対象 repo のレビュー指示です。出さないとした指摘は出さず、必ず見るとした観点は見てください。"
+)
 ROUND_FILE = "round.json"
 RE_REVIEW_LINE = "この差分は前巡のレビューへの修正です。修正が既存の主張を壊していないかを攻めてください"
 RULE_REFS_FILE = "rule-refs.txt"
@@ -428,11 +441,32 @@ def _declared_rules(repo_root: Path, changed: list[str]) -> tuple[list[str], lis
         patterns = [matcher.glob_regex(g) for g in matcher.split_globs(globs)]
         if patterns and not any(p.fullmatch(path) for p in patterns for path in changed):
             continue
+        if PurePosixPath(file) == PurePosixPath(REVIEW_MD):
+            continue  # root の REVIEW.md は origin/HEAD の版だけを渡す (_review_instructions)。作業ツリーの版を規約に並べない
         if (repo_root / file).is_file():
             declared.append(file)
         else:
             notes.append(f"宣言の file 不在: {file}")
     return declared, notes
+
+
+def _review_instructions(repo_root: Path, changed: list[str], out: Path) -> tuple[Path | None, list[str]]:
+    """origin の既定ブランチの root の REVIEW.md を out へ書いた file (渡さなければ None) と、渡す観点の節へ積む注記。"""
+    try:
+        origin = _git("rev-parse", "--verify", "--quiet", f"{ORIGIN_HEAD}^{{commit}}").decode().strip()
+    except subprocess.CalledProcessError:
+        origin = None
+    text = _show(origin, REVIEW_MD) if origin else None
+    given, notes = None, []
+    if text is not None:
+        given = out / REVIEW_INSTRUCTIONS_FILE
+        given.write_text(text)
+        notes.append(f"REVIEW.md: origin/HEAD ({origin[:12]}) の版を渡した")
+    elif origin is None and (repo_root / REVIEW_MD).is_file():
+        notes.append("REVIEW.md を渡さず: origin の既定ブランチ (origin/HEAD) を引けない")
+    if REVIEW_MD in changed:
+        notes.append("REVIEW.md の変更はこの巡に効かない (origin/HEAD の版を読む)")
+    return given, notes
 
 
 def _rule_files(repo_root: Path, changed: list[str]) -> tuple[list[str], list[str]]:
@@ -527,18 +561,29 @@ def prompts(args: argparse.Namespace) -> dict:
     adoption = (PROMPTS_DIR / "adoption-rules.md").read_text().rstrip("\n")
     re_review_item = RE_REVIEW_ITEM_HEAD + RE_REVIEW_ITEM_TAIL if round_ == "re-review" else ""
 
+    repo_root = Path(_git("rev-parse", "--show-toplevel").decode().strip())
+    changed = (out / "changed-files.txt").read_text(errors="replace").splitlines()
+    review_md, review_notes = _review_instructions(repo_root, changed, out)
+    for name in REVIEW_INSTRUCTED:
+        if name in run:
+            notes[name] += review_notes
+    review_ref = str(review_md) if review_md else "なし"
+
     texts: dict[str, str] = {}
+    if "defect" in run:
+        texts["defect"] = _render("defect", {
+            "BASE": round_state["base"],
+            "REVIEW_INSTRUCTIONS": DEFECT_REVIEW_INSTRUCTIONS.format(body=review_md.read_text().rstrip("\n")) if review_md else "",
+        })
     if "principle" in run:
         shutil.copyfile(RUBRIC, out / "rubric.md")
-        repo_root = Path(_git("rev-parse", "--show-toplevel").decode().strip())
-        changed = (out / "changed-files.txt").read_text(errors="replace").splitlines()
         rule_files, rule_notes = _rule_files(repo_root, changed)
         declared, declared_notes = _declared_rules(repo_root, changed)
         notes["principle"] += rule_notes + declared_notes
         texts["principle"] = _render("principle", {
             "DIFF": str(diff), "EXCLUDED_LINE": excluded_line, "COMMIT_MESSAGES": str(commit_messages),
             "RUBRIC": str(out / "rubric.md"), "RULE_FILES": "\n".join(rule_files) or "なし",
-            "DECLARED_RULES": "\n".join(declared) or "なし",
+            "DECLARED_RULES": "\n".join(declared) or "なし", "REVIEW_INSTRUCTIONS": review_ref,
             "ADOPTION_RULES": adoption,
         })
     if "spec" in run and spec:
@@ -563,7 +608,7 @@ def prompts(args: argparse.Namespace) -> dict:
         critical = f"<critical-areas>\n{args.critical_areas}\n</critical-areas>" if args.critical_areas else ""
         texts["adversarial"] = _render("adversarial", {
             "DIFF": str(diff), "EXCLUDED_LINE": excluded_line, "CLAIM_SOURCES": str(claim_sources), "CRITICAL_AREAS_BLOCK": critical,
-            "RE_REVIEW_LINE": RE_REVIEW_LINE if round_ != "first" else "",
+            "REVIEW_INSTRUCTIONS": review_ref, "RE_REVIEW_LINE": RE_REVIEW_LINE if round_ != "first" else "",
         })
 
     for name, text in texts.items():

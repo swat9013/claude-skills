@@ -74,7 +74,7 @@ invariant 一覧:
    `CLAUDE.local.md` を含めない。rules は `.claude/rules` 配下を再帰で、名前順に拾う。
    root と project-local (`CLAUDE.local.md`) は別キーで観測し、meta も合算しない
 8. rules の `paths:` は先頭の frontmatter だけから読む (本文の例示を frontmatter と読まない)
-9. token の概算は transcript-query の `views.sql` と同じ係数で、行ごと・section ごと・
+9. token の概算は transcript-query の `sql/prelude.sql` と同じ係数で、行ごと・section ごと・
    meta に出す (値が黙って誤ると、静的コストと注入実績が突合できない)
 10. reach の値 (scoped_lines・uncovered_scoped_lines・index_targets・unpointed_docs・
     missing_targets・duplicates・always_loaded・counts) は入力の file の中身と
@@ -135,7 +135,7 @@ URL_RE = re.compile(r"^(https?|ftp|mailto):", re.IGNORECASE)
 # 動的展開文字列 (dollar var / パイプ / スペース含み等) を link_target として除外
 DYNAMIC_MARKERS = ("$", "{", "}", "|", "`", " ")
 
-# token 概算の係数。**transcript-query の `views.sql` の係数と同じ規則**で、
+# token 概算の係数。**transcript-query の `sql/prelude.sql` の係数と同じ規則**で、
 # 変えるなら両方を同時に変える (片方だけ動かすと、同じ file の静的コストと注入実績が
 # 別スケールになり突合できない)。parity は `scripts/tests/test_scan_claude_md.py` が検査する。
 # script は DuckDB の macro を呼べないため写しになる。

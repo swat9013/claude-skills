@@ -1,50 +1,16 @@
--- lake の on-disk 形式を知る唯一の層。ここと schema-snapshot.json の外に生の key 名を書かない。
+-- Claude Code の transcript の adapter。`~/.claude/projects/` の on-disk 形式を知り、common.sql が読む port の view と、
+-- Claude Code 固有の view を作る。生の key 名はここと schemas/claude.json の外に書かない。
 --
--- 読み込む前に script が次を用意する。
---   table lake_entry (path, rel, readable, size_bytes): lake の file の一覧 (rel は lake からの相対 path)
---   variable population: 読む transcript_kind の一覧
---   variable named_session: 問いが transcript を名指すとき、lake からの相対 path から .jsonl を外した値。無ければ NULL
---   variable named_agent: 問いが subagent を agent id で名指すとき、その id。無ければ NULL
---   variable lake_root_length: lake の絶対 path の長さ (path から rel を切り出す)
---   variable record_structure: json_transform に渡す列の宣言 (schema snapshot から作る)
---
--- repo の解決は git を呼ぶので view に書けない。問いが lake_cwd_repo (cwd, repo, unresolved_cause) を
--- 読むときに script が表を作る。この表で消えた cwd の repo は NULL で、消えた cwd を祖先で解決する問いは
--- この表の代わりに同じ解決を祖先へ当てる。
+-- script が用意するものに加えて、次を読む。
+--   variable record_structure: json_transform に渡す列の宣言 (schemas/claude.json から作る)
 
--- token の概算の係数の正本。CJK は 1 字 1 token、その他は 4 字 1 token。tokenizer ではないので桁の比較にだけ使う。
-CREATE MACRO lake_cjk_chars(body) AS
-    length(coalesce(body, ''))
-    - length(regexp_replace(coalesce(body, ''), '[\x{3000}-\x{9fff}\x{f900}-\x{faff}\x{ff00}-\x{ffef}]', '', 'g'));
-CREATE MACRO lake_estimate_tokens(cjk_chars, other_chars) AS
-    ceil(cjk_chars / 1.0 + other_chars / 4.0)::BIGINT;
-
--- JSON の値が整数のときだけ値を返す。欠けた値を 0 に丸めない (未観測と 0 を混ぜない)。
-CREATE MACRO lake_json_int(doc, json_path) AS
-    CASE WHEN json_type(doc, json_path) IN ('BIGINT', 'UBIGINT')
-         THEN json_extract_string(doc, json_path)::BIGINT END;
-CREATE MACRO lake_json_is_true(doc, json_path) AS
-    coalesce(json_type(doc, json_path) = 'BOOLEAN' AND json_extract_string(doc, json_path) = 'true', false);
-CREATE MACRO lake_json_strings(doc) AS
-    coalesce(list_filter(json_transform(doc, '["VARCHAR"]'), lambda item: item IS NOT NULL AND item <> ''), []);
-
--- 行の時刻 (unix 秒)。欠損・解釈不能は NULL。窓の条件で NULL をどちらへ倒すかは問いの側が決める。
-CREATE MACRO lake_ts_epoch(ts) AS epoch(try_cast(ts AS TIMESTAMP));
-CREATE MACRO lake_line_epoch(line) AS
-    CASE WHEN json_valid(line) THEN lake_ts_epoch(json_extract_string(line, '$.timestamp')) END;
-
--- JSON の関数は壊れた行で例外を投げ、AND は短絡しないので、CASE で守る。
-CREATE MACRO lake_is_record(line) AS
-    CASE WHEN json_valid(line) THEN json_type(line) = 'OBJECT' ELSE false END;
-
--- 行から key を 1 つ引く。text のまま絞りきれない多くの行を読む view は lake_record を経ずにこれで引く。lake_record は
--- record 全体を解釈し、巨大な行の chunk で memory の上限を超える。fixture は小さいので、この上限はテストでは見えない。
-CREATE MACRO lake_line_text(line, json_path) AS
-    CASE WHEN lake_is_record(line) THEN json_extract_string(line, json_path) END;
 -- session id は 2 つの表記を持つ。どちらを先に見るかはここの 1 本だけが決める。
 CREATE MACRO lake_session_of(camel, snake) AS coalesce(nullif(camel, ''), nullif(snake, ''), '');
 CREATE MACRO lake_line_session(line) AS
     lake_session_of(lake_line_text(line, '$.sessionId'), lake_line_text(line, '$.session_id'));
+-- 行の時刻 (unix 秒)。欠損・解釈不能は NULL。窓の条件で NULL をどちらへ倒すかは問いの側が決める。
+CREATE MACRO lake_line_epoch(line) AS
+    CASE WHEN json_valid(line) THEN lake_ts_epoch(json_extract_string(line, '$.timestamp')) END;
 
 -- 置き場の判定 (設計規則 (8)): 何が subagent の transcript かはここの 1 本だけが決める。
 -- <project>/<session>/ の下は subagents/ の直下と subagents/workflows/<run>/ の直下の agent-<id>.jsonl だけが
@@ -107,25 +73,9 @@ SET VARIABLE subagent_meta_paths = (
 -- read_csv は file の一覧が空だと bind で落ちるので、理由の分かる失敗で先に止める。
 SELECT CASE WHEN len(getvariable('population_paths')) = 0 THEN error('lake_empty') END;
 
--- 行は text として順に読む。parallel=false の row_number() OVER () が file の中で行の順に連番を振る
--- (PARTITION BY は順序を保たないので使わない)。line_seq は file の中で増えるが 1 から始まらない。
--- 1 から数える行番号が要る問いは lake_line_position を引く。
--- ignore_errors は UTF-8 として読めない行と delim の文字を含む行を黙って捨てるので、
--- lake_file_read がバイト数の差で undecodable として数える。
-CREATE MACRO lake_read_lines(paths) AS TABLE
-SELECT filename AS path, line
-FROM read_csv(paths,
-              columns = {'line': 'VARCHAR'}, delim = chr(1), quote = '', escape = '',
-              header = false, auto_detect = false, filename = true, parallel = false,
-              max_line_size = 200000000, ignore_errors = true);
-
 CREATE VIEW lake_line AS
 SELECT path, row_number() OVER () AS line_seq, line
 FROM lake_read_lines(getvariable('population_paths'));
-
-CREATE VIEW lake_line_position AS
-SELECT path, line_seq, line_seq - min(line_seq) OVER (PARTITION BY path) + 1 AS line_no
-FROM (SELECT path, line_seq FROM lake_line);
 
 -- 壊れた行は DuckDB が全列 NULL の行として残すので、text のまま判定する。空行は壊れた行に数えない。
 -- 1 要素の list の unnest は、行を解釈する式を 1 か所に留める壁。optimizer は上の問いの絞り込みを doc の field ごとに
@@ -169,21 +119,8 @@ SELECT path, lake_file_kind_of(substr(path, getvariable('lake_root_length') + 2)
 FROM lake_parsed
 WHERE is_record;
 
--- session の cwd の判定材料。全行を読むので lake_record を経ない。contains は key の解釈の前に行を絞る前置き。
-CREATE VIEW lake_session_cwd AS
-SELECT line_seq, session_id, cwd, ts_epoch
-FROM (
-    SELECT line_seq, lake_line_session(line) AS session_id, coalesce(lake_line_text(line, '$.cwd'), '') AS cwd,
-           lake_line_epoch(line) AS ts_epoch
-    FROM lake_line
-    WHERE contains(line, '"cwd"')
-)
-WHERE session_id <> '' AND cwd <> '';
-
--- 観測の劣化の件数 (設計規則 (20))。読んだ file・record・壊れた行は population の母集団で数える。
--- 置き場の判定に当たらない file は main にも subagent にも属さないので母集団を問わず数え、
--- workflow の進行ログは劣化ではないので別の件数に出す。
--- session の出来事の record だけが時刻を持つ。設定の記録などの種類は時刻を持たないのが正常なので、欠損に数えない。
+-- 劣化の件数のうち file ごとに数える分。session の出来事の record だけが時刻を持つ。設定の記録などの種類は
+-- 時刻を持たないのが正常なので、欠損に数えない。
 CREATE VIEW lake_file_read AS
 SELECT path,
        count(*) FILTER (WHERE is_record) AS records,
@@ -194,25 +131,12 @@ SELECT path,
 FROM lake_parsed
 GROUP BY path;
 
--- 読んだ行が 1 つも残らなかった file も数えるので、file の一覧を起点にする。
-CREATE VIEW lake_degradation AS
-WITH read_files AS (
-    SELECT f.path, f.size_bytes, coalesce(r.records, 0) AS records, coalesce(r.broken_lines, 0) AS broken_lines,
-           coalesce(r.ts_missing_records, 0) AS ts_missing_records, coalesce(r.bytes_read, 0) AS bytes_read
-    FROM lake_file f
-    LEFT JOIN lake_file_read r ON r.path = f.path
-    WHERE f.readable AND list_contains(getvariable('population'), f.transcript_kind)
-)
-SELECT
-    (SELECT count(*) FROM read_files) AS files_read,
-    (SELECT coalesce(sum(records), 0) FROM read_files) AS records,
-    (SELECT coalesce(sum(broken_lines), 0) FROM read_files) AS broken_lines,
-    (SELECT coalesce(sum(ts_missing_records), 0) FROM read_files) AS ts_missing_records,
-    (SELECT count(*) FROM read_files WHERE size_bytes - bytes_read > 1) AS undecodable_files,
-    (SELECT count(*) FROM lake_file
-     WHERE NOT readable AND list_contains(getvariable('population'), transcript_kind)) AS unreadable_files,
-    (SELECT count(*) FROM lake_file WHERE file_kind = 'unrecognized') AS unrecognized_nested_files,
-    (SELECT count(*) FROM lake_file WHERE file_kind = 'workflow_journal') AS workflow_journal_files;
+-- session の cwd の判定材料。全行を読むので lake_record を経ない。contains は key の解釈の前に行を絞る前置き。
+CREATE VIEW lake_port_session AS
+SELECT path, line_seq, lake_line_session(line) AS session_id, coalesce(lake_line_text(line, '$.cwd'), '') AS cwd,
+       lake_line_epoch(line) AS ts_epoch
+FROM lake_line
+WHERE contains(line, '"cwd"');
 
 -- content block を 1 行に開く。JSON の解釈は chunk ごとに領域を積むので、生の text で tool の行に絞ってから解釈する
 -- (全行を解釈すると所要が数倍になり、巨大な行が続く chunk で memory の上限を超える)。
@@ -232,68 +156,15 @@ FROM (
       AND record_type IN ('assistant', 'user') AND json_type(message_content) = 'ARRAY'
 );
 
-CREATE MACRO lake_first_string(doc, path_a, path_b, path_c) AS
-    coalesce(CASE WHEN json_type(doc, path_a) = 'VARCHAR' THEN json_extract_string(doc, path_a) END,
-             CASE WHEN json_type(doc, path_b) = 'VARCHAR' THEN json_extract_string(doc, path_b) END,
-             CASE WHEN json_type(doc, path_c) = 'VARCHAR' THEN json_extract_string(doc, path_c) END,
-             '');
-
--- 秘密を示す名前の線。KEY=値 と JSON の key と値の組で同じ線を使う (割れると同じ名前の値が書き方で伏せられたり残ったりする)
-CREATE MACRO lake_secret_name() AS
-    '(?:[A-Z][A-Z0-9_]*|(?i:[A-Za-z0-9_-]*(?:token|secret|passw(?:or)?d|key|credential|auth(?:orization)?)[A-Za-z0-9_-]*))';
--- 名前と token の接頭辞の手前の語の境目。抜粋は JSON の直列化を含むので、改行の escape (\n) の直後も境目にする
-CREATE MACRO lake_secret_boundary() AS '(^|[^A-Za-z0-9_]|\\[nrt])';
--- JSON の key が秘密を示す名前で終わる組の、値の手前まで。q は引用符の escape の段 ("・\"・\\\")
-CREATE MACRO lake_json_secret_key(q) AS
-    q || '(?:[A-Za-z0-9_.: -]*[.: -])?' || lake_secret_name() || q || '\s*:\s*' || q;
-
--- 成果物に写す抜粋から、既知の秘密の形を伏せる: URL に埋めた認証情報・Bearer / Basic の値・KEY=値 の値・JSON の key と
--- 値の組の文字列の値・token の接頭辞。成果物に写す列はこの macro を通し、問いごとに伏せない (伏せ方が問いごとに割れる)。
--- 照合にだけ使う列は伏せない。伏せられるのは既知の形だけで、漏らさないことまでは約束しない。字数の上限は伏せた後に切る。
--- JSON の組は、入力そのものと、command などに埋めた JSON の escape した形 (2 段まで) を伏せる。key は名前の形の字
--- (英数字と . : - _ 空白) の並びが秘密を示す名前で終わるものとする。escape した値は、同じ段の閉じの引用符の手前で止め、
--- 閉じの引用符が無ければ次の引用符の字か行末まで伏せる。値の中の escape した引用符では止めない。
--- KEY=値 の値: 引用符で囲んだ値が改行をまたぐのは、閉じの引用符の後が空白か本文の終わりのときだけにする (複数行の
--- 鍵の値は伏せ、地の文の後の行の引用符までは伸ばさない)。escape した引用符の値も同じ。閉じない引用符の値は行末まで
--- 伏せる (escape した引用符なら、改行の escape か JSON の文字列の終わりまで)。値の中の escape した引用符では止めない。
--- 引用符の無い値は空白・引用符・& ; |・バッククォート・和文と全角の約物・JSON の escape の終わり (\" \n \r \t) で止め、ほかのバックスラッシュの escape は値に含める。地の文の閉じのバッククォートと約物を
--- 残し、ASCII でない字を含む値は最後まで伏せる。句読点の無い後続の和文は値に巻き込んで伏せる側に倒し、約物を含む値は
--- 約物の手前までしか伏せない。
-CREATE MACRO lake_redact_secrets(text) AS
-    regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(coalesce(text, ''),
-        '(' || lake_json_secret_key('"') || ')(?:[^"\\\r\n]|\\.)*'
-            || '|(' || lake_json_secret_key('\\"') || ')' || '(?:[^"\\\r\n]|\\+[^"\\\r\n]|\\{2,}")*'
-            || '|(' || lake_json_secret_key('\\\\\\"') || ')' || '(?:[^"\\\r\n]|\\+[^"\\\r\n]|\\{4,}")*',
-        '\1\2\3***', 'g'),
-        '([A-Za-z][A-Za-z0-9+.-]*://)[^/\s"''\\]*@', '\1***@', 'g'),
-        '(?i)' || lake_secret_boundary() || '(bearer\s+|authorization:\s*basic\s+)[A-Za-z0-9._~+/=-]+', '\1\2***', 'g'),
-        lake_secret_boundary() || '(' || lake_secret_name() || '=)'
-            || '(?:\\\\\\"(?:[^"\\\r\n]|\\+[^"\\\r\n]|\\{4,}")*\\\\\\"|\\"(?:[^"\\\r\n]|\\+[^"\\\r\n]|\\{2,}")*\\"|\\"[^"]*\\"(\s|$)|\\"(?:[^"\\\r\n]|\\[^"nrt])*|"(?:[^"\\\r\n]|\\.)*"|''[^''\r\n]*''|"[^"]*"(\s|$)|''[^'']*''(\s|$)|"[^"\r\n]*|''[^''\r\n]*'
-            || '|(?:[^\s\x{00A0}\x{2026}\x{3000}-\x{303F}\x{30FB}\x{FF01}-\x{FF0F}\x{FF1A}-\x{FF20}\x{FF3B}-\x{FF40}\x{FF5B}-\x{FF65}"''\\&;|`]|\\[^"nrt])+)',
-        '\1\2***\3\4\5', 'g'),
-        lake_secret_boundary() || '(gh[pousr]_|github_pat_|glpat-|xox[abprs]-|xapp-|sk-ant-|sk-|[sr]k_live_|[sr]k_test_|AKIA|AIza)[A-Za-z0-9._-]{8,}',
-        '\1\2***', 'g'),
-        -- 一般の識別子と同じ綴りで始まりうる接頭辞は、token の長さと文字種に当たるときだけ伏せる
-        lake_secret_boundary() || '(ASIA)[A-Z0-9]{16}|' || lake_secret_boundary() || '(npm_)[A-Za-z0-9]{36}|'
-            || lake_secret_boundary() || '(hf_)[A-Za-z0-9]{30,}|' || lake_secret_boundary() || '(pypi-)[A-Za-z0-9_-]{50,}',
-        '\1\2\3\4\5\6\7\8***', 'g');
-
-CREATE VIEW lake_tool_use AS
+CREATE VIEW lake_port_tool_call AS
 SELECT path, transcript_kind, line_seq, block_no, raw_line, record_uuid, is_sidechain, session_id, ts, ts_epoch, cwd,
        attribution_skill,
        coalesce(json_extract_string(block, '$.id'), '') AS tool_use_id,
-       -- 呼出しで入る本文の record が親に持つ値 (Skill tool の呼出しは起動の tool_use id)。lake_skill_injection の body_key と同じ値
-       coalesce(json_extract_string(block, '$.id'), '') AS body_key,
        coalesce(json_extract_string(block, '$.name'), '') AS tool,
+       tool_input,
        lake_first_string(tool_input, '$.command', '$.command', '$.command') AS command,
-       -- 成果物に写す command の元 (集約の鍵の command_head など)。照合は伏せる前の command で行う
-       lake_redact_secrets(command) AS redacted_command,
        lake_first_string(tool_input, '$.file_path', '$.path', '$.notebook_path') AS target_path,
        lake_first_string(tool_input, '$.url', '$.url', '$.url') AS target_url,
-       left(lake_redact_secrets(trim(coalesce(tool_input::VARCHAR, ''))), 200) AS input_excerpt,
-       -- key の名前だけを持つ。値を持たないので prompt の本文を含まない
-       coalesce(list_sort(json_keys(tool_input)), []) AS input_keys,
-       -- 上の列へ持ち上げた照合の対象の key を除いたもの。permission の param rule はこの key しか名指せない
        list_filter(coalesce(list_sort(json_keys(tool_input)), []),
                    lambda key: key NOT IN ('command', 'file_path', 'path', 'notebook_path', 'url')) AS param_keys,
        CASE json_extract_string(block, '$.name')
@@ -301,26 +172,12 @@ SELECT path, transcript_kind, line_seq, block_no, raw_line, record_uuid, is_side
            WHEN 'Agent' THEN trim(lake_first_string(tool_input, '$.subagent_type', '$.subagent_type', '$.subagent_type'))
            ELSE ''
        END AS unit_id,
-       lake_redact_secrets(json_extract_string(tool_input, '$.args')) AS skill_args,
+       json_extract_string(tool_input, '$.args') AS skill_args,
        CASE WHEN json_extract_string(block, '$.name') IN ('Task', 'Agent') THEN 'subagent'
             WHEN json_extract_string(block, '$.name') = 'Workflow' THEN 'workflow'
        END AS launch_kind
 FROM (SELECT *, CASE WHEN json_type(block, '$.input') = 'OBJECT' THEN block -> '$.input' END AS tool_input FROM lake_block)
 WHERE record_type = 'assistant' AND json_extract_string(block, '$.type') = 'tool_use';
-
--- tool_result の content (文字列か block の list) を 1 本の text に潰す。
-CREATE MACRO lake_flatten_result_text(content) AS
-    CASE json_type(content)
-        WHEN 'VARCHAR' THEN json_extract_string(content, '$')
-        WHEN 'ARRAY' THEN array_to_string(
-            list_filter(
-                list_transform(json_transform(content, '["JSON"]'),
-                               lambda item: CASE WHEN json_type(item, '$.text') = 'VARCHAR'
-                                                 THEN json_extract_string(item, '$.text') END),
-                lambda item: item IS NOT NULL),
-            ' ')
-        ELSE ''
-    END;
 
 -- permission entry の拒否の文言。本文は切る前の全文で見る (長い command の拒否は、切ると末尾の文言を失う)。
 -- 文言は本文の先頭だけで見る: guard の hook の拒否は拒んだ command を本文に写しうるので、途中の一致を数えると
@@ -358,16 +215,11 @@ CREATE MACRO lake_base_outcome(is_error, result_text, structured_result, denial_
         ELSE 'unknown'
     END;
 
-CREATE VIEW lake_tool_result AS
-SELECT path, line_seq, block_no, tool_use_id,
+CREATE VIEW lake_port_tool_result AS
+SELECT path, line_seq, block_no, tool_use_id, denial_kind, full_text, structured_result,
        lake_base_outcome(is_error, full_text, structured_result, denial_kind) AS outcome_base,
-       coalesce(denial_kind, '') AS denial_kind,
-       left(trim(full_text), 4000) AS result_text,
-       -- 成果物に写す拒否の文言。本文の最初の行を、秘密の形を伏せてから持つ (字数は問いの側が切る)
-       lake_redact_secrets(regexp_replace(regexp_extract(full_text, '^\s*([^\r\n]*)', 1), '\s+$', '')) AS message_head,
        -- 拒否は is_error が真の結果にだけ載るので、ほかの結果の本文に正規表現を当てない。切る前の全文で見る
-       CASE WHEN is_error IS TRUE THEN lake_is_permission_denial_text(full_text) ELSE false END AS is_permission_denial,
-       structured_result
+       CASE WHEN is_error IS TRUE THEN lake_is_permission_denial_text(full_text) ELSE false END AS is_permission_denial
 FROM (
     SELECT path, line_seq, block_no, denial_kind,
            coalesce(json_extract_string(block, '$.tool_use_id'), '') AS tool_use_id,
@@ -378,58 +230,65 @@ FROM (
     WHERE record_type = 'user' AND json_extract_string(block, '$.type') = 'tool_result'
 );
 
--- tool_use と tool_result の対応。id の一意性が lake で保証されないので、1 つの結果を受け取る
--- tool_use を高々 1 件に保つ: 同じ id の tool_use が続いたら、結果はそれより前で直近の tool_use が受け取る。
-CREATE VIEW lake_tool_outcome AS
-WITH uses AS (
-    SELECT *, lead(line_seq) OVER (PARTITION BY path, tool_use_id ORDER BY line_seq, block_no) AS next_seq
-    FROM lake_tool_use
-)
-SELECT u.* EXCLUDE (next_seq),
-       coalesce(r.outcome_base, 'unknown') AS outcome_base,
-       coalesce(r.denial_kind, '') AS denial_kind,
-       coalesce(r.result_text, '') AS result_text,
-       coalesce(r.message_head, '') AS message_head,
-       coalesce(r.is_permission_denial, false) AS is_permission_denial,
-       r.tool_use_id IS NOT NULL AS paired
-FROM uses u
-LEFT JOIN lake_tool_result r
-       ON r.path = u.path AND r.tool_use_id = u.tool_use_id AND u.tool_use_id <> ''
-      AND r.line_seq > u.line_seq AND (u.next_seq IS NULL OR r.line_seq < u.next_seq)
-QUALIFY row_number() OVER (PARTITION BY u.path, u.line_seq, u.block_no ORDER BY r.line_seq, r.block_no) = 1;
-
 -- 1 つの応答は content block ごとに複数の record に分かれ、各 record が同じ message id の usage を
--- 重ねて持つ (前の record は書きかけの値)。id ごとに書き終えた値、つまり output が最大の record だけを数える。
--- session の再開で応答の途中までが別の file へ写るので、file をまたいで id を 1 回だけ数える。
--- 同じ turn の再掲である iterations は足さない。
--- first_line_seq はその応答の file の中で最初の record で、応答を工程へ帰属させる位置になる。
-CREATE VIEW lake_file_usage AS
-SELECT *, CASE WHEN message_id IS NULL THEN line_seq
-               ELSE min(line_seq) OVER (PARTITION BY path, message_id) END AS first_line_seq
+-- 重ねて持つ (前の record は書きかけの値)。同じ turn の再掲である iterations は足さない。
+CREATE VIEW lake_port_token_usage AS
+SELECT path, transcript_kind, line_seq, session_id, ts, ts_epoch, cwd, attribution_skill,
+       json_extract_string(message_doc, '$.id') AS message_id,
+       -- client が書く assistant record (REPL の中の tool 呼出しの記録・API error の通知)。model の応答ではない
+       coalesce(json_extract_string(message_doc, '$.model'), '') = '<synthetic>' AS is_synthetic,
+       coalesce(lake_json_int(message_doc, '$.usage.input_tokens'), 0) AS input_tokens,
+       coalesce(lake_json_int(message_doc, '$.usage.output_tokens'), 0) AS output_tokens,
+       coalesce(lake_json_int(message_doc, '$.usage.cache_creation_input_tokens'), 0) AS cache_creation_input_tokens,
+       coalesce(lake_json_int(message_doc, '$.usage.cache_read_input_tokens'), 0) AS cache_read_input_tokens
+FROM lake_record
+WHERE contains(raw_line, '"usage"') AND record_type = 'assistant' AND json_type(message_doc, '$.usage') = 'OBJECT';
+
+-- user と assistant の record。prompt_source と origin_kind の NULL は key が無いことを表す。
+CREATE VIEW lake_port_message AS
+SELECT path, transcript_kind, lake_project_dir(path) AS project_dir, line_seq, record_uuid, session_id, ts, ts_epoch, cwd,
+       git_branch, cli_version, record_type AS role,
+       CASE json_type(message_content)
+           WHEN 'VARCHAR' THEN [json_extract_string(message_content, '$')]
+           WHEN 'ARRAY' THEN list_filter(block_texts, lambda item: item IS NOT NULL)
+           ELSE []::VARCHAR[]
+       END AS text_blocks,
+       coalesce(json_type(message_content) = 'ARRAY'
+                AND list_contains(block_types, 'tool_result'), false) AS has_tool_result,
+       prompt_source, is_meta, is_sidechain, is_compact_summary, origin_is_object, origin_kind
 FROM (
-    SELECT path, transcript_kind, line_seq, session_id, ts, ts_epoch, cwd, attribution_skill,
-           json_extract_string(message_doc, '$.id') AS message_id,
-           -- client が書く assistant record (REPL の中の tool 呼出しの記録・API error の通知)。model の応答ではない
-           coalesce(json_extract_string(message_doc, '$.model'), '') = '<synthetic>' AS is_synthetic,
-           coalesce(lake_json_int(message_doc, '$.usage.input_tokens'), 0) AS input_tokens,
-           coalesce(lake_json_int(message_doc, '$.usage.output_tokens'), 0) AS output_tokens,
-           coalesce(lake_json_int(message_doc, '$.usage.cache_creation_input_tokens'), 0) AS cache_creation_input_tokens,
-           coalesce(lake_json_int(message_doc, '$.usage.cache_read_input_tokens'), 0) AS cache_read_input_tokens
-    FROM lake_record
-    WHERE contains(raw_line, '"usage"') AND record_type = 'assistant' AND json_type(message_doc, '$.usage') = 'OBJECT'
+    SELECT *,
+           list_transform(blocks, lambda item: json_extract_string(item, '$.type')) AS block_types,
+           list_transform(blocks, lambda item:
+               CASE WHEN json_extract_string(item, '$.type') = 'text' AND json_type(item, '$.text') = 'VARCHAR'
+                    THEN json_extract_string(item, '$.text') END) AS block_texts
+    FROM (
+        SELECT *, CASE WHEN json_type(message_content) = 'ARRAY'
+                       THEN json_transform(message_content, '["JSON"]') END AS blocks
+        FROM lake_record
+        WHERE record_type IN ('user', 'assistant')
+    )
+);
+
+-- AskUserQuestion の結果の record から、問いごとに人の答えを開く。答えは問いの文を key にした object に載り、
+-- key は問いの順に並ぶ (JSON を MAP に写しても key の順は保たれる)。question_no はその key の並びの 1 始まりの順。
+-- 答えが文字列でない問いは行にしない。
+CREATE VIEW lake_question_answer AS
+SELECT path, transcript_kind, line_seq, record_uuid, ts, question_no, question, answer ->> '$' AS answer
+FROM (
+    SELECT path, transcript_kind, line_seq, record_uuid, ts,
+           unnest(map_keys(answers)) AS question, unnest(map_values(answers)) AS answer,
+           generate_subscripts(map_keys(answers), 1) AS question_no
+    FROM (
+        SELECT *, CAST(structured_result -> '$.answers' AS MAP(VARCHAR, JSON)) AS answers
+        FROM lake_record
+        WHERE contains(raw_line, '"answers"') AND record_type = 'user'
+          AND json_type(structured_result, '$.answers') = 'OBJECT'
+    )
 )
-QUALIFY message_id IS NULL
-     OR row_number() OVER (PARTITION BY path, message_id ORDER BY output_tokens DESC, line_seq DESC) = 1;
+WHERE json_type(answer) = 'VARCHAR';
 
-CREATE VIEW lake_assistant_usage AS
-SELECT * FROM lake_file_usage
-QUALIFY message_id IS NULL
-     OR row_number() OVER (PARTITION BY message_id ORDER BY output_tokens DESC, path DESC, line_seq DESC) = 1;
-
--- slash 呼出しの判定の 1 本: 行頭で一致する・wrapper でない・先頭に slash がある。
--- 引数の無い呼出しには引数の tag が付かないので、引数の tag は条件にしない。
-CREATE MACRO lake_is_slash_expansion(body) AS
-    regexp_matches(coalesce(body, ''), '^\s*<command-(name|message)>');
+-- ここから下は Claude Code に固有の view。
 CREATE MACRO lake_is_wrapper(body) AS contains(coalesce(body, ''), '<transcript-data>');
 CREATE MACRO lake_slash_command(body) AS
     CASE WHEN lake_is_slash_expansion(body) AND NOT lake_is_wrapper(body)
@@ -455,9 +314,9 @@ CREATE MACRO lake_bare_skill(name) AS trim(regexp_extract(name, '[^:]*$'));
 -- 全期間を読むので、名前を含む行に絞ってから解釈する (全行を解釈すると memory の上限を超える)。
 -- 2 つの経路を UNION で 1 本にしない。optimizer が共通の行の読み取りを積んで memory の上限を超える。
 CREATE MACRO lake_skill_tool_call(bare) AS TABLE
-SELECT path, line_seq, record_uuid, is_sidechain, ts, ts_epoch, 'skill_tool' AS channel, unit_id AS called_name, skill_args AS args,
-       body_key, lake_bare_skill(unit_id) AS bare_name
-FROM lake_tool_use
+SELECT path, line_seq, record_uuid, is_sidechain, ts, ts_epoch, 'skill_tool' AS channel, unit_id AS called_name,
+       lake_redact_secrets(skill_args) AS args, tool_use_id AS body_key, lake_bare_skill(unit_id) AS bare_name
+FROM lake_port_tool_call
 WHERE contains(raw_line, bare) AND tool = 'Skill' AND lake_bare_skill(unit_id) = bare;
 
 CREATE MACRO lake_skill_slash_call(bare) AS TABLE
@@ -583,55 +442,6 @@ FROM (
 )
 WHERE reason IS NOT NULL;
 
--- user record の手入力 prompt の判定材料。形の解釈だけをここで持ち、発話の分類は問いの側に置く。
--- prompt_source と origin_kind の NULL は key が無いことを表す。
-CREATE VIEW lake_user_prompt AS
-SELECT path, lake_project_dir(path) AS project_dir,
-       transcript_kind, line_seq, record_uuid, session_id, ts, ts_epoch, cwd, git_branch, cli_version,
-       is_meta, is_sidechain, is_compact_summary, prompt_source, origin_is_object, origin_kind,
-       trim(CASE json_type(message_content)
-                WHEN 'VARCHAR' THEN json_extract_string(message_content, '$')
-                WHEN 'ARRAY' THEN array_to_string(list_filter(block_texts, lambda item: item IS NOT NULL), chr(10))
-                ELSE ''
-            END, chr(32) || chr(9) || chr(10) || chr(13)) AS body,
-       CASE json_type(message_content)
-           WHEN 'VARCHAR' THEN [json_extract_string(message_content, '$')]
-           WHEN 'ARRAY' THEN list_filter(block_texts, lambda item: item IS NOT NULL)
-           ELSE []
-       END AS text_blocks,
-       coalesce(json_type(message_content) = 'ARRAY'
-                AND list_contains(block_types, 'tool_result'), false) AS has_tool_result
-FROM (
-    SELECT *,
-           list_transform(blocks, lambda item: json_extract_string(item, '$.type')) AS block_types,
-           list_transform(blocks, lambda item:
-               CASE WHEN json_extract_string(item, '$.type') = 'text' AND json_type(item, '$.text') = 'VARCHAR'
-                    THEN json_extract_string(item, '$.text') END) AS block_texts
-    FROM (
-        SELECT *, CASE WHEN json_type(message_content) = 'ARRAY'
-                       THEN json_transform(message_content, '["JSON"]') END AS blocks
-        FROM lake_record
-        WHERE record_type = 'user'
-    )
-);
-
--- AskUserQuestion の結果の record から、問いごとに人の答えを開く。答えは問いの文を key にした object に載り、
--- key は問いの順に並ぶ (JSON を MAP に写しても key の順は保たれる)。question_no はその key の並びの 1 始まりの順。
--- 答えが文字列でない問いは行にしない。
-CREATE VIEW lake_question_answer AS
-SELECT path, transcript_kind, line_seq, record_uuid, ts, question_no, question, answer ->> '$' AS answer
-FROM (
-    SELECT path, transcript_kind, line_seq, record_uuid, ts,
-           unnest(map_keys(answers)) AS question, unnest(map_values(answers)) AS answer,
-           generate_subscripts(map_keys(answers), 1) AS question_no
-    FROM (
-        SELECT *, CAST(structured_result -> '$.answers' AS MAP(VARCHAR, JSON)) AS answers
-        FROM lake_record
-        WHERE contains(raw_line, '"answers"') AND record_type = 'user'
-          AND json_type(structured_result, '$.answers') = 'OBJECT'
-    )
-)
-WHERE json_type(answer) = 'VARCHAR';
 
 -- attachment の正規化。どの field に何が載るかは形式の事実なのでここで持つ。
 -- contains は record の解釈の前に行を絞る前置きで、外すと巨大な行の chunk で memory の上限を超える。
@@ -739,7 +549,7 @@ WHERE contains(raw_line, '"compact_boundary"') AND record_type = 'system' AND su
 -- 主 transcript の起動の結果が持つ run の id が dir 名と一致することで起動元に結び付く。
 CREATE VIEW lake_workflow_run AS
 SELECT path, line_seq, tool_use_id, json_extract_string(structured_result, '$.runId') AS workflow_run_id
-FROM lake_tool_result
+FROM lake_port_tool_result
 WHERE json_type(structured_result, '$.runId') = 'VARCHAR'
   AND json_extract_string(structured_result, '$.runId') <> '' AND tool_use_id <> '';
 
@@ -851,112 +661,3 @@ FROM (
     FROM (SELECT *, later_requests > 0 OR synthetic_blocks > 0 OR unknown_blocks > 0 OR other_tool_uses > 0 AS stopped
           FROM summary)
 );
-
--- 決定的ルールの器。mart の unit 1 行を受け取り、候補・導出過程・未判定の条件までを出す純関数で、
--- bucket を確定しない。条件の入力が NULL なら満たしていないと読む (判定できない unit を発火させない)。
-CREATE MACRO lake_rule_evaluation(rule_id, bucket_candidate, checks, rule_inputs, open_predicates) AS
-    {'rule_id': rule_id, 'bucket_candidate': bucket_candidate,
-     'failed': list_filter(checks, lambda c: NOT coalesce(c.passed, false)),
-     'rule_inputs': rule_inputs, 'open_predicates': open_predicates};
-
--- 1 unit の評価をまとめる。発火も near miss も無い unit は NULL を返す。
--- near_misses は「あと 1 条件」だけで、落ちた条件が母集団を絞る条件なら載せない (載せると母集団の写しになる)。
-CREATE MACRO lake_rule_verdict(unit, evaluations) AS
-    (WITH applied AS (SELECT list_filter(evaluations, lambda e: e IS NOT NULL) AS items),
-          split AS (SELECT items,
-                           list_filter(items, lambda e: len(e.failed) = 0) AS fired,
-                           list_filter(items, lambda e: len(e.failed) = 1 AND e.failed[1].report_near_miss) AS near
-                    FROM applied)
-     SELECT CASE WHEN len(fired) + len(near) > 0 THEN
-         {'unit': unit,
-          'bucket_candidate': fired[1].bucket_candidate,
-          'rule_fired': list_transform(fired, lambda e: e.rule_id),
-          -- json_merge_patch は null の key を消すので、入力名を凍結できない
-          'rule_inputs': to_json(list_reduce(list_transform(items, lambda e: CAST(e.rule_inputs AS MAP(VARCHAR, JSON))),
-                                             lambda merged, next: map_concat(merged, next))),
-          'open_predicates': flatten(list_transform(fired, lambda e: e.open_predicates)),
-          'near_misses': list_transform(near, lambda e: {'rule_id': e.rule_id,
-                                                         'failed_condition': e.failed[1].name,
-                                                         'inputs': e.rule_inputs})}
-     END FROM split);
-
--- permissions の rule。入力は mart の entry の表の名前。
--- 意味の判断を allowlist にしない: 「副作用を起こせるか」を危険なコマンドの一覧として rule へ落とさない。
--- 古くなった一覧は新しい tool と改名を取りこぼすので、open_predicates に留める。
-CREATE MACRO lake_rule_permissions(units, high_deny_min_match, high_deny_min_ratio) AS TABLE
-SELECT unnest(verdict)
-FROM (
-    SELECT lake_rule_verdict(unit, [
-        CASE WHEN category IN ('allow', 'ask') THEN lake_rule_evaluation(
-            'revoke_candidate', 'revoke-pending',
-            [{'name': 'relative_judgment_available', 'passed': sufficient, 'report_near_miss': true},
-             {'name': 'zero_match', 'passed': match_count = 0, 'report_near_miss': false},
-             {'name': 'matcher_exact', 'passed': matcher_confidence = 'exact', 'report_near_miss': true},
-             {'name': 'no_sandbox_pair', 'passed': NOT sandbox_pair, 'report_near_miss': true}],
-            to_json({'match_count': match_count, 'matcher_confidence': matcher_confidence,
-                     'unmatchable_reason': unmatchable_reason, 'unobserved_input_count': unobserved_input_count,
-                     'category': category, 'total_events': total_events, 'sandbox_pair': sandbox_pair}),
-            ['side_effect_capability', 'exposure_opportunity', 'alias_still_in_use', 'invocation_form_pair'])
-        END,
-        lake_rule_evaluation(
-            'compound_line_deny_miscount', 'refine-pending',
-            [{'name': 'high_deny_share',
-              'passed': match_count >= high_deny_min_match AND hard_deny_share >= high_deny_min_ratio,
-              'report_near_miss': false},
-             {'name': 'compound_line_deny_present', 'passed': compound_command_deny_count > 0, 'report_near_miss': true}],
-            to_json({'hard_deny_count': hard_deny_count, 'hard_deny_share': round(hard_deny_share, 2),
-                     'compound_command_deny_count': compound_command_deny_count}),
-            ['deny_attributable_to_entry'])]) AS verdict
-    FROM (SELECT *, CASE WHEN match_count > 0 THEN hard_deny_count / match_count ELSE 0.0 END AS hard_deny_share
-          FROM query_table(units))
-)
-WHERE verdict IS NOT NULL;
-
--- invocations の rule。入力は mart の unit の表の名前 (unit_kind は skill / mcp_server / plugin)。
--- 意味の判断を allowlist にしない: 「思想系の skill か」を skill 名の一覧として rule へ落とさない。
--- 一覧に固定すると新設の skill を取りこぼすので、open_predicates に留める。
--- plugin の外しかたは配下を巻き込むので、no_sibling_usage は plugin にだけ足す。
-CREATE MACRO lake_rule_invocations(units) AS TABLE
-SELECT unnest(verdict)
-FROM (
-    SELECT lake_rule_verdict(unit, [lake_rule_evaluation(
-        'unused_' || unit_kind,
-        CASE unit_kind WHEN 'skill' THEN 'delete-candidate-pending'
-                       WHEN 'mcp_server' THEN 'disconnect-candidate-pending'
-                       WHEN 'plugin' THEN 'uninstall-candidate-pending' END,
-        list_concat(
-            [{'name': 'relative_judgment_available', 'passed': sufficient, 'report_near_miss': true},
-             {'name': 'zero_invocation', 'passed': "count" = 0, 'report_near_miss': false},
-             {'name': 'presented_at_least_once', 'passed': sessions_presented > 0, 'report_near_miss': true},
-             {'name': 'denominator_source_config', 'passed': denominator_source = 'config', 'report_near_miss': true}],
-            CASE WHEN unit_kind = 'plugin'
-                 THEN [{'name': 'no_sibling_usage', 'passed': sibling_invocations = 0, 'report_near_miss': true}]
-                 ELSE [] END),
-        CASE WHEN unit_kind = 'plugin'
-             THEN to_json({'count': "count", 'denominator_source': denominator_source,
-                           'total_invocations': total_invocations, 'sessions_presented': sessions_presented,
-                           'sibling_invocations': sibling_invocations})
-             ELSE to_json({'count': "count", 'denominator_source': denominator_source,
-                           'total_invocations': total_invocations, 'sessions_presented': sessions_presented})
-        END,
-        list_concat(['rename_or_removal_in_window', 'denominator_completeness'],
-                    CASE WHEN unit_kind = 'plugin' THEN []::VARCHAR[] ELSE ['removable_independently'] END))]) AS verdict
-    FROM query_table(units)
-)
-WHERE verdict IS NOT NULL;
-
--- engineering-values の rule。入力は定型の正規形の表の名前で、全 repo を対象にした slice だけを評価する。
--- 意味の判断を allowlist にしない: 「起動文か」を文面のパターンの一覧として rule へ落とさない。
--- 定型の判定は正規化した後のバイト一致だけで、規範として読めるかは open_predicates に留める。
-CREATE MACRO lake_rule_cross_repo(forms, repo_scope, min_repo_count) AS TABLE
-SELECT unnest(verdict)
-FROM (
-    SELECT lake_rule_verdict(unit, [lake_rule_evaluation(
-        'cross_repo_recurrence', 'cross-repo-norm-candidate',
-        [{'name': 'multi_repo', 'passed': repo_count >= min_repo_count, 'report_near_miss': true}],
-        to_json({'repo_count': repo_count, 'repos': repos, 'occurrences': occurrences}),
-        ['norm_readable', 'paste_boundary', 'container_classification'])]) AS verdict
-    FROM query_table(forms)
-    WHERE repo_scope = 'all'
-)
-WHERE verdict IS NOT NULL;

@@ -3,8 +3,10 @@
 transcript の観測を呼ぶ手順を書くときの約束。呼び出し元が持つのは次の 3 つだけで、内部の変更はこの 3 つに波及しない。
 
 - **名前**: named query の名前
-- **引数**: 観測窓 (`--since` / `--until`)・問いが定める条件・出力 dir の名前 (`--consumer`)
+- **引数**: 入力元 (`--source`、既定は `claude`)・探索の起点 (`--lake`)・観測窓 (`--since` / `--until`)・問いが定める条件・出力 dir の名前 (`--consumer`)
 - **返り値**: 成果物の path・行数・`degradation`・`absent_optional_paths`・問いが持つときの `absent_counted_paths` と `meta`、止まったときの `stopped`・`next_action`・`missing_paths`・`error_type`・`cause` と `cause` が添える `transcripts`・`unreadable_dirs`・返答を取り出せなかった transcript の `path`。ad-hoc の問いは止まらずに `missing_paths` か `snapshot_not_checked` を返す
+
+Codex を読むときは入力元に `codex` を指定する。使える問いは `human-words`・`scan-prompts`・`select-prompt-candidates` と ad-hoc。ほかは `unknown_query` で止まる。利用者の発話として記録された自動の依頼も入りうる。`human-words` は発話だけを返す。
 
 手順からは Skill tool で `swat-skills:transcript-query` を invoke し、named query の名前と引数を渡す。invoke が返す本文の起動の形に従って問いを実行し、返り値は本文の「返り値の読み方」に従って読む。
 

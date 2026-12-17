@@ -1,12 +1,12 @@
 # 規約の置き場の節
 
-対象 repo の `docs/agents/domain.md` に置く「規約の置き場」節の正本。`review-stage` の原則の観点は、**既定の対象** (project memory・`.claude/rules/`・project memory が `@` で取り込む file・それらが判断の正本として指す文書) を規約として読む。repo がコードの書き方の規約を既定の対象の外の file に書いているとき、この節でその file を宣言すると、原則の観点はその file も project memory と同じ格の規約として読む。project memory は SKILL.md のスコープ表の定義に従う。
+対象 repo の `docs/agents/domain.md` に置く「規約の置き場」節の正本。`review-stage` の原則の観点は、**既定の対象** (project memory・`.claude/rules/`・project memory が `@` で取り込む file・repo root の `REVIEW.md` (`origin` の既定ブランチの版)・それらが判断の正本として指す文書) を規約として読む。repo がコードの書き方の規約を既定の対象の外の file に書いているとき、この節でその file を宣言すると、原則の観点はその file も project memory と同じ格の規約として読む。project memory は SKILL.md のスコープ表の定義に従う。
 
 ## 候補の探し方
 
 repo root から次の file を探し、既定の対象から届いていないものを候補にする。
 
-- `CODING_STANDARDS.md`・`STYLEGUIDE.md`・`REVIEW.md` (`docs/` 配下を含む)
+- `CODING_STANDARDS.md`・`STYLEGUIDE.md`・`REVIEW.md` (`docs/` 配下を含む。repo root の `REVIEW.md` は既定の対象なので候補にしない)
 - `.github/copilot-instructions.md`・`.github/instructions/*.instructions.md`
 - project memory が `CLAUDE.md` / `.claude/CLAUDE.md` のときの `AGENTS.md`
 - `CONTRIBUTING.md` (`.github/`・`docs/` 配下を含む) のうち、コードの書き方かレビューの観点を扱う見出しを持つもの。開発フローだけの `CONTRIBUTING.md` (setup の手順 5 が作る file もこれに当たる) は候補にしない
@@ -32,9 +32,10 @@ repo root から次の file を探し、既定の対象から届いていない�
 
 ## 突き合わせ (節が既にあるとき)
 
-repo が書いた行は、承認された変更提案の分だけ書き換える。変更提案にするのは次の 2 つ。
+repo が書いた行は、承認された変更提案の分だけ書き換える。変更提案にするのは次の 3 つ。
 
 - 節の見出し・表の列 (`file` / `当たる path`)・本文の照合規則の文が雛形と違う: 雛形の形へ揃える提案を、現状 / 提案 / なぜ違うか の 3 点で示す。形が違うと `review-stage` が宣言を読めず、照合規則の文が無いと当たる行を決められない
 - 行の `file` が repo に無い: その行を外すか、移った先の path へ直すかを提案する。無い file の行は、レビューのたびに注記として残り続ける
+- 表に repo root の `REVIEW.md` の行がある: 既定の対象と重なるので、その行を外す提案を、現状 / 提案 / なぜ違うか の 3 点で示す
 
 表に無い候補が「候補の探し方」で見つかったら、行を足すかを尋ねる。これは質問であって変更提案ではない。

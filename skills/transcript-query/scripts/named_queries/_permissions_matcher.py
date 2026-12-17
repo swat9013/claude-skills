@@ -297,7 +297,7 @@ def param_rule_name(category: str, tool: str, match_kind: str, pattern: str) -> 
     `Bash(run_in_background:*)` は同形で、実設定の 60 件超が前者。本関数が返すのは
     「param 名でありうる文字列」までで、実際に param rule かどうかは呼び出し側が
     **観測された input param 名**と突き合わせて決める。**tool ごとの param 名
-    一覧を持たない** — 陳腐化する一覧は無いより悪い (views.sql の rule の注記)。
+    一覧を持たない** — 陳腐化する一覧は無いより悪い (sql/common.sql の rule の注記)。
 
     category で先に絞るのは公式 doc
     (`code.claude.com/docs/en/permissions` の「Match by input parameter」節) の

@@ -1,16 +1,28 @@
 ---
 name: transcript-query
 user-invocable: true
-description: Claude Code の transcript を読み取り専用で問い、出力先の path と件数と劣化の meta を返す観測の呼び出し口。Use when「観測窓の中の利用を named query で集計する」「過去の session で skill や tool がどれだけ使われたかを一度きり調べる」.
+description: Claude Code と Codex の transcript を読み取り専用で問い、出力先の path と件数と劣化の meta を返す観測の呼び出し口。Use when「観測窓の中の利用を named query で集計する」「過去の session で skill や tool がどれだけ使われたかを一度きり調べる」.
 ---
 
 # transcript-query
 
-`~/.claude/projects/` の transcript 全体 (lake) を DuckDB で直接読み、成果物 (`contract` と `rows` を持つ JSON) を `/tmp/<consumer>/` に書いて、path と件数 meta だけを返す。本体は読む段階で path から Read する。この skill を呼ぶ手順を書くときは `${CLAUDE_SKILL_DIR}/references/caller-contract.md` を読む。
+選んだ入力元の transcript 全体 (lake) を DuckDB で直接読み、成果物 (`contract` と `rows` を持つ JSON) を `/tmp/<consumer>/` に書いて、path と件数 meta だけを返す。本体は読む段階で path から Read する。この skill を呼ぶ手順を書くときは `${CLAUDE_SKILL_DIR}/references/caller-contract.md` を読む。
 
 `uv` が前提で、初回の起動で `uv` が `duckdb` (約 49 MB) を取得する。network が要る。`uv` が無いか取得に失敗したら、その理由をそのまま呼び出し元へ返して止まる。
 
 stdout は 1 個の JSON で、exit 0 は答えた、exit 1 は止まった。`stopped` の JSON が無いまま非 0 で終わったら起動自体の失敗で、答えは無い。stderr をそのまま呼び出し元へ返す。観測窓は ISO 8601 で渡し、offset を省くと UTC として読む。
+
+## 入力元
+
+既定は `claude` (Claude Code の `~/.claude/projects/`)。`--source codex` を `named` または `ad-hoc` の**前**に置くと、`$CODEX_HOME/sessions/` (既定 `~/.codex/sessions/`) 以下の `rollout-*.jsonl` を読む。`--lake <dir>` も同じ位置に置くと、選んだ入力元の探索の起点をその dir に替える。
+
+```bash
+${CLAUDE_SKILL_DIR}/scripts/transcript_query.py --source codex named human-words --param session_id=<id> --consumer <出力 dir 名>
+```
+
+Codex で使える named query は `human-words`・`scan-prompts`・`select-prompt-candidates`。ほかは `unknown_query` で止まる。main の利用者の発話を採り、入力の写しや既知の注入文を除く。同じ発話の二重の記録か決めきれないときは多く数え、自動で送った依頼とも区別できない。`human-words` は発話だけを返し、`ref` は session id と file 内の行番号を `:` でつないだ値。
+
+Codex の ad-hoc では、`sql/claude.sql` の view は定義されない。subagent は独自の session id を持つ。使用量の列は、入力 token がキャッシュ読取を含まず、出力 token が推論の token を含まない。キャッシュ作成の列は、Codex の記録から読まない (未対応) ので常に 0 で、キャッシュ作成が無かった証拠にならない。
 
 ## named query
 
@@ -44,14 +56,14 @@ ${CLAUDE_SKILL_DIR}/scripts/transcript_query.py named <名前> [--since <ISO 860
 ${CLAUDE_SKILL_DIR}/scripts/transcript_query.py ad-hoc --limit <行数の上限> --consumer <出力 dir 名> --sql '<SELECT 文>' [--since <ISO 8601>] [--until <ISO 8601>]
 ```
 
-- SQL を書く前に `${CLAUDE_SKILL_DIR}/views.sql` を Read し、`lake_` で始まる view から選ぶ。view に無い事実だけ、`lake_line` の `line` の生の JSON へ書く
+- SQL を書く前に `${CLAUDE_SKILL_DIR}/sql/common.sql` と、選んだ入力元の `${CLAUDE_SKILL_DIR}/sql/<入力元>.sql` を Read し、`lake_` で始まる view から選ぶ。view に無い事実だけ、`lake_line` の `line` の生の JSON へ書く
 - 問いは 1 本の SELECT に限る。結果は出力先に書かれるので、書き出しの文は要らない。lake の外は読めない
 - SQL の文字列 literal の `'` は shell の単一引用符を閉じるので、`--sql` の値は `'\''` で書くか、heredoc で変数に入れて渡す
-- 母集団は main と subagent の全部で、`transcript_kind` 列で絞れる。列を持たない view は `lake_file` を `path` で join して絞る。subagent の record は親の session id を持つので、session を数える問いは `transcript_kind = 'main'` で絞る
+- 母集団は main と subagent の全部で、`transcript_kind` 列で絞れる。列を持たない view は `lake_file` を `path` で join して絞る。Claude Code の subagent の record は親の session id を持つので、session を数える問いは `transcript_kind = 'main'` で絞る
 - repo で絞る問いは `lake_cwd_repo` (`cwd`・`repo`・`unresolved_cause`) を join する
 - `truncated` が true なら、結果は `--limit` で打ち切られている
 - `--since` / `--until` は形式の照合の窓で、問いの絞り込みは SQL に書く。期間を絞る問いには同じ期間を渡す — 渡さないと全期間で照合し、変化の前の record で通る
-- ad-hoc の問いは形式の食い違いで止まらず、返り値の `missing_paths` に出す。空でなければ view の結果は黙って 0 件や NULL になっているので、`lake_line` の `line` を少数行 SELECT して今の形を見て、その問いの SQL だけを書き換える。`views.sql` と `schema-snapshot.json` はこの skill の配布物なので手元で直さない
+- ad-hoc の問いは形式の食い違いで止まらず、返り値の `missing_paths` に出す。空でなければ view の結果は黙って 0 件や NULL になっているので、`lake_line` の `line` を少数行 SELECT して今の形を見て、その問いの SQL だけを書き換える。`sql/` と `schemas/` はこの skill の配布物なので手元で直さない
 - 同じ問いが繰り返し要るとわかったら、手順に埋めずに named query の追加を plugin の保守者へ提案する。ad-hoc の問いは `contract` を持たないので、読み方が手順ごとに割れる
 
 ## 返り値の読み方

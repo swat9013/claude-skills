@@ -74,7 +74,7 @@ args はどれも省略でき、順序は問わない。空白で区切るので
 
 進行役の報告の形は [references/runner.md](references/runner.md)「進行役の報告」が持つ。以降の手順が進行役の報告の `dir`・`diff`・`commit_messages`・`spec`・`claim_sources` と呼ぶのは、`paths:` 行の同じ名前の path。
 
-呼び出し元は、`観点:` 行の観点のうち、欠陥探しと、`prompts:` 行に path がある観点の担い手を起動する。`prompts:` 行に path が無い観点は起動しない。
+呼び出し元は、`観点:` 行の観点のうち、欠陥探しと、`prompts:` 行に path がある観点の担い手を起動する。`prompts:` 行に path が無い観点は起動しない。`prompts:` 行の `defect` は別の提供元のレビューに渡す依頼の file で、なし でも欠陥探しは起動する (担い手は `code-review` の subagent になる)。
 
 `増分なし:` の巡 (`観点:` 行が なし) は担い手を起動せず、手順 3 の前巡 Act on の判定 (全件 `未解消`) だけを行って手順 5 へ進む。
 
@@ -94,9 +94,11 @@ Skill tool で Claude Code 組み込みの `code-review` skill (prefix なし。
 
 args は **effort `high` を先頭に置き**、続けて commit range を渡す (先頭以外の effort は読まれない)。range は `reviewed:` 行の SHA で渡す (branch 名や単一 commit を渡すと、それ自体の差分と解釈される)。`code-review` の findings は、手順 3 以降の欄へ次のように読み替える。指摘の要約は Finding、それが起きる道筋は impact scenario、指す箇所は Location に写す。指摘が引いた差分の行 (無ければ Location の hunk の該当行) は Evidence、修正案 (無ければ省く) は Suggestion に写す。
 
+`code-review` は対象 repo の `REVIEW.md` を自分で読むので、`REVIEW.md` も依頼の file も渡さない。
+
 subagent が `code-review` を invoke できなかったと返したときと、報告を返さずに止まったとき (見分け方は冒頭で Read した `wait-for-report.md` に従う) は、[references/launch-failures.md](references/launch-failures.md) の「欠陥探しを実行できない」に従う。
 
-**別の提供元のレビュー**: 担い手を起動する前に [references/coding-agents.md](references/coding-agents.md) を Read し、そこに並ぶ adapter を上から順に「使えるかの確かめ」に当てる。通る adapter が無い巡と、通った adapter の「範囲を渡せる条件」に当たらない巡は起動しない。起動する巡は、ほかの担い手の起動と同じ message で、その adapter の「base に対する差分のレビュー」を背景で起動する (終わりを待たずに次へ進む形。Bash なら `run_in_background`)。subagent ではないので、冒頭の上限には数えない。背景の出力は読まず、最後の message を返した file だけを読み、adapter の「出力の読み替え」で手順 3 以降の欄へ写す。区分と反証は他の指摘と同じに当てる。`## 欠陥探し` の注記には `欠陥探しの担い手: <adapter の名前>` を書く。
+**別の提供元のレビュー**: 担い手を起動する前に [references/coding-agents.md](references/coding-agents.md) を Read し、そこに並ぶ adapter を上から順に「使えるかの確かめ」に当てる。次の巡は起動しない: 通る adapter が無い巡・通った adapter の「範囲を渡せる条件」に当たらない巡・`prompts:` 行の `defect` が なし の巡。起動する巡は、ほかの担い手の起動と同じ message で、その adapter の「base に対する差分のレビュー」に `defect` の file を渡して背景で起動する (終わりを待たずに次へ進む形。Bash なら `run_in_background`)。subagent ではないので、冒頭の上限には数えない。背景の出力は読まず、最後の message を返した file だけを読み、adapter の「出力の読み替え」で手順 3 以降の欄へ写す。区分と反証は他の指摘と同じに当てる。`## 欠陥探し` の注記には `欠陥探しの担い手: <adapter の名前>` を書く。
 
 別の提供元のレビューを起動しなかった巡と失敗した巡 (exit 非 0・最後の message の file が無い・出力の形を読めない・時間切れ) の扱いは、[references/launch-failures.md](references/launch-failures.md) の「別の提供元のレビューを実行できない」が持つ。
 
@@ -112,7 +114,7 @@ prompt は進行役の報告の `prompts:` 行の `principle` / `spec` / `design
 
 攻撃役は `Agent` tool で `subagent_type: swat-skills:adversarial-verifier` を指名し、`name` を付けず、`model` / `effort` を渡さずに起動する。
 
-prompt は進行役の報告の `prompts:` 行の `adversarial` の file の path だけにする。その file が渡すのは差分と主張の出どころ (と、あれば重要領域の指定) だけで、作者の意図・作業の経緯・起動する側が持つ差分の要約は足さない。
+prompt は進行役の報告の `prompts:` 行の `adversarial` の file の path だけにする。その file が渡すのは差分と主張の出どころ (と、あれば重要領域の指定と、レビュー指示の file の path) だけで、作者の意図・作業の経緯・起動する側が持つ差分の要約は足さない。
 
 攻撃役の報告は、手順 3 以降の欄へ次のように読み替える。Claim (と出どころ) は Finding に写す。Oracle と Attack は impact scenario に `オラクル: <Oracle> / 攻撃: <Attack>` の形で併記する。Location・Evidence・Suggestion は同名の欄へそのまま写す。
 
@@ -143,7 +145,7 @@ ${CLAUDE_SKILL_DIR}/scripts/render-output.py halted --stage <進行役の報告�
 | 区分 | 当てる指摘 |
 |---|---|
 | Act on | 3 基準をすべて満たし、Consider に当たらない。直す |
-| Consider | 成り立つが、直すかを決めるのに人の判断か人手が要る: 目的・価値観・構造の方針そのものを変える / 戻しにくく既存の規範からは選べないトレードオフがある / 人しか持たない入力が要る / 直すのに人の権限か手作業が要る、のどれか。ただし、原則 leaf `${CLAUDE_SKILL_DIR}/../principle-index/references/leaves/principle-ai-delegation-boundary.md` を Read し、同 leaf が取り消せるとして境界の内側に入れる判断に当たる指摘は、Consider にせず Act on か Noted へ分ける。設計の選好が絡んでも、既存の規範から決まる指摘は Act on か Noted へ分ける。既存の規範は、規約 (`CLAUDE.md`・rules と、原則の prompt の `<declared-rules>` に並んだ file)・進行役の報告の `design-doc:` 行の設計 doc・決定記録・原則 |
+| Consider | 成り立つが、直すかを決めるのに人の判断か人手が要る: 目的・価値観・構造の方針そのものを変える / 戻しにくく既存の規範からは選べないトレードオフがある / 人しか持たない入力が要る / 直すのに人の権限か手作業が要る、のどれか。ただし、原則 leaf `${CLAUDE_SKILL_DIR}/../principle-index/references/leaves/principle-ai-delegation-boundary.md` を Read し、同 leaf が取り消せるとして境界の内側に入れる判断に当たる指摘は、Consider にせず Act on か Noted へ分ける。設計の選好が絡んでも、既存の規範から決まる指摘は Act on か Noted へ分ける。既存の規範は、規約 (`CLAUDE.md`・rules と、原則の prompt の `<declared-rules>` に並んだ file と `<review-instructions>` の `REVIEW.md`)・進行役の報告の `design-doc:` 行の設計 doc・決定記録・原則 |
 | Noted | 成り立つが軽微で、記録だけ残せば足りる。差分の前から在る問題 (基準 2 を満たさない指摘は、どの観点のものも) は `[既存]` を頭に付けて置く。上限を超えた症状は `[上限超過]`、人が承認した文面を指す症状は `[承認済みの文面]` を頭に付けて置く |
 | 落とし候補 | 誤検知・意図的な設計と考える。手順 4 の反証へ回す |
 
