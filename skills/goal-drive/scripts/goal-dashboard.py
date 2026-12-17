@@ -21,7 +21,7 @@ process (goal を進めるセッション) が無くなるまで動く。無く�
   transcript が読めなくても返す
 - 記録は goal-record.py を module として読む。issue と、issue を閉じる CL の状態は記録に持たず、tracker から引く
   (gh と glab。記録の tracker が other なら、引けないと返す)
-- 読めない記録 (版が違う・記録でない database file) は、読めないと返す
+- 読めない記録 (版が違う・logbook として読めない file) は、読めないと返す
 - 対応待ち (答えの無い判断待ち・応える行の無い人に宛てた依頼・用の済んでいない人に宛てた知らせ・人の合意と受け入れと merge と対話の待ち) を 1 つの領域に、goal ごとの群に分けて出す。
   判断待ちと依頼と知らせの見出しには、問いの番号か行の id (goal を進めるセッションが人に言う名前) を出す。
   終わった goal (受け入れ済み・取り下げ) の対応待ちは、記録に行が残っていても出さず、数えない。
@@ -41,7 +41,7 @@ process (goal を進めるセッション) が無くなるまで動く。無く�
   知らせは、書いたセッションが受けた依頼に応える行が付いたら出さない
 - 記録に書くのは、人が画面で送った判断待ちへの答えと、人が画面で操作した依頼への acknowledgement と応える行と、人が確かめた知らせへの acknowledgement と、Command Message と、
   人が session の欄で送った direct message (入力した文を逐語で。終わった goal には書かない) だけ (goal-record.py の dashboard の書き込み先)。「推奨で答える」と
-  「全部を推奨で答える」は、記録にある推奨 (選択肢の label。旧形の問いは推奨の文) をそのまま答えの行にする。「まとめて答える」は、入力した文をそのまま、送った時点で
+  「全部を推奨で答える」は、記録にある推奨 (選択肢の label) をそのまま答えの行にする。「まとめて答える」は、入力した文をそのまま、送った時点で
   画面に出ていた答えの無い問いの番号を持つ一括の答えの行にし、答えの無い判断待ちを持つ goal ごとに 1 行書く
 - 答えの無い問いは goal-record.py が組み立てる (問い 1 つへの人の答えも、選択肢を持つ答えの当てはめも無い問い)。答えの当てはめは
   人の答えと分けて「システムの読み」として出す
@@ -197,19 +197,21 @@ def issue_states(tracker: str, refs: list[str]) -> dict[str, dict]:
 
 def load_goals(root: Path) -> tuple[list[dict], list[dict]]:
     """(読めた goal の要約の列, 読めない記録の列)。goal の要約は goal-record.py の summarize に `path` と `id` を足したもの。"""
+    # CLI が無いか版が違えば、記録ごとの「読めない」に化けさせずに止める (RecordError)。dashboard は長く動くので、process ごとの
+    # 1 回の確かめでなく、読み直しのたびに確かめる (起動後に CLI が消えたか替わったかを拾う)
+    record.check_logbook()
     goals, unreadable = [], []
-    for entry in record.list_records(root):
-        path = Path(entry["path"])
-        if "unreadable" in entry:
-            unreadable.append(entry)
-            continue
+    for path in _record_paths(root).values():
         try:
             conn = record.connect(path)
-        except record.RecordError as e:
+        except (record.RecordError, OSError) as e:
             unreadable.append({"path": str(path), "unreadable": str(e)})
             continue
         try:
             goals.append({"path": str(path), "id": str(path.relative_to(root)), **record.summarize(conn)})
+        except (record.RecordError, LookupError) as e:
+            # 1 つの記録を組み立てられなくても、ほかの goal の読み直しを止めない
+            unreadable.append({"path": str(path), "unreadable": f"goal の記録として組み立てられない ({path}: {e!r})"})
         finally:
             conn.close()
     return goals, unreadable
@@ -329,14 +331,16 @@ def _unreadable_view(root: Path, u: dict) -> dict:
     return {"path": rel, "reason": u["unreadable"].replace(str(path), rel)}
 
 
-def _listed(root: Path) -> dict[str, Path]:
-    return {str(Path(e["path"]).relative_to(root)): Path(e["path"]) for e in record.list_records(root)
-            if "unreadable" not in e}
+def _record_paths(root: Path) -> dict[str, Path]:
+    """置き場の一覧に載る記録の file (goal-record.py の list_records と同じ `*/*.db`) を、記録の置き場からの相対 path ごとに。
+
+    読めるかは開くときに確かめる。開くたびに `logbook rows` を 1 回読むので、一覧を作るためには開かない (操作ごとの読みを記録 1 つにつき 1 回にする)。"""
+    return {str(p.relative_to(root)): p for p in sorted(root.glob("*/*.db"))}
 
 
 def _connect_listed(root: Path, goal: str) -> closing:
-    """一覧に載る記録だけを開く (with で閉じる)。"""
-    paths = _listed(root)
+    """一覧に載る記録だけを開く (with で閉じる)。読めない記録は RecordError。"""
+    paths = _record_paths(root)
     if goal not in paths:
         raise record.RecordError(f"goal の記録が一覧に無い: {goal}")
     return closing(record.connect(paths[goal]))
@@ -357,7 +361,7 @@ def write_answer(root: Path, goal: str, qid: str, text: str) -> int:
 
 
 def write_recommendation(root: Path, goal: str, qid: str) -> int:
-    """人が「推奨で答える」を押した問いに、記録にある推奨 (選択肢の label。旧形の問いは推奨の文) を逐語で答えの行として書き、書いた行の番号を返す。"""
+    """人が「推奨で答える」を押した問いに、記録にある推奨 (選択肢の label) を逐語で答えの行として書き、書いた行の番号を返す。"""
     with _connect_listed(root, goal) as conn:
         return record.answer_with_recommendation(conn, qid)
 
@@ -1600,16 +1604,11 @@ function renderNotify() {
 }
 
 function optionList(options) {
-  if (options == null || (Array.isArray(options) && !options.length)) return null;
-  const list = Array.isArray(options) ? options : [options];
-  return h("ol", {}, list.map(function (o) { return h("li", {}, optionBody(o)); }));
+  if (!Array.isArray(options) || !options.length) return null;
+  return h("ol", {}, options.map(function (o) { return h("li", {}, optionBody(o)); }));
 }
-// 選択肢は {label, description}。旧形の問いの選択肢は文字列で、そのまま出す
-function optionBody(o) {
-  if (typeof o === "string") return md(o);
-  if (o && typeof o.label === "string") return [h("strong", {}, o.label), md(String(o.description || ""))];
-  return JSON.stringify(o);
-}
+// 選択肢は {label, description}
+function optionBody(o) { return [h("strong", {}, o.label), md(String(o.description || ""))]; }
 function hasRecommendation(q) { return q.can_recommend === true; }  // 判定は server (goal-record.py) の 1 箇所にある
 let cardSeq = 0;
 
@@ -2647,7 +2646,10 @@ def make_handler(root: Path, token: str, transcripts: TranscriptReader):
             if url.path == "/":
                 self._send(200, page(token), "text/html; charset=utf-8")
             elif url.path == "/state":
-                self._send_json(200, snapshot(root))
+                try:
+                    self._send_json(200, snapshot(root))
+                except record.RecordError as e:
+                    self._send_json(409, {"error": str(e)})
             elif url.path == "/issues":
                 try:
                     self._send_json(200, goal_issues(root, q.get("goal", [""])[0]))

@@ -15,6 +15,8 @@ issue N 件 (1 件以上) の本文と triage コメントを、対象 repo の�
 
 ## 1. issue を読む
 
+読む前に、`${CLAUDE_SKILL_DIR}/../logbook/SKILL.md` を Read し、その手順 1 のとおり `logbook` の CLI を確かめる。止まる条件に当たれば、issue を読まずに止まり、入力の issue ごとに手順 5 の停止の形で返す。停止理由と次の手順には logbook の手順 1 が呼び出し元へ返すとしたもの (要る CLI の契約の版と導入先) を書き、候補一覧は「候補なし」とする。
+
 入力は issue 番号の列 (1 件以上。件数の上限は置かない)。issue 置き場は `${CLAUDE_SKILL_DIR}/../issue-tracker-operations/references/placement.md` を Read して決め、取得コマンドには同書のとおり `-R` で明示する。同書が止まるとしたときは、issue ごとに手順 5 の停止の形で、同書が渡すとしたものを停止理由に書いて返す。
 
 issue ごとに番号・題名・本文・label・全コメントを逐語で読む。取得結果は次のとおり得て読む。先に tracker を、`fetch-result-keys.md` (下の 4 番目の項の path) を Read して同書の決め方で決める。gh / glab なら 1〜3 番目の項に、それ以外なら 4 番目の項に従う。
@@ -130,7 +132,7 @@ refuted: <true / false>
 
 返答は、親が打ち直さずに logbook の行へ写す — 打ち直すと逐語でなくなり、script が読めない形の返答を読める形に直した保存物が反証の結果に混ざる。named query が返す返答は既知の形の秘密を `***` に伏せてあり、行の本文はその伏せ字のうえでの逐語になる。Agent tool の結果から伏せ字を戻すと打ち直しになり、invoke の後も消さない logbook に秘密が残るので、戻さない。写し方は次のとおり。
 
-1. 手順 4 の始めに (候補が 0 件でも)、この invoke 用の logbook を、`mktemp -d` で作業ツリーの外に作ったディレクトリの中に作る (`${CLAUDE_SKILL_DIR}/../logbook/scripts/logbook.py create <logbook> --writer reviewer --writer refuter`)。invoke を終えても消さない — 行を読んだかを後から logbook で確かめられるようにする
+1. 手順 4 の始めに (候補が 0 件でも)、この invoke 用の logbook を、`mktemp -d` で作業ツリーの外に作ったディレクトリの中に作る (`logbook create <logbook> --writer reviewer --writer refuter`)。logbook は host に入れた `logbook` の CLI で読み書きする。invoke を終えても消さない — 行を読んだかを後から logbook で確かめられるようにする
 2. refuter が返るたびに、named query `last-reply` を問う。条件 `agent_id` には返った refuter の agent id を、`--consumer` には `ready-for-agent-review` を渡す。この context で `swat-skills:transcript-query` をまだ invoke していなければ、問う前に Skill tool で invoke する。以降は、その invoke が返した本文の起動の形で問う。invoke し直すのは、その本文を context で読めなくなったときだけにする
 3. 返った成果物の path を `${CLAUDE_SKILL_DIR}/scripts/post-refuter-reply.py <logbook> --artifact <成果物の path> --candidate <候補の id>` に通し、stdout の 1 行 (`refuter:<番号>`) をそのまま manifest のその候補の `reply` にする
 4. 次のどれかに当たった候補は、行を写さずに `reply` を null にし、`reply_error` に括弧の中の理由を書く — 返答の代わりを作らない
@@ -148,7 +150,7 @@ named query が `agent_transcript_unavailable` で `cause` が `transcript_unrea
 - `残す`: `### 指摘`。`裁定しない形へ替える` は深掘り対話へ回す形に、`区分を替える` は反証が示した区分の形に替えて `### 指摘`
 - `軸 ① へ替える`: その読み方に照らした軸 ① の候補に替え、手順 4 の雛形で軸 ① として refuter を新しく立てて反証を当て直す。返答を同じ手順で新しい行に写し、manifest のその候補の行を `axis: "1"`・`ruled` と `from_norm_disagreement` は false・`design_division` は設計 doc に照らす候補なら true・新しい `reply` の値 (写せなかったときは上の 4 のとおり null と `reply_error`) に書き替えて、全候補をもう一度通す。書き替える前の `reply` の値は、acknowledgement の対象として控える — 衝突が消えても、指定がその読み方に反するかの問いは残る
 
-振り分けを終えたら、返答の行に acknowledgement を書く (`${CLAUDE_SKILL_DIR}/../logbook/scripts/logbook.py ack <logbook> --reader reviewer <行の番号>...`)。対象は manifest の null でない `reply` と、当て直す前に控えた値で、同じ値は 1 回だけ渡す。対象が 1 つも無ければ書かない。
+振り分けを終えたら、返答の行に acknowledgement を書く (`logbook ack <logbook> --reader reviewer <行の番号>...`)。対象は manifest の null でない `reply` と、当て直す前に控えた値で、同じ値は 1 回だけ渡す。対象が 1 つも無ければ書かない。
 
 `swat-skills:refuter` が解決できないときは、どの issue にも提案を返さずに停止する。issue ごとに手順 5 の停止の形で、停止理由 (error が挙げた available agents)、その issue の候補一覧 (「未反証 — 承認材料にしない」と見出しに明記する)、次の手順 (swat-skills plugin の agent が読み込まれる状態にしてから再実行する) の 3 つを返す。`general-purpose` で代わりにすると、反証が指名した agent 定義の読み方を通らないまま、通ったように見える。
 

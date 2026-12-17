@@ -11,9 +11,11 @@ refuter は読み取り専用で logbook に書けないので、親が打ち直
 成果物の `reply` は、観測が成果物に写すほかの列と同じ伏せ方で、既知の秘密の形に当たる文字列 (形は last-reply の data contract) を `***` に伏せた本文で、
 行の逐語はその伏せ字のうえでの逐語になる (伏せ字を戻さず、手を加えない)。
 行は書き手 `refuter` から宛先 `reviewer` への `reply` で、header は `{"candidate": <候補の id>, "agent_id": <agent id>}`。
+書き込みは host に入れた `logbook` の CLI (`logbook post`) で行う。
 logbook は書き手 `reviewer` と `refuter` を持つ (呼び出し元が先に作る)。出力は `refuter:<番号>` の 1 行。
 
-exit code: 0 = 写した / 1 = 成果物が 1 行の返答を持たないか、logbook に書けない (理由を stderr。行は書かない) / 2 = 引数の誤り。
+exit code: 0 = 写した / 1 = 成果物が 1 行の返答を持たないか、logbook に書けないか、`logbook` の CLI が無いか `logbook version` の
+contract が 1 でない (理由を stderr。行は書かない) / 2 = 引数の誤り。
 
 invariant:
 
@@ -24,29 +26,57 @@ invariant:
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
-import sqlite3
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 WRITER = "refuter"
 READER = "reviewer"
-
-
-def _load_logbook():
-    path = (Path(__file__).resolve().parent / "../../logbook/scripts/logbook.py").resolve()
-    spec = importlib.util.spec_from_file_location("swat_logbook", path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-logbook = _load_logbook()
+CONTRACT = 1
+INSTALL = "契約の版 1 の logbook の CLI が要る (https://github.com/swat9013/logbook の release のうち、logbook version の contract が 1 のものを入れる)"
 
 
 class ArtifactError(Exception):
     pass
+
+
+class LogbookError(Exception):
+    pass
+
+
+def require_logbook() -> None:
+    """`logbook version` の contract が CONTRACT かを確かめる。CLI が無いか版が違えば、導入の案内で LogbookError。"""
+    try:
+        out = subprocess.run(["logbook", "version"], capture_output=True, text=True)
+    except FileNotFoundError as e:
+        raise LogbookError(INSTALL) from e
+    try:
+        contract = json.loads(out.stdout).get("contract") if out.returncode == 0 else None
+    except (json.JSONDecodeError, AttributeError):
+        contract = None
+    if contract != CONTRACT:
+        raise LogbookError(f"logbook の CLI の契約の版が {CONTRACT} でない (今の版: {contract})。{INSTALL}")
+
+
+def post(db: Path, body: str, header: dict) -> str:
+    """`logbook post` で返答の行を書き、行の番号を返す。"""
+    require_logbook()
+    with tempfile.TemporaryDirectory() as d:
+        body_file, header_file = Path(d) / "body", Path(d) / "header.json"
+        body_file.write_text(body, encoding="utf-8")
+        header_file.write_text(json.dumps(header, ensure_ascii=False), encoding="utf-8")
+        argv = ["logbook", "post", str(db), "--from", WRITER, "--to", READER, "--kind", "reply",
+                "--file", str(body_file), "--header-file", str(header_file)]
+        try:
+            out = subprocess.run(argv, capture_output=True, text=True)
+        except FileNotFoundError as e:
+            raise LogbookError(INSTALL) from e
+    if out.returncode != 0:
+        reason = out.stderr.strip().splitlines()[-1] if out.stderr.strip() else f"exit {out.returncode}"
+        raise LogbookError(f"logbook に書けない ({reason})")
+    return json.loads(out.stdout)["ref"]
 
 
 def read_reply(artifact: Path) -> tuple[str, str]:
@@ -72,15 +102,11 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     try:
         agent_id, reply = read_reply(args.artifact)
-        conn = logbook.connect_standalone(args.logbook)
-        try:
-            n = logbook.post(conn, WRITER, READER, "reply", reply, {"candidate": args.candidate, "agent_id": agent_id})
-        finally:
-            conn.close()
-    except (ArtifactError, logbook.LogbookError, sqlite3.Error) as e:
+        ref = post(args.logbook, reply, {"candidate": args.candidate, "agent_id": agent_id})
+    except (ArtifactError, LogbookError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
-    print(f"{WRITER}:{n}")
+    print(ref)
     return 0
 
 

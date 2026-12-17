@@ -16,7 +16,7 @@
                      "reply": "<返答の行の番号 (refuter:<番号>)>" | null}]}
 
 `issues` は入力の issue 番号のうち、停止で返さない issue の全件 (整数) で、必須。候補の無い issue も件数 0 で出力に載る。候補の `issue` は `issues` のどれか。
-返答は logbook の行の本文を逐語で読む。行の header の `candidate` は候補の `id` と一致しなければならない。
+返答は logbook の行の本文を逐語で読む (host に入れた `logbook` の CLI の `logbook rows` で読む)。行の header の `candidate` は候補の `id` と一致しなければならない。
 `reply` が null の候補は、反証の結果を得られなかったものとして扱う。理由は任意の `reply_error` (文字列) に書き、
 無ければ「subagent が error を返した」と読む。
 省いた bool は false と読む。
@@ -53,17 +53,17 @@ invariant:
 1. 返答の形が崩れた候補は落とさず、未反証にする
 2. 具体物が「なし」の `refuted: true` は落とさない
 3. 種類は返答の値だけで決め、説明の文から推さない
-4. manifest が読めない・形が違う (必須の鍵が無い・logbook が読めない・axis が 1 / 2 / 3 でない・bool の鍵が bool でない・issue 番号が整数でないか `issues` に無い・
-   `reply` が `refuter:<番号>` か null でない・`reply_error` が文字列か null でない) ときは exit 1 で何も出さない
+4. manifest が読めない・形が違う (必須の鍵が無い・logbook が読めないか `logbook` の CLI が無い・axis が 1 / 2 / 3 でない・bool の鍵が bool でない・issue 番号が整数でないか `issues` に無い・
+   `reply` が `refuter:<番号>` か null でない・`reply_error` が文字列か null でない) ときと、`logbook version` の contract が 1 でない
+   ときは exit 1 で何も出さない
 """
 
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import re
-import sqlite3
+import subprocess
 import sys
 from pathlib import Path
 
@@ -88,27 +88,16 @@ NO_EVIDENCE = re.compile(r"なし(?:[。、.,:：\s(（」）)]|$)")
 BOOL_KEYS = ("design_division", "ruled", "from_norm_disagreement")
 
 
-def _load_logbook():
-    path = (Path(__file__).resolve().parent / "../../logbook/scripts/logbook.py").resolve()
-    spec = importlib.util.spec_from_file_location("swat_logbook", path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-logbook = _load_logbook()
 REPLY_WRITER = "refuter"
+# 行の番号の形 (cli.md の (L7)): <書き手>:<書き込み先の中の番号>。番号は 1 から
+REPLY_REF = re.compile(rf"{REPLY_WRITER}:[1-9][0-9]*")
+CONTRACT = 1
+INSTALL = "契約の版 1 の logbook の CLI が要る (https://github.com/swat9013/logbook の release のうち、logbook version の contract が 1 のものを入れる)"
 
 
 def _is_reply_ref(value: object) -> bool:
-    """refuter の返答の行の番号 (`refuter:<番号>`) か。番号の形は logbook の読み方に揃える。"""
-    if not isinstance(value, str):
-        return False
-    try:
-        writer, n = logbook.message_ref(value)
-    except argparse.ArgumentTypeError:
-        return False
-    return writer == REPLY_WRITER and n >= 1 and value == f"{writer}:{n}"
+    """refuter の返答の行の番号 (`refuter:<番号>`) か。"""
+    return isinstance(value, str) and REPLY_REF.fullmatch(value) is not None
 
 
 class ManifestError(Exception):
@@ -200,18 +189,31 @@ def load_manifest(path: Path) -> tuple[list, list[dict], dict[str, dict]]:
     return issues, out, read_rows(Path(data["logbook"]))
 
 
+def require_logbook() -> None:
+    """`logbook version` の contract が CONTRACT かを確かめる。CLI が無いか版が違えば、導入の案内で ManifestError。"""
+    try:
+        out = subprocess.run(["logbook", "version"], capture_output=True, text=True)
+    except FileNotFoundError as e:
+        raise ManifestError(INSTALL) from e
+    try:
+        contract = json.loads(out.stdout).get("contract") if out.returncode == 0 else None
+    except (json.JSONDecodeError, AttributeError):
+        contract = None
+    if contract != CONTRACT:
+        raise ManifestError(f"logbook の CLI の契約の版が {CONTRACT} でない (今の版: {contract})。{INSTALL}")
+
+
 def read_rows(db: Path) -> dict[str, dict]:
-    """logbook の message を行の番号 (`<書き手>:<番号>`) で引ける形にする。"""
+    """logbook の行を行の番号 (`<書き手>:<番号>`) で引ける形にする (`logbook rows`)。"""
+    require_logbook()
     try:
-        conn = logbook.connect_standalone(db)
-    except logbook.LogbookError as e:
-        raise ManifestError(f"logbook を読めない ({e})") from e
-    try:
-        return {f"{m['writer']}:{m['id']}": m for m in logbook.messages(conn)}
-    except sqlite3.Error as e:
-        raise ManifestError(f"logbook を読めない ({db}: {e})") from e
-    finally:
-        conn.close()
+        out = subprocess.run(["logbook", "rows", str(db)], capture_output=True, text=True)
+    except FileNotFoundError as e:
+        raise ManifestError(INSTALL) from e
+    if out.returncode != 0:
+        reason = out.stderr.strip().splitlines()[-1] if out.stderr.strip() else f"exit {out.returncode}"
+        raise ManifestError(f"logbook を読めない ({db}: {reason})")
+    return {r["ref"]: r for r in json.loads(out.stdout)["rows"]}
 
 
 def sort_all(issues: list, candidates: list[dict], replies_by_ref: dict[str, dict]) -> dict:
