@@ -8,6 +8,8 @@ description: 計画・設計を共有理解に至るまで問い詰め、決ま�
 
 Skill tool で `swat-skills:grilling` と `swat-skills:domain-modeling` を呼び、両方の手順で対話を進める。用語の提案と用語集への採否は、domain-modeling の本文と用語集の書式より「用語の見出し語は term of art から選ぶ」節 (と同節が Read させる `references/term-of-art.md`) を優先する。
 
+設問は会話に示す。複数の設問への一括の答えや複数の選択肢を選んだ答えで、どの判断が決まったか分からないときは、決まらなかった点だけを問い直す。
+
 ## 設計 doc から始める
 
 最初のラウンドの前に、原則 leaf `${CLAUDE_SKILL_DIR}/../principle-index/references/leaves/principle-design-conformance.md` の「設計 doc の置き場の引き方」を Read し、問い詰める対象が触れる file に適用される設計 doc を決める。決める根拠は、file の path を対象 repo の `docs/agents/domain.md` の節「設計 doc の置き場」の表の適用範囲に当てることにする。決定が触れる領域の語からは推測しない — 領域の語で選ぶと、適用範囲の外の設計 doc を読み、当たる設計 doc を読み落とす。当たる設計 doc があればそれを Read し、設問を設計 doc の保証・設計規則・境界・状態の変更として立てる — skill や規範の文面から始めると、設計 doc が既に決めた境界と食い違う案を出し、設問が設計の外で回る。
@@ -30,16 +32,6 @@ user に問う枝のうち、動かせば答えの材料が出る枝 (状態の�
 - 同じく `UI.md` の、勝った案を本体のコードへ取り込み、残りを branch へ移す規則 (`Fold the winner into the real code`)
 
 試作は対象 repo の外の一時ディレクトリに作り、user がその設問に答えたら消す — 答える前に消すと、user が試作を動かして確かめられない。repo の中でしか動かない試作 (既存の画面に足す route など) は repo に置いて commit せず、同じく user が答えたら消す。repo に残すと、未 commit の試作が、決定を書き残す変更の差分に混ざる。決まった判断の書き込み先は、節「決まった判断を規範へ codify する」と節「issue を深掘りする」に従う。
-
-## 設問を worklist にも出す
-
-この起動が、goal を進める仕組みの対話用のセッションが受けた依頼 (goal の記録の依頼) によるものなら、本節を適用しない。それ以外の起動では、最初のラウンドの前に `${CLAUDE_SKILL_DIR}/../worklist/SKILL.md` を Read し (会話の圧縮や再開の後は読み直す)、その手順で人に問う設問を worklist にも出す。Read で開いた本文には展開されていない `${CLAUDE_SKILL_DIR}` が残るので、その file のディレクトリと読み替える。worklist の script が起動できないときは、失敗したコマンドと出力を人に示し、会話だけで問い詰めを続ける。
-
-- logbook は起動 1 回につき 1 冊、`~/.local/state/swat-skills/worklist/<repo の語>/<起動の日時>-<skill 名>.db` に作る。`<起動の日時>` は `20261213-140500` の形 (年月日-時分秒)。`<repo の語>` は remote `origin` の `<owner>/<repo>` の `/` を `-` に替えたもので、`origin` が無ければ main checkout (`git rev-parse --path-format=absolute --git-common-dir` の親ディレクトリ) の root のディレクトリ名にする — worktree でも同じ repo は同じ語になる。同じ path の file が既にあれば、`.db` の前に `-2` から順に番号を足す。`<skill 名>` は起動された skill の名前。`~` は home の絶対 path に展開して渡す。出し手の名前は skill 名から作る (`-` を `_` に替える)。logbook は、起動を終えても消さない
-- 設問を示す回ごとに、その回の設問をすべて会話に示すのと同じ回に、設問 1 問を work item 1 つとして書く。本文は会話に示す設問の文から選択肢の一覧と推奨を除いたもので、推奨に添える根拠の句は本文の末尾に置く。選択肢ごとに説明を付け、推奨は選択肢の label の 1 つにする (選択肢の無い設問は `options` を空に、推奨を `null` にする)。`raised_by` は skill 名と対象 (issue の番号など)
-- turn を終える前に、答えの無い問いがあれば答えの待ちを起こす。待ちが既に動いていれば起こし直さない
-- 会話で先に答えを受けた問いは、worklist の手順で取り消す。worklist の答えが先に来たら、会話で答えを受けたのと同じに扱って次へ進む。会話で受けた答えが複数の選択肢を選ぶ答えや複数の設問への一括の答えで、問いごとの答えが決まらなければ、worklist の問いは取り消さず開いたままにして会話で問い直し、会話の答えで決まった時点で取り消す。worklist の答えから決まらなければ、会話と worklist の同じ問いの thread の両方で問い直す
-- 終えるときは、答えの無い問いを取り消し、動いている待ちを止める
 
 ## 層を行き来する
 
