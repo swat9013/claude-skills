@@ -19,7 +19,7 @@ metadata:
 
 ## step
 
-1. 原則の索引を Read する。`${CLAUDE_SKILL_DIR}/../principle-index/SKILL.md` を Read し、索引の読み方に従って今回の作業に当たる leaf を読む。本 playbook は索引を内蔵していないので、この step を飛ばすと原則が 1 つも手元に来ない。以降の step が `principle-*` を名指ししたときも、索引の読み方に従う。
+1. 最初の工程の前に `${CLAUDE_SKILL_DIR}/../agent-routing/SKILL.md` を Read し、委譲の要否と各役の担当を決める。原則の索引を Read する。`${CLAUDE_SKILL_DIR}/../principle-index/SKILL.md` を Read し、索引の読み方に従って今回の作業に当たる leaf を読む。本 playbook は索引を内蔵していないので、この step を飛ばすと原則が 1 つも手元に来ない。以降の step が `principle-*` を名指ししたときも、索引の読み方に従う。
 
 2. 対象と完了条件を確定する。依頼で対象パスが指定されていればそれを、無ければ repo のテストスイート全体を対象にする。完了条件は「step 4 の全軸の診断結果と最適化案が具体物 (`path:line`) 付きでレポートに言明され、適用の判断が依頼元へ返っていること」— テストコードを書き換え始めたら本 playbook の外に出ている。
 

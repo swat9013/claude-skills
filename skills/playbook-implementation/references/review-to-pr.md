@@ -4,6 +4,8 @@ playbook の「PR 到達前にレビュー工程を通す」step の続きとし
 
 ## 手順
 
+- 各巡の必須の独立レビューがそろったかを先に確かめる。対象外の観点を除き、自己レビュー・起動失敗・入力や報告の欠落・対象 repo の提供元条件を満たさない結果があれば、`再レビュー: 不要` でもレビュー済みにしない。実装と検証は続けてよい。未実施の理由と残作業を伝え、不足を解消して初回から通すまで ready 化を保留する。
+
 - `swat-skills:review-stage` は commit 済みの差分だけを読む。発端の issue があれば `issue=<ref>` を args で渡す。出力の `再レビュー:` 行の先頭の語で次を決める
   - `停止` で理由が `未 commit`、`停止理由:` 行の file がすべてこの作業の変更: commit して同じ args で invoke し直す (この出力は `prev=` に渡さない)
   - それ以外の `停止` (`reviewer 未起動`・`その他`・無関係な変更を含む `未 commit`): user へ報告して止まる (spawn prompt から開いたときは最終返答に載せる)
@@ -25,7 +27,7 @@ playbook の「PR 到達前にレビュー工程を通す」step の続きとし
 ### 新規 PR
 
 - 節の構成は `swat-skills:pr` を Skill tool で invoke し、その template を土台にする。中身の無い節は省く。呼び出し元が求める節は、中身が無くても見出しを残して「なし」と書く
-- PR は draft で出す (`gh pr create --draft` / `glab mr create --draft`)。ready にするのは、説明文に未確定の値が無く、保存した出力を投稿し終えたとき。待ちの長い値は、待つ値と手段を書いて未確定と明記し、draft のまま待つ。待ちきれずに終えるときは、未確定の値と手段を最終返答に載せる
+- PR は draft で出す (`gh pr create --draft` / `glab mr create --draft`)。ready にするのは、必須の独立レビューがそろい、説明文に未確定の値が無く、保存した出力を投稿し終えたとき。待ちの長い値は、待つ値と手段を書いて未確定と明記し、draft のまま待つ。待ちきれずに終えるときは、未確定の値と手段を最終返答に載せる
 - ready にする直前に (最後の巡を投稿する前なら、その投稿の前に)、remote を fetch して `git remote set-head <remote> --auto` を走らせ、取り直した CL の file で「手順」の `lint` を exit 0 にしてから、まだ投稿していない保存した file だけを `--pending-output` に、同じ `--human-label` を渡して `check --purpose ready` を走らせる。`line` が null で exit 0 なら判定の行を書かずに進み、そうでなければ `${CLAUDE_SKILL_DIR}/../review-stage/references/merge-check.md` の「ready にするときの判定」に従う。ready は `gh pr ready <番号>` / `glab mr update <番号> --ready`
 
 ### 既存 CL

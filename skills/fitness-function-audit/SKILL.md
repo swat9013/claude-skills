@@ -6,6 +6,8 @@ description: 対象 repo を scan し、導入・改善すべきアーキテク�
 
 # fitness-function-audit
 
+最初の工程の前に `${CLAUDE_SKILL_DIR}/../agent-routing/SKILL.md` を Read し、委譲の要否と各役の担当を決める。
+
 **fitness function** = アーキテクチャ特性 (architectural characteristic) の客観的な整合性評価を継続実行する検査 (Ford / Parsons / Kua『Building Evolutionary Architectures』)。対象 repo を scan して「どの特性の劣化を、どの検査で機械検知すべきか」を card 形式の HTML report で提案し、ユーザーが選んだ card の閾値・運用方針を対話で確定して**導入仕様**として渡す。検査コードの実装はしない — 仕様の実装は呼び出し元のフローに委ねる。
 
 report に載せるのは、**検知する劣化シナリオが書け、機械で継続検証できる検査**に落ちる提案だけ。設計・結合そのものの良し悪しの所見は対象外で、検査に落とせない指摘は口頭でも出さない — 検証不能な所見が混ざると「report の全 card は機械検証可能」という保証が崩れるため。対象 repo へは書き込まない — 成果物は OS temp の report と、会話上の導入仕様のみ。

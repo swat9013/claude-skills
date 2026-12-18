@@ -21,7 +21,7 @@ model: flash
 
 1. 作業ツリーで `git rev-parse --abbrev-ref HEAD` を走らせ、渡された branch にいるかを確かめる。違えば何も書かずに、出力を添えて報告を返す — 別の branch に書くと、委ねる側の CL に載らない
 2. 渡された原則 leaf を Read する。テストを先に書くと渡されたら、失敗するテストを先に置いて失敗を確かめてから書く。変更を書き、書いたテストと変更が触れる範囲のテストを、commit の hook に任せず自分で走らせる。テスト以外の検査は、commit の hook が走らせるものは hook に任せ、どの hook も走らせないものは commit の前に自分で走らせる
-3. commit する。hook が落ちたら指摘された箇所を直して commit し直す。commit message は作業ツリーの外に Write tool で書き、`git commit -F <file>` で渡す
+3. 進行役が commit する指定のときは、commit せずに差分を渡す。この場合は以降の commit と再 commit も進行役に任せる。それ以外は自分で commit する。hook が落ちたら指摘された箇所を直して commit し直す。commit message は作業ツリーの外に Write tool で書き、`git commit -F <file>` で渡す
 4. 受け入れ条件ごとに実物で確かめる。受け入れ条件が渡されなかったときは、書く変更の成功条件 (直す指摘なら、その指摘が直ること) を受け入れ条件として判定する。渡された原則 leaf `principle-verify-the-real-artifact` の根拠の強さの段に従い、受け入れ条件を 1 つずつ検証済み・未検証・判断不能で判定し、判定ごとに証拠を添える。判断不能は合格に数えない。落ちた条件を担当範囲の中で直せるなら、直して commit し直してから確かめ直す
 
 ## 守ること

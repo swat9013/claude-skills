@@ -116,7 +116,7 @@ cwd が **swat-skills repo 本体** (plugin の配布元) なら停止する。�
 6. **承認と書き込み**: 提案ゼロなら「整合済み。提案なし」で終わる。承認された分だけ書く。既存の key 順・entry 順は保ち、追加は配列の末尾へ。書いた後に `jq . <file>` で構文確認する
 7. **事後確認**: 適用した allow entry のうち副作用のない read 系のものを 1 つ実際に走らせ、permission ask が消えたことを確かめる。消えないときは 上位 scope の deny / ask (評価順は 3) → entry の綴りと token 境界 (「entry を足す / 足さない基準」節の deny 項) → path 中 `*` の parse (「path 解決」節) の順で辿る。この順で消えなければ [references/troubleshooting.md](references/troubleshooting.md) の確かめ順へ進む。
 
-setup は「plugin が動く最小を入れる」まで。以後の permission 改善 (実測で締める / 緩める) は、完了報告でユーザーに `/swat-skills:inventory-permissions` の実行を提案する。
+setup は「plugin が動く最小を入れる」まで。以後の permission 改善 (実測で締める / 緩める) は、完了報告でユーザーに `/swat-skills:retro` の実行を提案する。
 
 ### 5. CONTRIBUTING.md 生成 (無い場合のみ)
 

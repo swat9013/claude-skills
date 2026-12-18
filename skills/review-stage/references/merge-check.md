@@ -1,5 +1,7 @@
 # merge 判定
 
+ready 化の前提として、必須の独立レビューがそろったかを確認する。投稿の印だけでは独立性を判定できない。不足があれば、理由と残作業を報告し、レビュー済み扱いと ready 化を保留する。
+
 人が明示に頼んだ merge を代わりに実行する前と、CL を ready にするときと、auto-merge として merge する前に、CL ごとに当てる merge 判定の手順。CL の repo の `docs/agents/issue-tracker.md` の「auto-merge」の節を、以下 auto-merge の宣言と呼ぶ。auto-merge は、auto-merge の宣言の `auto-merge を入れるか` が `入れる` の repo で、システムが出した CL を人の依頼なしに merge することを指す。
 
 項目に当たるかと、merge するか人へ返すかは、本書の 1 つ上の dir (review-stage の skill ディレクトリ) の `scripts/merge-check.py` が決める — 本書を Read した path の `references/merge-check.md` を `scripts/merge-check.py` に置き換えた path で起動する。ただし、人の依頼で代行する merge では、項目 3 の人の答えの照合 (出典の記録から人の答えを引き、説明文の答えと逐語で照らす) と項目 11 は script が決めず、merge する側が当てる。この 2 つの定義は「人の依頼で代行する merge」の節が持つ。本書が持つのは、script を走らせる手順と、この 2 つの定義と、script の出力に従って merge する側が行う実行 (fetch・検査し直し・取り込み・head の SHA を指定した merge・記録) だけ。この 2 つのほかの項目は、merge する側が git と tracker の呼び出しを組み立てて判定しない — 組み立てると、記録の書式の差で同じ種類の commit の判定が割れる。この 2 つのほかの定義は script の `--help` が持つ。auto-merge では項目 11 を当てず、「auto-merge に進む」の手順 3 が既定 branch の取り込みと検査し直しを行い、その結果を script が項目 9 で決める。ready にするときの判定は merge しないので、項目 11 を当てない。

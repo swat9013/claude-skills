@@ -12,6 +12,8 @@ description: >-
 
 # sud-design
 
+最初の工程の前に `${CLAUDE_SKILL_DIR}/../agent-routing/SKILL.md` を Read し、委譲の要否と各役の担当を決める。
+
 設計対象について、目的 (達成したい状態とトレードオフ) → システム関連図 (境界と接続点) → ユースケース (アクターの意図) → ドメインモデル図 (実体と設計規則) の順に質問して決定を固め、設計ドキュメント一式を書く。順序が漏れを炙り出す: 優先順位を決めずに境界を切ると段ごとにトレードオフの判断がぶれ、境界を決めずに描いたドメインモデルは port の内外が混ざり、ユースケースに現れない entity は根拠を持たない。
 
 成果物の書式はすべて [references/artifacts.md](references/artifacts.md)、検証の手順は [references/verification.md](references/verification.md) が持つ。書く段階になったら該当ファイルを Read する。

@@ -99,7 +99,7 @@ ${CLAUDE_SKILL_DIR}/scripts/prepare-inputs.py prompts --dir <dir> --stage <docs|
 - `--design-skip` は、設計を走らせる巡で当たる設計 doc が無いときに渡す。理由は、節が無い / 節が設計 doc を案内しない / 差分の file に当たる行が無い のどれか
 - `--critical-areas` は標準段階で重要領域に触れた巡だけ渡す (再レビューの巡は `start` の `prev_critical_areas`)
 
-stdout は JSON 1 つで、`refetch` (「Spec 源」) のほかの key は「進行役の報告」に写す。script が exit 非 0 で、stderr の 1 行目が決まっている段階を示したら、その段階で撃ち直す。ほかの理由で JSON を返さなかったときは、`prompts:` 行の `defect`・reviewer の観点・`adversarial` を なし にし、reviewer の観点と `adversarial` の節の注記へ `入力を読めず: prepare-inputs が失敗: <stderr の 1 行目>` と書く (欠陥探しは止めない。`defect` が なし の巡の担い手は呼び出し元が `code-review` の subagent に替える)。この巡に走らせる観点のうち欠陥探しを除く節には、`start` の `diff_notes` の行も積む。「段階」の表でこの巡に走らせない観点の節には、script の代わりに `走らせず: <理由>` (理由は段階と初回か再レビューか) を積む。
+stdout は JSON 1 つで、`refetch` (「Spec 源」) のほかの key は「進行役の報告」に写す。script が exit 非 0 で、stderr の 1 行目が決まっている段階を示したら、その段階で撃ち直す。ほかの理由で JSON を返さなかったときは、`prompts:` 行の `defect`・reviewer の観点・`adversarial` を なし にし、reviewer の観点と `adversarial` の節の注記へ `入力を読めず: prepare-inputs が失敗: <stderr の 1 行目>` と書く (欠陥探しは止めない。`defect` が なし の巡の担い手は同じ範囲と指示を直接受け取る)。この巡に走らせる観点のうち欠陥探しを除く節には、`start` の `diff_notes` の行も積む。「段階」の表でこの巡に走らせない観点の節には、script の代わりに `走らせず: <理由>` (理由は段階と初回か再レビューか) を積む。
 
 ## 進行役の報告
 

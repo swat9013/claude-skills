@@ -86,6 +86,8 @@ goal を進めるセッション (`driver`):
   `満たした`・`まだ満たしていない`・`満たす道が無い` のどれか。`condition` は最新の goal 契約の `acceptance` の要素と逐語で一致する文、
   `checked_at` は時差を持つ ISO 8601 の時刻にする。どれかに反するか、goal 契約が無ければ書かずに exit 1
 - `driver event <db> (--text <文> | --file <file>)`: 起きたことを追記する。本文は `--text` の文か `--file` の file の中身
+  CL の起動なら `--report-file <原本の絶対 path>` か `--report-agent <agent id>` を足し、起動の番号を受け取る。
+  扱ったら `--handled-report <起動の番号>` を付けて追記する。show の events で起動の report_pending が false になる。
 - `driver session-id <db> --id <session の id>`: goal を進める session の id を書く。記録が持つのは最後に書いた 1 つで、前の id と置き換わる
   (dashboard がその session の transcript を読む)。英数字・`-`・`_` でない id は exit 1
 - `driver dm-reply <db> dashboard:<行の番号> --reply-file <file>`: direct message への返事の file (空は exit 1) を本文にした応える行を、その
@@ -1753,7 +1755,16 @@ def events(conn: Record, row_qid: dict[int, str]) -> list[dict]:
                  "text": (f"問い {row_qid[_pair(m['cancels'])[1]]} を取り消した: {m['body']}" if _pair(m["cancels"])[1] in row_qid
                           else f"人に宛てた依頼 {_first_of(conn, m['cancels'])} を取り消した: {m['body']}")}
                 for m in _messages(conn, writer="driver") if m["cancels"]]
-    return sorted(rows(conn, "event") + canceled, key=lambda r: r["id"])
+    return sorted(_event_history(conn) + canceled, key=lambda r: r["id"])
+
+
+def _event_history(conn: Record) -> list[dict]:
+    history = rows(conn, "event")
+    handled = {r["handled_report"] for r in history if "handled_report" in r}
+    for event in history:
+        if "report_file" in event or "report_agent" in event:
+            event["report_pending"] = event["id"] not in handled
+    return history
 
 
 def _first_of(conn: Record, ref: str) -> str:
@@ -1962,6 +1973,10 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     text = s.add_mutually_exclusive_group(required=True)
     text.add_argument("--text")
     text.add_argument("--file")
+    report = s.add_mutually_exclusive_group()
+    report.add_argument("--report-file", type=Path)
+    report.add_argument("--report-agent")
+    report.add_argument("--handled-report", type=int)
     for name in ("unread", "open-requests", "open-human-requests", "close"):
         d.add_parser(name).add_argument("db", type=Path)
     s = d.add_parser("show")
@@ -2092,7 +2107,25 @@ def run(a: argparse.Namespace) -> int:
     elif a.cmd == "evidence":
         add_evidence(conn, _read_json(a.file))
     elif a.cmd == "event":
-        append(conn, "event", {"text": a.text if a.file is None else _read_text(a.file)})
+        event = {"text": a.text if a.file is None else _read_text(a.file)}
+        if a.report_file is not None:
+            if not a.report_file.is_absolute() or a.report_file.exists():
+                raise RecordError("報告には未使用の絶対 path が要る")
+            path = str(a.report_file.resolve())
+            if any(r.get("report_file") == path for r in rows(conn, "event")):
+                raise RecordError("報告の path は起動ごとに分ける")
+            event["report_file"] = path
+        elif a.report_agent is not None:
+            if not a.report_agent.strip():
+                raise RecordError("agent id が空")
+            event["report_agent"] = a.report_agent
+        elif a.handled_report is not None:
+            if not any(r["id"] == a.handled_report and r.get("report_pending") for r in _event_history(conn)):
+                raise RecordError("未処理の起動の番号が要る")
+            event["handled_report"] = a.handled_report
+        number = append(conn, "event", event)
+        if a.report_file is not None or a.report_agent is not None:
+            print(number)
     elif a.cmd == "unread":
         _print_json(unread(conn))
     elif a.cmd == "open-human-requests":

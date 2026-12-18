@@ -8,7 +8,7 @@ user-invocable: false
 
 Claude Code の Computational harness (settings / permission / hook script) を編集・新設・レビューするときに引く参照知識。中身は Claude Code の仕様と汎用ベストプラクティス。
 
-Inferential 側 (CLAUDE.md / rules / SKILL.md 指示文 / hook 注入文 / agent 定義) の文面規範は対象外で、呼び出し元のフローに委ねる。ただし一次情報源の引き先 ([sources](references/sources.md)) と、Claude Code が rules を読み込む `paths` の照合 ([list-matching-rules](scripts/list-matching-rules.py)) は Inferential 側の作業でも共用する。後から届く報告の待ち方 ([wait-for-report](references/wait-for-report.md)) は harness の編集に限らず、subagent などを起動する手順が path を指して Read させる。
+Inferential 側 (CLAUDE.md / rules / SKILL.md 指示文 / hook 注入文 / agent 定義) の文面規範は対象外で、呼び出し元のフローに委ねる。ただし一次情報源の引き先 ([sources](references/sources.md)) と、Claude Code が rules を読み込む `paths` の照合 ([list-matching-rules](scripts/list-matching-rules.py)) は Inferential 側の作業でも共用する。工程の担当と要求性能は [共通手順](../agent-routing/SKILL.md) で確かめる。後から届く報告の待ち方 ([wait-for-report](references/wait-for-report.md)) は harness の編集に限らず、subagent などを起動する手順が path を指して Read させる。
 
 ## 索引
 

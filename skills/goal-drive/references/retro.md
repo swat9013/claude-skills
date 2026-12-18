@@ -28,7 +28,7 @@ goal 固有の観点:
 5. **「経過」に書いた失敗**: `hc`・`herdr-app`・sandbox・tracker の認証・dashboard の起動・既定 branch を進められなかったこと。環境を直す候補にする
 6. **CL の人が判断する件・CL エージェントの見送りと返事待ち・merge から知るまでの遅れ**: 人の判断を減らせる件か、見送りと返事待ちの原因か、知るまでの遅れの原因を候補にする
 
-加えて、vendor した retro の観点を当てる。`${CLAUDE_SKILL_DIR}/../retro/SKILL.md` を Read し (`disable-model-invocation` なので Skill tool では invoke しない)、「Steps」の 3 の category を観点にする。その SKILL.md の「現在の session を読む」手順は使わない。
+加えて、`/swat-skills:retro` の観点を当てる。`${CLAUDE_SKILL_DIR}/../retro/references/viewpoints.md` を Read し、その観点を記録に当てて候補を出す。
 
 ## 3. 候補を示し、人が選ぶ
 

@@ -6,6 +6,8 @@ description: Claude Code の Computational harness (settings / permission / hook
 
 # claude-config-review
 
+最初の工程の前に `${CLAUDE_SKILL_DIR}/../agent-routing/SKILL.md` を Read し、委譲の要否と各役の担当を決める。
+
 Computational harness (settings / permission / hook script) の review 手順。決定論的に動かない Inferential 側 (CLAUDE.md / `.claude/rules/` / SKILL.md 指示文 / hook 注入文 / agent 定義) は本 skill の対象外で、そちらの規範と authoring 手順は `write-for-harness` が持つ。
 
 レビュー観点の reference は `claude-config-reference` (knowledge) が正本で、本 skill は手順だけを持つ (索引は [claude-config-reference](../claude-config-reference/SKILL.md))。
@@ -61,9 +63,7 @@ hook script は注入文 (Claude へ届く文。届く経路は問わない) を
    - 取得は URL ごとに 1 回で、再取得しない。WebFetch の prompt では、claude-config-reference の `<TYPE>.md` のチェックリストの項目に当たる仕様の記述の抜き出しを求める (先に `<TYPE>.md` を Read してチェックリストを知っておく)
    - 取得結果は URL ごとに `<official-docs url="<URL>">` … `</official-docs>` で囲む。囲む中身は 1 URL あたり 6,000 文字までに切り、切ったときは閉じタグの直前に `[6,000 文字で切った]` と書く
    - 取得に失敗した URL (error・空の結果) は `<official-docs url="<URL>" status="failed"/>` にする。失敗は reviewer が観点ごとの `unverified` finding として返し、手順 6 の最終 JSON に残る
-5. 残り bucket それぞれを Agent tool で **並列** dispatch (同一 message 内で複数 tool use)
-   - `subagent_type: swat-skills:harness-component-reviewer` で指名し、Agent tool の `model` / `effort` 引数は渡さない (model と effort は agent 定義が持つ)
-     - 名前が解決しないときは `general-purpose` で代替せず、代行レビューもせずに停止する — どちらも model・effort・tools が呼び出し元の値へ黙って戻り、指名した深さでレビューしたように見える。返すのは停止理由 (error が挙げた available agents) と次の手順 (swat-skills plugin の agent が読み込まれる状態にしてから再実行する) の 2 つ
+5. 残り bucket ごとに独立した `swat-skills:harness-component-reviewer` の判定を得る。確保できなければ未実施の理由と再実行の条件を報告して止まる。
    - 結果を受け取るだけの役割なので `name` を付けず、報告は各 subagent の最終メッセージで受け取る (SendMessage での報告は求めない)
    - prompt は下記「subagent prompt template」。1 bucket = 1 subagent (bucket 内ファイルは同 subagent が連続レビュー)
    - 返答の前後に文が付いていたら外して JSON を読む。`findings` を持つ JSON が無いとき (`unread_refs` だけを返した・空) は、その bucket の対象を未レビューとして扱い、代行レビューはしない (理由は名前が解決しないときと同じ)。未レビューの対象は手順 6 で `summary.unreviewed` に載せる

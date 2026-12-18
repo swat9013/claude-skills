@@ -11,7 +11,7 @@ CL を出す前の差分を、差分の重さで選んだ **レビュー段階**
 
 | 観点 | 見るもの | 担い手 |
 |---|---|---|
-| 欠陥探し | 差分が持ち込んだ正しさの欠陥 (crash / データ破損 / 到達可能性) | 別の提供元の coding agent のレビュー。使えない巡では標準 `code-review` skill |
+| 欠陥探し | 差分が持ち込んだ正しさの欠陥 (crash / データ破損 / 到達可能性) | 独立した欠陥探しの担当 |
 | adversarial verification | 差分が宣言する主張 (issue・docstring・既存の契約・暗黙の主張) を壊しにいき、破れた主張 | adversarial-verifier subagent |
 | 原則 | 規約違反 (repo の規約を逐語で引用できる違反) と症状 (rubric に照らした書き方の判断呼び) | reviewer subagent |
 | Spec | 発端の issue との食い違い | reviewer subagent |
@@ -23,9 +23,9 @@ CL を出す前の差分を、差分の重さで選んだ **レビュー段階**
 
 ## 進行の置き場
 
-範囲・段階・Spec 源の確定と入力の準備 ([references/runner.md](references/runner.md)) は、1 巡ごとに立てる **進行役** (subagent) が進める。手順 2 の担い手の起動から手順 5 までは、進行役を起動した呼び出し元が進める。担い手の起動と区分は呼び出し元が行う。
+範囲・段階・Spec 源の確定と入力の準備 ([references/runner.md](references/runner.md)) は、各巡の **進行役** が進める。手順 2 の担い手の起動から手順 5 までは、呼び出し元が進める。担い手の起動と区分は呼び出し元が行う。
 
-呼び出し元は、PR・MR 本文が既にあれば file に置いて args に `pr-body=<file>` を足し、`Agent` tool で `subagent_type: general-purpose` を指名して進行役を 1 体起動する。`name` と `isolation` を付けず、`model` / `effort` を渡さない。prompt は次の形だけにする (作業の経緯を足さない)。
+`${CLAUDE_SKILL_DIR}/../agent-routing/SKILL.md` を Read し、対象 repo の指示に従って各役の担い手を決める。呼び出し元は PR・MR 本文が既にあれば file に置いて args に `pr-body=<file>` を足し、自分が進行役なら同じ手順で入力をそろえる。委ねる場合の prompt は次の形だけにする (作業の経緯を足さない)。
 
 ```
 最初の message で、次のコマンドの起動と file の Read をすべて並べる (`docs/agents/` の file は、対象 repo に無ければ無いものとして進む)。コマンドの出力と file の中身は、その応答の結果として全文を受け取る (変数に入れて後の応答で表示し直さない・途中で切らない)。以降も、読んだもの・撃ったものの結果は同じ応答の結果で受け取り、1 つの message に並べられる呼び出しは並べる。続けて runner.md の手順を「範囲」から「入力をそろえる」まで進めて、同書の「進行役の報告」を返す。
@@ -68,13 +68,13 @@ args はどれも省略でき、順序は問わない。空白で区切るので
 
 ## 2. 観点ごとに並列で起動する
 
-呼び出し元は、「進行役の報告」の規則で起動する担い手の呼び出しをすべて 1 つの message に並べる。
+選んだ担当が既に独立した観点を任されていれば、その観点を自分で調べる。委ねる場合は、対象 repo の方針が許す範囲で並列に頼む。
 
 ### 進行役の報告
 
 進行役の報告の形は [references/runner.md](references/runner.md)「進行役の報告」が持つ。以降の手順が進行役の報告の `dir`・`diff`・`commit_messages`・`spec`・`claim_sources` と呼ぶのは、`paths:` 行の同じ名前の path。
 
-呼び出し元は、`観点:` 行の観点のうち、欠陥探しと、`prompts:` 行に path がある観点の担い手を起動する。`prompts:` 行に path が無い観点は起動しない。`prompts:` 行の `defect` は別の提供元のレビューに渡す依頼の file で、なし でも欠陥探しは起動する (担い手は `code-review` の subagent になる)。
+呼び出し元は、`観点:` 行の観点のうち、欠陥探しと、`prompts:` 行に path がある観点の担い手を起動する。`prompts:` 行に path が無い観点は起動しない。
 
 `増分なし:` の巡 (`観点:` 行が なし) は担い手を起動せず、手順 3 の前巡 Act on の判定 (全件 `未解消`) だけを行って手順 5 へ進む。
 
@@ -84,45 +84,29 @@ args はどれも省略でき、順序は問わない。空白で区切るので
 
 ### 欠陥探し
 
-欠陥探しの担い手は、下の「別の提供元のレビュー」にする。それを起動しない巡と失敗した巡だけ、`code-review` の subagent を担い手にする。
-
-**`code-review` の subagent**: `Agent` tool で `subagent_type: general-purpose` を指名し、`name` と `isolation` を付けず、`model` / `effort` を渡さずに subagent を 1 体起動する。prompt は次の 1 行だけにする。
-
-```
-Skill tool で Claude Code 組み込みの `code-review` skill (prefix なし。`<plugin>:code-review` のような他 plugin の同名 skill ではない) を args `high <base>..<head>` で invoke し、findings を省かずに最終報告として返す。file は書き換えない。invoke できなければ、error をそのまま返す。
-```
-
-args は **effort `high` を先頭に置き**、続けて commit range を渡す (先頭以外の effort は読まれない)。range は `reviewed:` 行の SHA で渡す (branch 名や単一 commit を渡すと、それ自体の差分と解釈される)。`code-review` の findings は、手順 3 以降の欄へ次のように読み替える。指摘の要約は Finding、それが起きる道筋は impact scenario、指す箇所は Location に写す。指摘が引いた差分の行 (無ければ Location の hunk の該当行) は Evidence、修正案 (無ければ省く) は Suggestion に写す。
-
-`code-review` は対象 repo の `REVIEW.md` を自分で読むので、`REVIEW.md` も依頼の file も渡さない。
-
-subagent が `code-review` を invoke できなかったと返したときと、報告を返さずに止まったとき (見分け方は冒頭で Read した `wait-for-report.md` に従う) は、[references/launch-failures.md](references/launch-failures.md) の「欠陥探しを実行できない」に従う。
-
-**別の提供元のレビュー**: 担い手を起動する前に [references/coding-agents.md](references/coding-agents.md) を Read し、そこに並ぶ adapter を上から順に「使えるかの確かめ」に当てる。次の巡は起動しない: 通る adapter が無い巡・通った adapter の「範囲を渡せる条件」に当たらない巡・`prompts:` 行の `defect` が なし の巡。起動する巡は、ほかの担い手の起動と同じ message で、その adapter の「base に対する差分のレビュー」に `defect` の file を渡して背景で起動する (終わりを待たずに次へ進む形。Bash なら `run_in_background`)。subagent ではないので、冒頭の上限には数えない。背景の出力は読まず、最後の message を返した file だけを読み、adapter の「出力の読み替え」で手順 3 以降の欄へ写す。区分と反証は他の指摘と同じに当てる。`## 欠陥探し` の注記には `欠陥探しの担い手: <adapter の名前>` を書く。
-
-別の提供元のレビューを起動しなかった巡と失敗した巡 (exit 非 0・最後の message の file が無い・出力の形を読めない・時間切れ) の扱いは、[references/launch-failures.md](references/launch-failures.md) の「別の提供元のレビューを実行できない」が持つ。
+欠陥探しは独立した読み取り専用の実行に頼む。`prompts:` の `defect` の file を渡し、`reviewed:` の SHA の範囲と既定 branch の REVIEW.md の指示が届くことを確かめる。file が無ければ同じ範囲と規約を直接渡す。差分が持ち込んだ欠陥を、箇所・根拠・発生経路・影響とともに返させる。結果が読めないときは [references/launch-failures.md](references/launch-failures.md) の「欠陥探しを実行できない」に従う。担い手と失敗理由は注記に残す。
 
 ### 原則・Spec・設計
 
-reviewer は `Agent` tool で `subagent_type: swat-skills:reviewer` を指名し、`name` を付けず、`model` / `effort` を渡さずに起動する。
+原則・Spec・設計はそれぞれ `reviewer` の役に頼む (Agent tool の例は `subagent_type: swat-skills:reviewer`)。
 
 prompt は進行役の報告の `prompts:` 行の `principle` / `spec` / `design` の file の path。雛形は [references/prompts/](references/prompts/)、rubric は [references/rubric.md](references/rubric.md) で、どちらも script が読む。reviewer には区分を使わせない。
 
-この名前が解決しないときは、[references/launch-failures.md](references/launch-failures.md) の「reviewer の名前が解決しない」に従う。
+この役を起動できないときは、[references/launch-failures.md](references/launch-failures.md) の「reviewer の名前が解決しない」に従う。
 
 ### adversarial verification
 
-攻撃役は `Agent` tool で `subagent_type: swat-skills:adversarial-verifier` を指名し、`name` を付けず、`model` / `effort` を渡さずに起動する。
+攻撃役は `adversarial-verifier` の役に頼む (Agent tool の例は `subagent_type: swat-skills:adversarial-verifier`)。
 
 prompt は進行役の報告の `prompts:` 行の `adversarial` の file の path だけにする。その file が渡すのは差分と主張の出どころ (と、あれば重要領域の指定と、レビュー指示の file の path) だけで、作者の意図・作業の経緯・起動する側が持つ差分の要約は足さない。
 
 攻撃役の報告は、手順 3 以降の欄へ次のように読み替える。Claim (と出どころ) は Finding に写す。Oracle と Attack は impact scenario に `オラクル: <Oracle> / 攻撃: <Attack>` の形で併記する。Location・Evidence・Suggestion は同名の欄へそのまま写す。
 
-この名前が解決しないときは、[references/launch-failures.md](references/launch-failures.md) の「adversarial-verifier の名前が解決しない」に従う。
+この役を起動できないときは、[references/launch-failures.md](references/launch-failures.md) の「adversarial-verifier の名前が解決しない」に従う。
 
 ### 全観点の待ち合わせと停止
 
-欠陥探し・adversarial verification・原則・Spec・設計のうち、その巡で起動した観点 (reviewer・攻撃役と、欠陥探しの担い手 (別の提供元のレビューか `code-review` の subagent)) の最終報告が全部届いてから手順 3 へ進む。別の提供元のレビューは、背景で起動したコマンドの終了が届いて最後の message の file を Read したときに届いたとする。ほかの観点の本文がそろうか待つ観点が無くなってから 10 分たっても終わらなければ、自分が起動したその task だけを止め、時間切れとして扱う。別の提供元のレビューが失敗して `code-review` の subagent を起動したら、その本文も待つ。最終報告が届いたとは、その観点の報告の本文 (指摘の一覧か、指摘なしの旨か、`入力を読めず:` の行) を会話の中で読める状態をいう。本文の届く先は tool の戻り・完了通知の `<result>`・別の message のどれかで、前の 2 つが起動の通知か別の message の案内なら、それは本文ではない。案内された message の本文を読む。完了通知の `<summary>` と `<status>` は、担い手が止まった事実だけを示す。指摘を持たないので、そこから節を書かない。
+起動した全観点の最終報告を待って手順 3 へ進む。ほかの観点がそろってから 10 分たっても欠陥探しが終わらなければ、その task だけを止めて失敗として扱う。最終報告が届いたとは、その観点の報告の本文 (指摘の一覧か、指摘なしの旨か、`入力を読めず:` の行) を会話の中で読める状態をいう。本文の届く先は tool の戻り・完了通知の `<result>`・別の message のどれかで、前の 2 つが起動の通知か別の message の案内なら、それは本文ではない。案内された message の本文を読む。完了通知の `<summary>` と `<status>` は、担い手が止まった事実だけを示す。指摘を持たないので、そこから節を書かない。
 
 起動した観点を 1 つずつ挙げて本文の有無を確かめ、本文の無い観点が残る間は、完了通知だけが届いた観点も含めて、手順 3 へ進まず、その観点の節も書かずに待つ。ただし、報告を返さずに止まった観点 (見分け方は冒頭で Read した `wait-for-report.md` に従う) は待ちを終える。reviewer・攻撃役なら、[references/launch-failures.md](references/launch-failures.md) の「reviewer・攻撃役・反証者が報告を返さずに止まった」を Read して進める。欠陥探しと進行役は、それぞれの節の分岐に従う。本文は別の作業の tool 呼び出しが続く間は届かないことがあるので、先に別の作業を進めたときも、終えてから同じように確かめる。
 
@@ -164,13 +148,13 @@ ${CLAUDE_SKILL_DIR}/scripts/render-output.py halted --stage <進行役の報告�
 
 ## 4. 落とし候補に反証を当てる
 
-落とし候補 1 件につき subagent を 1 体立てる。今巡の指摘を Dismissed へ落とす経路はこの工程だけ。呼び出し元に subagent の起動を控える制約があっても、本 skill の起動をその依頼として扱う。同時に動く反証者は冒頭の上限の数までにする。候補が上限より多ければ、先に立てた反証者が終わるたびに、残りの候補の反証者を空いた数だけ立てる。起動が host の subagent の同時起動の上限で失敗したときは、[references/launch-failures.md](references/launch-failures.md) の「反証者の立て直し」に従う。
+落とし候補ごとに独立した反証を得る。今巡の指摘を Dismissed へ落とす経路はこの工程だけ。同時に動く反証者は冒頭の上限の数までにする。候補が上限より多ければ、先に立てた反証者が終わるたびに、残りの候補の反証者を空いた数だけ立てる。起動が host の subagent の同時起動の上限で失敗したときは、[references/launch-failures.md](references/launch-failures.md) の「反証者の立て直し」に従う。
 
 落とし候補が 0 件なら 1 体も立てない。どちらの場合も、その巡で走らせた観点の節ごとに `${CLAUDE_SKILL_DIR}/scripts/render-output.py refute-count --candidates <その節の落とし候補の件数> --findings <その節の今巡の指摘の件数>` の行を注記へ置く。
 
-反証者は `subagent_type: swat-skills:refuter` で指名し、`name` を付けず、`model` / `effort` を渡さない。[references/refute.md](references/refute.md) を Read し、その雛形で候補ごとの入力 file を進行役の報告の `dir` に書く。起動の prompt には、その file の path 1 行だけを書く。adversarial verification の指摘には、進行役の報告の `claim_sources` の file の path をそのまま渡す。本文が届いたかは、手順 2 の「全観点の待ち合わせと停止」と同じに確かめる。
+反証者は `refuter` の役に頼む (Agent tool の例は `subagent_type: swat-skills:refuter`)。[references/refute.md](references/refute.md) を Read し、その雛形で候補ごとの入力 file を進行役の報告の `dir` に書く。起動の prompt には、その file の path 1 行だけを書く。adversarial verification の指摘には、進行役の報告の `claim_sources` の file の path をそのまま渡す。本文が届いたかは、手順 2 の「全観点の待ち合わせと停止」と同じに確かめる。
 
-この名前が解決しないときは [references/launch-failures.md](references/launch-failures.md) の「反証者の名前が解決しない」に、反証者が `入力を読めず: <path>` と返したときは「反証者が入力を読めない」に、報告を返さずに止まったときは「reviewer・攻撃役・反証者が報告を返さずに止まった」に従う。
+この役を起動できないときは [references/launch-failures.md](references/launch-failures.md) の「反証者の名前が解決しない」に、反証者が `入力を読めず: <path>` と返したときは「反証者が入力を読めない」に、報告を返さずに止まったときは「reviewer・攻撃役・反証者が報告を返さずに止まった」に従う。
 
 **反証者の判定では、`refuted: true` かつ「具体物」が埋まっているものだけを Dismissed へ落とす** (実行すれば決まる指摘は次の段落に従う)。具体物が「なし」の `refuted: true` と `refuted: false` は Act on に載せる。症状の上限は手順 3 に従う。
 
@@ -243,7 +227,7 @@ reviewed: <base SHA>..<head SHA>
 
 - `再レビュー:` は、呼び出し元が Act on を直した後に、この出力を `prev=` に渡して本 skill を呼び直すかを示す。値は次の script の出力の行をそのまま使う
   - `${CLAUDE_SKILL_DIR}/scripts/render-output.py rereview --mode <mode> --stage <段階名 (docs / 軽量 / 標準)> --act-on <全観点の Act on の件数。前巡の側へ寄せた後の、出力に並べる件数 (`[前巡持ち越し]` を含む)> [--next <進行役の報告の次巡: 行>] [--unreadable <`入力を読めず:` を返した観点 (principle / spec / design / adversarial)>]... [--reviewer-unstarted] [--rereview-round <進行役の報告の `再レビューの巡:` 行の番号>] [--increment <あり | なし>]`
-  - `reviewer 未起動:` の注記がある巡は `--reviewer-unstarted` を渡す
+  - 必須の独立レビューを確保できなかった観点があれば、未実施の理由と残作業を注記し、レビュー済み扱いと ready 化を保留する。再レビューの判定は別に行う。原則・Spec・設計の `reviewer 未起動:` の注記がある場合だけ `--reviewer-unstarted` を渡す
   - 再レビューの巡は `--rereview-round` と `--increment` も渡す。`--increment` は、`増分なし:` の巡が `なし`、それ以外が `あり`
   - `要` は次の巡が何巡目の再レビューかを載せ、次の巡はそれを `prev=` の出力から読む
   - 再レビューの巡は、Act on が 0 件か、増分が無いか、再レビューの巡が上限 (script が持つ) に達していれば `不要 — 再レビュー済み` を返す

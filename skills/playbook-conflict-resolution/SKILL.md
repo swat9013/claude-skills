@@ -20,7 +20,7 @@ metadata:
 
 ## step
 
-1. 原則の索引を Read する。`${CLAUDE_SKILL_DIR}/../principle-index/SKILL.md` を Read し、索引の読み方に従って今回の作業に当たる leaf を読む。本 playbook は索引を内蔵していないので、この step を飛ばすと原則が 1 つも手元に来ない。以降の step が `principle-*` を名指ししたときも、索引の読み方に従う。
+1. 最初の工程の前に `${CLAUDE_SKILL_DIR}/../agent-routing/SKILL.md` を Read し、委譲の要否と各役の担当を決める。原則の索引を Read する。`${CLAUDE_SKILL_DIR}/../principle-index/SKILL.md` を Read し、索引の読み方に従って今回の作業に当たる leaf を読む。本 playbook は索引を内蔵していないので、この step を飛ばすと原則が 1 つも手元に来ない。以降の step が `principle-*` を名指ししたときも、索引の読み方に従う。
 
 2. conflict を解消する。CL の head branch から作った作業ツリーで `git merge origin/<base>` を撃つ (base は呼び出し元から受け取った CL の base branch を使う — stack した CL の base は main でない)。conflict を解消して commit し、解消の判断 (どちらの変更を採ったか) を反映して、CL 説明文のうち判断を書いた節 (呼び出し元が判断を書かせた節。無ければ既存の `## 判断` の節。それも無ければ `## 判断` の節を足す) を最終状態で書き直す — base 側を採った解消は step 3 のレビューの差分に出ないので、この節が唯一の記録になる。解消できない conflict と、merge が何も変えない場合は、続行不能として呼び出し元のフローで人へ返す。
 

@@ -43,14 +43,8 @@ Claude Code 自身の設定 (CLAUDE.md / permission / skill / MCP) を実際の�
 
 | skill | 起動 | 用途 |
 | --- | --- | --- |
-| `inventory-claude-md` | コマンド | project の CLAUDE.md 系 (root / `CLAUDE.local.md` / サブディレクトリ / `.claude/rules/`) を静的観測し、行単位の bucket の見直し候補と規範の届き方の数を前後で示すレポートを作る棚卸し。 |
-| `inventory-harness` | コマンド | 実行中 repo の harness を、plant ごとの棚卸しと、選んだ skill の監査と本文の見直しを 1 回の実行に統合し、根本課題と候補を番号つきの設問 1 ラウンドで人に示して、承認分の反映と採られた根本課題の起票まで進める棚卸し。 |
-| `inventory-permissions` | コマンド | Claude Code の permission (allow/deny/ask) / sandbox / guard hook を transcript の tool_use 実績と突合し、5 bucket (revoke / promote / refine / sandbox / keep) の候補を人間の判定へ差し出す棚卸し。 |
-| `inventory-project-values` | コマンド | 実行中 project の transcript の手入力プロンプトと、merge された CL の説明文の中で人が答えた件を観測し、再出現した規範を証拠 anchor 付きで候補化して、候補ごとの人間判定を経た承認分だけを cwd repo の CLAUDE.md / `.claude/rules/` / 索引行が指す文書へ反映する棚卸し。 |
-| `inventory-skill-mcp` | コマンド | install 済みの skill / MCP を直近 30 日の transcript invocation と突合し、単位別 (skill / MCP tool / MCP server / plugin) の削除・見直し・保持候補を証拠付きで提示する棚卸し (判定は人間)。 |
-| `skill-usage-audit` | コマンド | 指定 skill の実呼出 transcript を一次証拠に、SKILL.md 記述と実挙動の乖離および工程の消費構造 (時間 / token) を監査し、記述起因の欠陥だけを最小差分で改善して最適化候補を報告する監査ループ。 |
 | `write-for-harness` | コマンド / 自動 | CLAUDE.md / .claude/rules/ / SKILL.md 指示文 / hook 注入文 / agent 定義 (Inferential harness) を規範に照らして書き、検証 subagent と構造 reviewer の指摘まで反映する手順。 |
-| `compact-skill` | コマンド | 名指しした 1 skill の SKILL.md と references/ を行・節ごとにパッチ候補へ分類し、人間が承認したものだけを反映して、本文を model が知りえない事実と、実呼出の逸脱で戻した行に絞る見直し。 |
+| `retro` | コマンド | 作業の経験から失敗と再利用できる成功を拾い、原因を分析・反証して、再発防止と持続的な学びを人が承認した方針の範囲で反映し、効果を次の機会で確かめる振り返り。 |
 
 ### knowledge
 
@@ -58,10 +52,12 @@ Claude Code 自身の設定 (CLAUDE.md / permission / skill / MCP) を実際の�
 
 | skill | 起動 | 用途 |
 | --- | --- | --- |
+| `agent-routing` | 自動 | 工程ごとの委譲の要否・担当・提供元・model・effort・起動方法を決める共通手順。 |
 | `claude-config-reference` | 自動 | Claude Code の Computational harness (settings / permission / hook script) の仕様・レビュー観点と、仕様を一次情報で確かめるときの情報源の順を持つ参照知識。 |
 | `dev-env-best-practices` | 自動 | 開発環境構築時に言語/FW 別のベストプラクティス reference と構築観点を引き出す。 |
 | `issue-tracker-operations` | 自動 | issue tracker への操作 (本文の書き換え・状態の label の付け替え・close / reopen・親子の関係の記録・依存先の記録) の手順と、issue 置き場・CL 置き場の解決順と、issue 本文の要素と、tracker ごとの issue の取得結果の鍵の正本と、起票しないとした欠陥 (軽微な不適合) を CL の説明文に残す形と集め方。 |
 | `logbook` | 自動 | agent どうしの依頼・知らせ・返答を、届いたかを確かめられる行として受け渡す呼び出し口。 |
+| `opinion-material` | 自動 | 別の AI に相談する資料に含める判断材料、確かさの印、外へ出さない情報を決める。 |
 | `worklist` | 自動 | 人に宛てた問いと依頼を、会話の画面が流れた後も人が見つけて答えられる work item として logbook に積み、知らせを書き、人の答えと応えを受ける呼び出し口と、人に見せる本文の書き方。 |
 | `principle-index` | コマンド / 自動 | 原則 leaf 全件の適用条件を 1 行ずつ並べた索引。 |
 | `transcript-query` | コマンド / 自動 | Claude Code と Codex の transcript を読み取り専用で問い、出力先の path と件数と劣化の meta を返す観測の呼び出し口。 |
@@ -141,7 +137,6 @@ worktree 環境や並列セッションの起動など、作業の進め方そ�
 | `to-tickets` | コマンド | Break a plan, spec, or the current conversation into a set of tracer-bullet tickets, each declaring its blocking edges, published to the configured tracker (edges as text in one file per ticket locally, or native blocking links on a real tracker). |
 | `wayfinder` | コマンド | Plan a huge chunk of work (more than one agent session can hold) as a shared map of decision tickets on your issue tracker, and resolve them one at a time until the way to the destination is clear. |
 | `writing-for-agents` | コマンド / 自動 | Writing documents for agents. |
-| `retro` | コマンド | Conduct a retrospective on a coding session. |
 | `improve-codebase-architecture` | コマンド | Scan a codebase for deepening opportunities, present them as a visual HTML report, then grill through whichever one you pick. |
 | `codebase-design` | コマンド / 自動 | Shared vocabulary for designing deep modules. |
 | `statechart` | コマンド | Check a TLA+ model with TLC or a Lean 4 proof and draw it as Mermaid. |
@@ -160,8 +155,8 @@ Agent tool 経由で skill やメインの Claude から委譲される、専用
 | `reviewer` | 対象を読み、指摘を返す読み取り専用 subagent。 |
 | `harness-component-reviewer` | Claude Code harness の component 1 種 (skill / CLAUDE.md / rules / hook / settings / agent 定義など) の file を、呼び出し元が渡す reference に照らして読み、違反と改善余地を findings の JSON で返す読み取り専用 subagent。 |
 | `harness-structure-reviewer` | Claude Code harness に書いた file の配置・統廃合・統治構造を、呼び出し元が渡す reference と harness 全体の一覧に照らして読み、構造提案を JSON で返す読み取り専用 subagent。 |
-| `cl-author` | 並列 CL 実装の CL 計画の 1 行を受け、変更を書く役に委ねてその行の CL を出し、レビューの出力を CL へ投稿するまでを受け持つ subagent。 |
-| `cl-babysitter` | 並列 CL 実装で既に出た CL への用件を 1 つ受け、変更を書く役に委ねて、その用件を CL に反映するまでを受け持つ subagent。 |
+| `cl-author` | 並列 CL 実装の CL 計画の 1 行を受け、その行の CL を出し、レビューの出力を CL へ投稿するまでを受け持つ subagent。 |
+| `cl-babysitter` | 並列 CL 実装で既に出た CL への用件を 1 つ受け、その用件を CL に反映するまでを受け持つ subagent。 |
 | `implementer` | 渡された担当範囲の変更を委ねる側の作業ツリーに書いて commit し、受け入れ条件ごとの判定と証拠を返す subagent。 |
 | `transcript-auditor` | skill の実呼出 transcript 1 件を読み、渡された監査基準 checklist に照らした逸脱と、工程ごとの境界 (最初と最後の record の uuid) と手戻りを決まった形式で報告する subagent。 |
 <!-- /generated:agents -->

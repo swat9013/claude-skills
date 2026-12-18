@@ -6,6 +6,8 @@ user-invocable: true
 
 # ready-for-agent-review
 
+最初の工程の前に `${CLAUDE_SKILL_DIR}/../agent-routing/SKILL.md` を Read し、委譲の要否と各役の担当を決める。
+
 issue N 件 (1 件以上) の本文と triage コメントを、対象 repo の規範と照らして検査する。反証を通った指摘だけを、issue ごとの markdown の提案として返す。AFK (away from keyboard — 人が張り付かずに進める) agent は issue を正として実装し、実装後のレビューも issue を正として照合する。そのため issue 自体が規範に反していると、欠陥は着手前のこの時点でしか捕まらない。
 
 - **自分の保証**: tracker への書き込み (label 操作・コメント投稿・本文編集) はゼロ。提案をどう反映するか (本文を書き換えるか、label を動かすか) は呼び出し元の手順が決める — 人間の承認を通す呼び出し元も、AFK 境界の内側で自分で反映する呼び出し元もある。follow-up issue の文案を起票するかとその手順も呼び出し元が決める
@@ -93,7 +95,9 @@ issue ごとに、3 軸すべてを、検査対象の本文 (書き換え案が�
 
 反証の返答は、手順の後半で `swat-skills:transcript-query` が取り出す。道具が動くことは手順 2 の「読んだかを確かめる」で確かめ済みで、動かなければ手順 2 が全 issue を停止の形で返している。
 
-手順 3 で全 issue から出た候補すべてに、1 件につき subagent を 1 体立て、並列に走らせる。`subagent_type: swat-skills:refuter` で指名し、`model` / `effort` を渡さない (深さは定義が固定する。`model` 引数は定義の frontmatter より優先され、固定した値を書き換える)。全件に当てるのは、提案がそのまま issue 本文へ反映されうるため。反証を経ない指摘が混ざると、誤った修正が本文に入るか、承認する人が指摘ごとに確からしさを確かめ直すことになる。
+手順 3 で全 issue から出た候補すべてに、1 件につき独立した `refuter` に反証を頼む。対象 repo が許し、要求性能・読み取り専用の権限・定義の手順と出力を守る別の担当も使える。自身で代行しない。全件に当てるのは、提案がそのまま issue 本文へ反映されうるため。反証を経ない指摘が混ざると、誤った修正が本文に入るか、承認する人が指摘ごとに確からしさを確かめ直すことになる。
+
+下記 1 の logbook を先に作る。agent id のない反証者は起動ごとにその logbook と同じ dir の下で `mktemp -d` により専用 dir を作り、その basename を担当の識別子とする。起動側が担当・実行先と候補の対応をその dir に記録し、回答の原本もそこに保存する。当て直しでも新しい識別子を使う。
 
 refuter を立てる前に、手順 3 の候補が出典に引く規範 (どの欄の出典も) のうち、作業ツリーの外の ref (`git show <ref>:` 等) から読んだものがあれば、その ref ごとに展開する。展開は、`mktemp -d` で作業ツリーの外に dir を作り、`set -o pipefail` の下で `git archive <ref> | tar -x -C <dir>` を行う。同じ ref は invoke の中で 1 回だけ展開し、その ref を引く全候補で使い回す。`git archive` か `tar` が 0 以外で終わった ref は、その ref を引く候補の refuter を立てず、manifest の `reply` を null、`reply_error` を stderr の理由にする。展開 dir は invoke の後も消さない — 反証者が読んだ版を、invoke の後から確かめられるようにする。反証者は Read / Grep / Glob だけで git を撃てない。作業ツリーの同じ path は別の版なので、展開が無いと、同じ文書の別の節や別の文書からの反証が消える。
 
@@ -133,17 +137,17 @@ refuted: <true / false>
 返答は、親が打ち直さずに logbook の行へ写す — 打ち直すと逐語でなくなり、script が読めない形の返答を読める形に直した保存物が反証の結果に混ざる。named query が返す返答は既知の形の秘密を `***` に伏せてあり、行の本文はその伏せ字のうえでの逐語になる。Agent tool の結果から伏せ字を戻すと打ち直しになり、invoke の後も消さない logbook に秘密が残るので、戻さない。写し方は次のとおり。
 
 1. 手順 4 の始めに (候補が 0 件でも)、この invoke 用の logbook を、`mktemp -d` で作業ツリーの外に作ったディレクトリの中に作る (`logbook create <logbook> --writer reviewer --writer refuter`)。logbook は host に入れた `logbook` の CLI で読み書きする。invoke を終えても消さない — 行を読んだかを後から logbook で確かめられるようにする
-2. refuter が返るたびに、named query `last-reply` を問う。条件 `agent_id` には返った refuter の agent id を、`--consumer` には `ready-for-agent-review` を渡す。この context で `swat-skills:transcript-query` をまだ invoke していなければ、問う前に Skill tool で invoke する。以降は、その invoke が返した本文の起動の形で問う。invoke し直すのは、その本文を context で読めなくなったときだけにする
-3. 返った成果物の path を `${CLAUDE_SKILL_DIR}/scripts/post-refuter-reply.py <logbook> --artifact <成果物の path> --candidate <候補の id>` に通し、stdout の 1 行 (`refuter:<番号>`) をそのまま manifest のその候補の `reply` にする
+2. agent id がない場合は起動側が候補ごとに完了済みの最終回答だけを作業ツリー外の非公開 dir に逐語で保存し、`redact-reply` にその原本を標準入力で渡す (`--consumer` は `ready-for-agent-review`)。agent id がある場合は named query `last-reply` を問う。条件 `agent_id` には返った refuter の agent id を、`--consumer` には `ready-for-agent-review` を渡す。この context で `swat-skills:transcript-query` をまだ invoke していなければ、問う前に Skill tool で invoke する。以降は、その invoke が返した本文の起動の形で問う。invoke し直すのは、その本文を context で読めなくなったときだけにする
+3. 返った成果物の path を `${CLAUDE_SKILL_DIR}/scripts/post-refuter-reply.py <logbook> --artifact <成果物の path> --candidate <候補の id>` に通す。`redact-reply` の成果物には必ず `--refuter-id <起動前に割り当てた担当の識別子>` を付ける。stdout の 1 行 (`refuter:<番号>`) をそのまま manifest のその候補の `reply` にする
 4. 次のどれかに当たった候補は、行を写さずに `reply` を null にし、`reply_error` に括弧の中の理由を書く — 返答の代わりを作らない
-   - subagent が error を返した (error)
+   - 担当が error を返したか、原本の取得・伏せ字処理が失敗した (実際の理由)
    - named query が `reply_unfinished` で止まった、または `transcript_unreadable` 以外の `cause` の `agent_transcript_unavailable` で止まった (`stopped` と、あれば `cause`)
    - named query か script が `stopped` の JSON なしに 0 以外で終えた (stderr)
    - named query がほかの `stopped` で止まり、transcript-query の返り値の読み方に従って直して問い直しても答えが無い (`stopped`)
 
 named query が `agent_transcript_unavailable` で `cause` が `transcript_unreadable` (読めない transcript か dir がある。やり直しても変わらない) の候補は、`reply_error` の未反証にしない。その候補を持つ issue を手順 5 の停止の形で返し、未反証の節には手順 3 の候補一覧を置き、manifest に含めない。停止理由には `stopped` と `cause` を書き、次の手順は「transcript を読める状態にしてから invoke し直す」とする。
 
-全候補の返答がそろったら、logbook の path と、止めた issue を除く入力の issue 番号の全件と、その全 issue の候補の一覧を作業ツリーの外の manifest に書いて `${CLAUDE_SKILL_DIR}/scripts/sort-refutations.py <manifest>` に通す (候補が 0 件でも通す)。manifest の形と振り分けの規則は `sort-refutations.py --help` (docstring) で確かめる。出力の `disposition` ごとに次へ置く (`swat-skills:refuter` が解決できないときは通さず、手順 4 の末尾の段落の停止に従う)。
+全候補の返答がそろったら、logbook の path と、止めた issue を除く入力の issue 番号の全件と、その全 issue の候補の一覧を作業ツリーの外の manifest に書いて `${CLAUDE_SKILL_DIR}/scripts/sort-refutations.py <manifest>` に通す (候補が 0 件でも通す)。manifest の形と振り分けの規則は `sort-refutations.py --help` (docstring) で確かめる。出力の `disposition` ごとに次へ置く (許可された代替も含めて反証者を確保できないときは通さず、手順 4 の末尾の段落の停止に従う)。
 
 - `落とす`: 反証の具体物とともに `### 落とした候補` — 承認する人が、どの候補をどの具体物で落としたかを確かめられる
 - `未反証`: `reason` を理由に、その issue のブロックの「未反証 — 承認材料にしない」の節 — 反証を経ない指摘が反証済みの指摘と並ぶと、承認する人がどれを確かめ直すべきか見分けられない
@@ -152,7 +156,7 @@ named query が `agent_transcript_unavailable` で `cause` が `transcript_unrea
 
 振り分けを終えたら、返答の行に acknowledgement を書く (`logbook ack <logbook> --reader reviewer <行の番号>...`)。対象は manifest の null でない `reply` と、当て直す前に控えた値で、同じ値は 1 回だけ渡す。対象が 1 つも無ければ書かない。
 
-`swat-skills:refuter` が解決できないときは、どの issue にも提案を返さずに停止する。issue ごとに手順 5 の停止の形で、停止理由 (error が挙げた available agents)、その issue の候補一覧 (「未反証 — 承認材料にしない」と見出しに明記する)、次の手順 (swat-skills plugin の agent が読み込まれる状態にしてから再実行する) の 3 つを返す。`general-purpose` で代わりにすると、反証が指名した agent 定義の読み方を通らないまま、通ったように見える。
+許可された代替も含めて反証者を確保できないときは、どの issue にも提案を返さずに停止する。issue ごとに手順 5 の停止の形で、停止理由 (担当を確保できなかった理由)、その issue の候補一覧 (「未反証 — 承認材料にしない」と見出しに明記する)、次の手順 (再開条件を満たしてから再実行する) の 3 つを返す。
 
 ## 5. 提案を返す
 

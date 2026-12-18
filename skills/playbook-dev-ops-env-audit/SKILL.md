@@ -20,7 +20,7 @@ metadata:
 
 ## step
 
-1. 原則の索引を Read する。`${CLAUDE_SKILL_DIR}/../principle-index/SKILL.md` を Read し、索引の読み方に従って今回の作業に当たる leaf を読む。本 playbook は索引を内蔵していないので、この step を飛ばすと原則が 1 つも手元に来ない。以降の step が `principle-*` を名指ししたときも、索引の読み方に従う。
+1. 最初の工程の前に `${CLAUDE_SKILL_DIR}/../agent-routing/SKILL.md` を Read し、委譲の要否と各役の担当を決める。原則の索引を Read する。`${CLAUDE_SKILL_DIR}/../principle-index/SKILL.md` を Read し、索引の読み方に従って今回の作業に当たる leaf を読む。本 playbook は索引を内蔵していないので、この step を飛ばすと原則が 1 つも手元に来ない。以降の step が `principle-*` を名指ししたときも、索引の読み方に従う。
 
 2. 対象 repo と範囲を決める。点検する repo (既定は cwd の repo) と、範囲 (開発・運用・横断のうち点検するもの。指定が無ければ全部) を 1 文で書く。書かないと、人の想定とずれた repo や範囲を点検する。対象 repo の作業ツリーには書き込まない — 計測 (gate・lint・依存の入れ直しを含む) は、必ず作業ツリーの外の一時 dir へ複製して動かす。
 

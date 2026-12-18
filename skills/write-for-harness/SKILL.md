@@ -9,6 +9,8 @@ description: CLAUDE.md / .claude/rules/ / SKILL.md 指示文 / hook 注入文 / 
 
 # write-for-harness
 
+最初の工程の前に `${CLAUDE_SKILL_DIR}/../agent-routing/SKILL.md` を Read し、委譲の要否と各役の担当を決める。
+
 Inferential harness (CLAUDE.md / `.claude/rules/` / SKILL.md 指示文 / hook 注入文 / agent 定義) を書く手順。決定論的に動く Computational 側 (settings / permission / hook script / gate) は本 skill の対象外。Computational を書く規範は呼び出し元のフローに委ね、レビュー手順は `claude-config-review` が持つ。
 
 呼び出し元向けの契約 (渡す args・検証の範囲の宣言・反映を終えられなかったときの返し方、戻った後に通す変更 path の照合など) は `${CLAUDE_SKILL_DIR}/references/caller-contract.md` に置いてある。他の skill からでも自分の session から直接でも、同じ file を同じ変更のまとまり (CL を切る運用ならその CL) でもう一度 invoke するときは、invoke の前に契約の「検証の範囲」を Read して `省く` を宣言するかを決める — 本 skill は前の invoke を数えないので、宣言が無いと毎回検証が走る。人が文面を承認した変更を書かせるときも、invoke の前に同節を Read して `文面は承認済み` を宣言する。
@@ -104,12 +106,12 @@ ${CLAUDE_SKILL_DIR}/scripts/check-instruction-text.py lint <対象 file>
 
 呼び出し元が invoke 直前の同じ turn で `省く` と宣言していれば、どちらも起動せずに手順 5 へ進み、手順 5 の報告に `検証省略: 呼び出し元の宣言` と書く。宣言が無ければ、下の各 subagent の条件で起動する。
 
-起動するものは `Agent` tool で同一 message 内で起動し、報告は各 subagent の最終メッセージで受け取る。どちらも結果を受け取るだけの役割なので `name` を付けない。深さは agent 定義が持つので `model` / `effort` 引数は渡さない。`name` と `model` / `effort` が外れた呼び出しには、Agent の PreToolUse hook が案内を返す。手順・返答の schema も agent 定義が持つので、prompt には下の script が組み立てた stdout だけを渡す。
+各役から独立した最終報告を受け取る。Agent tool で起動する場合、結果を受け取るだけの役に `name` を付けない。
 
-- **検証 subagent**: 書いた file の文面を component 別 reference に照らし、当たる設計 doc があれば (`設計 doc は後段` の宣言が無いとき) その設計 doc にも照らす。条件なしで起動する。`subagent_type: swat-skills:harness-component-reviewer` で指名する
-- **構造 reviewer**: 書いた内容の**配置**が正しいかを harness 全体の中で見る。この invoke が新規作成か、当てたパッチに追加・外出しがあれば、対象が 1 ファイルでも 1 つ起動する。無ければ起動せず、手順 5 の報告に `構造レビュー省略: 配置が新しく決まるパッチなし` と書く — 書き換え・削除・統合と、報告だけにしたパッチ (分割を含む) は既存の行の置き場を変えないので、配置を見る対象が無い。`subagent_type: swat-skills:harness-structure-reviewer` で指名する
+- **検証 subagent**: 書いた file の文面を component 別 reference に照らし、当たる設計 doc があれば (`設計 doc は後段` の宣言が無いとき) その設計 doc にも照らす。条件なしで起動する。`swat-skills:harness-component-reviewer` の役に頼む
+- **構造 reviewer**: 書いた内容の**配置**が正しいかを harness 全体の中で見る。この invoke が新規作成か、当てたパッチに追加・外出しがあれば、対象が 1 ファイルでも 1 つ起動する。無ければ起動せず、手順 5 の報告に `構造レビュー省略: 配置が新しく決まるパッチなし` と書く — 書き換え・削除・統合と、報告だけにしたパッチ (分割を含む) は既存の行の置き場を変えないので、配置を見る対象が無い。`swat-skills:harness-structure-reviewer` の役に頼む
 
-名前が解決しないときは `general-purpose` で代替しない — 代替すると model・effort・tools が呼び出し元の値へ黙って戻り、指名した深さで見たように見える。2 つの結果は互いに独立しているので、解決した側の結果だけで手順 5 へ進む。解決しなかった側の結果を報告する位置 (検証 subagent なら findings、構造 reviewer なら `structural_proposals`) に、代わりに `<検証|構造>レビュー未実施: <error が挙げた available agents>` と次の手順 (swat-skills plugin の agent が読み込まれる状態にしてからレビューをやり直す) を書く。
+条件を満たす担当が見つからなければ未実施とする。2 つの結果は互いに独立しているので、解決した側の結果だけで手順 5 へ進む。解決しなかった側の結果を報告する位置 (検証 subagent なら findings、構造 reviewer なら `structural_proposals`) に、代わりに `<検証|構造>レビュー未実施: <実際の理由>` と、その理由に応じた再開条件・やり直すレビュー を書く。
 
 2 つの prompt は次の script で組み立て、stdout をそのまま prompt にする。script が exit 非 0 で終わったら、その subagent は起動しない。結果の位置には `<検証|構造>レビュー未実施: prompt を作れなかった (<stderr の 1 行>)` を書く。次の手順は、stderr の原因を直してから、その subagent だけをやり直すこと。
 

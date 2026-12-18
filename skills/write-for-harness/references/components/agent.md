@@ -6,25 +6,24 @@ agent 定義 (`.claude/agents/<name>.md` / plugin の `agents/<name>.md`) を新
 
 ## 責務
 
-agent 定義は、名前で指名される subagent の本文 (system prompt) と実行条件 (`tools` / `model` / `effort`) をまとめた markdown ファイル。呼び出し元は Agent tool の `subagent_type` に名前を渡すだけで、役割の手順と深さは定義側が持つ。
+agent 定義は、名前で指名される subagent の本文 (system prompt) と実行条件 (`tools` / `model` / `effort`) をまとめた markdown ファイル。呼び出し元は Agent tool の `subagent_type` に名前を渡して役の手順を読み込む。
 
-- **inline subagent との違い**: inline subagent は呼び出し元が prompt に手順を書く。model は環境変数 `CLAUDE_CODE_SUBAGENT_MODEL` があればその値、無ければ呼び出し元のセッションの model になる。effort は、呼び出し元と同じ model ならセッションの effort を継承し、違う model ならその model に保存された effort かその既定で動く。agent 定義は手順・tool・model・effort を 1 箇所に固定する。
+- **inline subagent との違い**: inline subagent は呼び出し元が prompt に手順を書く。model は環境変数 `CLAUDE_CODE_SUBAGENT_MODEL` があればその値、無ければ呼び出し元のセッションの model になる。effort は、呼び出し元と同じ model ならセッションの effort を継承し、違う model ならその model に保存された effort かその既定で動く。配布 agent 定義は手順と tool の範囲を持つ。
 - **定義に書かないもの**: 起動の作法は呼び出し元 skill の本文に書く。書き方の規範は本書の「起動の仕方」が持つ。
 
 ## 切り出す条件
 
 inline subagent を agent 定義に切り出すのは、次の**どれか 1 つ**に当たるとき。どれにも当たらなければ inline のままにする — 定義を増やすと、呼び出し元を読むだけでは手順が見えなくなり、保守する file も増える。
 
-1. **呼び出し元のセッションと違う model / effort が要る**。skill frontmatter の `model` / `effort` では、skill が Agent tool で起こす subagent の深さを固定できない ([skill](./skill.md) の frontmatter の表)。
+1. **repo 固有の定義で、呼び出し元のセッションと違う model / effort が要る**。skill frontmatter の `model` / `effort` では、skill が Agent tool で起こす subagent の深さを固定できない ([skill](./skill.md) の frontmatter の表)。
 2. **tool を絞る必要がある**。外部の人が書きうる文を読む役割 (範囲は「tools」節)や、作業ツリーを書き換えさせたくない役割。
 3. **同じ役割の prompt が 2 つ以上の呼び出し元にある**。手順を呼び出し元ごとに持つと、片方だけ直って食い違う。
 
 ## model と effort の置き場
 
-- **定義の frontmatter に `model` と `effort` を両方書く (例外は下の `model: inherit` の役割)。** 既定値と同じでも書く — 既定はモデルごとに違い、書いていないと定義を読んでも深さが決まらない。選び方は [models](../models.md) の「`model:` frontmatter 選定基準」と「effort の使いどころ」。
-- **呼び出し元は Agent tool の `model` / `effort` 引数を渡さない。** `model` 引数は frontmatter より優先される。渡すと定義に固定した値が呼び出し元ごとに書き換わり、深さの置き場が散る。agent 定義に解決する指名に渡すと、Agent の PreToolUse hook が外すよう案内する。
+- 配布する役には Claude 用の既定値として `model` と `effort` を書く。役に必要な判断を共通の要求性能表に載せる。実際に起動する model と effort は対象 repo の方針に従う。
+- repo 固有の定義で model を固定するときは effort も書く。Agent tool の model 引数は定義より優先される。
 - **環境変数 `CLAUDE_CODE_EFFORT_LEVEL` は frontmatter の `effort` より優先される。** 設定されている環境では、定義ごとに変えた effort が全部その値に揃う。
-- **`model: inherit` は、呼び出し元のセッションと同じ深さで動くこと自体が役割の要件であるものに限る。** この役割では `effort` を書かず、セッションの effort で動かす。並列に作業を分け持つ役割でも、役割に要る深さを定義の側で決められるなら、`model` と `effort` を固定する — inherit にすると、人が対話のために選んだ effort が並列の数だけ費用に掛かる。
 
 ## prompt cache の TTL
 
@@ -75,7 +74,7 @@ haiku を選ぶのは、次の **4 つをすべて**満たす仕事だけ。1 �
 
 - **報告は subagent の最終メッセージで受け取る。** 最終メッセージは完了時に呼び出し元へ届くので、prompt に「SendMessage で報告を送れ」と書かない。書くと、報告を送らないまま止まった subagent への催促の往復が要る。並列にしたいときは同じ message で複数起こす。
 - **`name` は、起動後に追加の依頼を送る宛先が要る役割にだけ付ける** (merge まで依頼を受け続ける等)。結果を受け取るだけの役割には付けない。
-- **指名した名前が解決しないとき、`general-purpose` で代わりに起こさない。** 代わりに起こすと model・effort・tools が定義の値から黙って外れ (環境の既定か呼び出し元の値になる)、指名した深さで動いたように見える。名前が解決しなかったことを報告し、その agent の結果に依存する工程は進めない (独立に走った他の結果は使ってよい)。
+- **指名した名前が解決しないときは、対象 repo の方針と役の契約を照らす。** 手順・権限・要求性能を守れる代替を方針が許す場合に限って使い、確保できなければその結果に依存する工程を止める。
 - **同じ大きな入力 (差分・rubric など、prompt の大半を占めるもの) を、Read を持つ複数の subagent へ渡すときは、prompt には file の絶対 path を書く。** 既存の file はその path を渡し、新しく作るなら作業ツリーの外に置く。コマンドの出力は redirect で file へ書く。prompt へ貼ると、呼び出し元が同じ内容を起動の数だけ出力するので output token と待ち時間が増え、書き写しで中身が変わりうる。作業ツリーの中に新しく作ると commit に混ざる。
 
 ## 仕様
@@ -104,7 +103,7 @@ agent 定義を新設・編集する前、または skill に subagent の起動
 - [ ] 同じ大きな入力を Read を持つ複数の subagent へ渡すなら、file の path で渡しているか (新しく作るなら作業ツリーの外)
 - [ ] 呼び出し元の prompt が、定義の本文と同じ手順を書き写していないか
 - [ ] 対象を評価させる役割 (reviewer など) なら、定義の本文・呼び出し元の依頼文・呼び出し元の skill の本文を [writing](../writing.md) の「事後に評価させる指示 (I/Sensor)」に照らしたか
-- [ ] skill の本文が、agent 定義の指名に `model` / `effort` 引数を渡させていないか (呼び出しの検査は PreToolUse hook が持つ)
+- [ ] 対象 repo が起動時に指定した項目ごとに、呼び出し元がその指定を配布定義の既定値より優先するか
 - [ ] 報告を最終メッセージで受け取る形か (prompt で SendMessage による報告を求めていないか)
 
 ## アンチパターン

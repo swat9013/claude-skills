@@ -24,6 +24,14 @@ Codex で使える named query は `human-words`・`scan-prompts`・`select-prom
 
 Codex の ad-hoc では、`sql/claude.sql` の view は定義されない。subagent は独自の session id を持つ。使用量の列は、入力 token がキャッシュ読取を含まず、出力 token が推論の token を含まない。キャッシュ作成の列は、Codex の記録から読まない (未対応) ので常に 0 で、キャッシュ作成が無かった証拠にならない。
 
+## agent id のない担当の報告
+
+完了を確かめた最終報告 1 件の UTF-8 原本を標準入力に渡す。lake を開かず、`last-reply` と同じ伏せ字処理だけを行う。空白だけや読めない入力は停止する。出力は `path` と `rows` (1)。成果物の 1 行の `reply` に本文を持ち、`contract.source` は `report-file`。
+
+```bash
+${CLAUDE_SKILL_DIR}/scripts/transcript_query.py redact-reply --consumer <出力 dir 名> < <原本の path>
+```
+
 ## named query
 
 集計や切り出しは、次の一覧の問いを呼ぶ。一覧に無い問いは「ad-hoc の問い」へ進む。

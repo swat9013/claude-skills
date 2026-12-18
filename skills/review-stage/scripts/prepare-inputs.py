@@ -573,6 +573,7 @@ def prompts(args: argparse.Namespace) -> dict:
     if "defect" in run:
         texts["defect"] = _render("defect", {
             "BASE": round_state["base"],
+            "HEAD": round_state["head"],
             "REVIEW_INSTRUCTIONS": DEFECT_REVIEW_INSTRUCTIONS.format(body=review_md.read_text().rstrip("\n")) if review_md else "",
         })
     if "principle" in run:

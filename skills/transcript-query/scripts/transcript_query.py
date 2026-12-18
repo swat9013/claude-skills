@@ -638,6 +638,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--source", choices=sorted(SOURCES), default="claude")
     parser.add_argument("--lake", type=Path)
     commands = parser.add_subparsers(dest="command", required=True)
+    reply = commands.add_parser("redact-reply")
+    reply.add_argument("--consumer", required=True)
     named = commands.add_parser("named")
     named.add_argument("name")
     named.add_argument("--consumer", required=True)
@@ -653,11 +655,29 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _redact_reply(consumer: str) -> dict[str, Any]:
+    """完了した報告の原本だけを標準入力で受ける。lake は開かない。"""
+    try:
+        body = sys.stdin.buffer.read().decode("utf-8")
+        if not body.strip():
+            raise Stopped("bad_argument", "報告の原本が空です")
+        with duckdb.connect(config={"enable_external_access": "false"}) as con:
+            con.execute(PRELUDE_SQL.read_text(encoding="utf-8"))
+            rows = con.execute("SELECT lake_redact_secrets(?)", [body]).fetchall()
+        path = _write_result(consumer, "redact-reply", ["reply"], rows, {"source": "report-file"})
+    except (UnicodeError, OSError, duckdb.Error) as exc:
+        raise Stopped("bad_argument", "報告の読み込み・伏せ字処理・保存に失敗しました") from exc
+    return {"path": str(path), "rows": 1}
+
+
 def main(argv: list[str]) -> int:
     args = _parser().parse_args(argv)
     source = SOURCES[args.source]
     lake = args.lake or source.default_lake()
     try:
+        if args.command == "redact-reply":
+            print(json.dumps(_redact_reply(args.consumer)))
+            return 0
         window = Window(_epoch(args.since), _epoch(args.until))
         if args.command == "ad-hoc":
             result = run_ad_hoc(lake, args.sql, args.limit, args.consumer, window, source)
