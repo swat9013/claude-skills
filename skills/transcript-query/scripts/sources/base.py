@@ -27,6 +27,8 @@ class TranscriptSource:
 
     `resolve_session` は session id を名指しの transcript の path へ解決する。None を返すと、SQL が
     `named_session_id` から解決する。`variables` は adapter の SQL が読む変数。`queries` が None なら全 named query に答える。
+    `detects_runtime` は実行環境の印を調べる。継承されうるセッション ID だけでは環境を識別しない。
+    `current_session_id` は現在の識別子を返す関数。識別子を取る関数を持たない adapter には呼び出し元が ID を渡す。
     """
 
     name: str
@@ -36,6 +38,11 @@ class TranscriptSource:
     resolve_session: Callable[[Path, str], str | None] = _no_session
     variables: Callable[[], dict[str, Any]] = dict
     queries: frozenset[str] | None = None
+    current_session_id: Callable[[], str | None] | None = None
+
+    detects_runtime: Callable[[], bool] = lambda: False
+    read_instruction: str = "Read tool で 対象 file の絶対 path を開き、本文を読む。"
+    help_text: str = ""
 
     @property
     def sql(self) -> Path:

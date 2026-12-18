@@ -661,3 +661,21 @@ FROM (
     FROM (SELECT *, later_requests > 0 OR synthetic_blocks > 0 OR unknown_blocks > 0 OR other_tool_uses > 0 AS stopped
           FROM summary)
 );
+
+
+-- history は Read の試行を従来の規則で数える。現在の照合には対応する成功結果が要る。
+CREATE MACRO lake_requires_read_evidence() AS false;
+CREATE MACRO lake_read_evidence_rows(outcomes) AS TABLE
+    SELECT target_path,
+           CASE WHEN paired AND outcome_base <> 'unknown' THEN outcome_base = 'success' END AS read_succeeded,
+           NULL::VARCHAR AS missing_path,
+           outcome_base NOT IN ('error', 'user-reject') AS counted_in_history
+    FROM query_table(outcomes)
+    WHERE tool = 'Read' AND target_path <> '';
+
+-- 読み取りの証拠が隠れうるのは名指しした session の subagent が置かれる dir だけ。
+CREATE MACRO lake_dir_may_hide_read_evidence(rel) AS
+    lake_in_named_session(rel) AND (
+        rel = getvariable('named_session')
+        OR regexp_full_match(rel, '[^/]+/[^/]+/subagents(/workflows(/[^/]+)?)?')
+    );

@@ -65,7 +65,7 @@ script が決めるのは機械で決まる分だけで、次は読んで決め�
 
 **読んだかを確かめる**: 規範を読んだことは、出力の `読んだ規範:` の行の申告ではなく、この session の transcript の観測で確かめる。次の 2 つを順に行う。
 
-1. この context で `swat-skills:transcript-query` をまだ invoke していなければ、問う前に Skill tool で invoke する。同 skill の起動は network を要しうる (依存を取得する) ので、この手順は取得先へ network が通ることを前提にする。以降は、その invoke が返した本文の起動の形で named query `session-reads` を問う。invoke し直すのは、その本文を context で読めなくなったときだけにする。条件 `session_id` にこの session の id `${CLAUDE_SESSION_ID}` を、`--consumer` に `ready-for-agent-review` を渡す。成果物は、この session の main と全 subagent の Read のうち、結果が失敗でないものを数える。確かめられるのは、同じ session のどれかの agent が読んだことまでで、どの agent が読んだかは区別しない
+1. `swat-skills:transcript-query` の本文を開き、同じ context では再利用する。同 skill の起動は network を要しうる (依存を取得する) ので、この手順は取得先へ network が通ることを前提にする。以降は、その本文の起動の形で named query `session-reads` を問う。本文を開き直すのは、その本文を context で読めなくなったときだけにする。条件 `session_id` にこの session の id `${CLAUDE_SESSION_ID}` を、`--consumer` に `ready-for-agent-review` を渡す。成果物は、この session の main と全 subagent の Read のうち、結果が失敗でないものを数える。確かめられるのは、同じ session のどれかの agent が読んだことまでで、どの agent が読んだかは区別しない
 2. 成果物の path を `${CLAUDE_SKILL_DIR}/scripts/norm-coverage.py check --required <上で保存した file> --reads <成果物の path>` に通す。exit 0 なら覆われている。exit 1 は `uncovered` の file を手順 2 で Read していないことを示す。全 issue を手順 5 の停止の形で返し、停止理由に `uncovered` の path と why を並べ、未反証の節は「候補なし」、次の手順は「挙がった file を Read してから invoke し直す」とする
 
 次のときも、読んだと確かめられないので、全 issue を同じ停止の形 (未反証の節は「候補なし」) で返す。停止理由には、原因に加えて上で保存した file の `required` に並んだ path を全件並べる (どれも読んだと確かめられていない規範として呼び出し元へ返す)。次の手順は原因ごとに書く。
@@ -137,7 +137,7 @@ refuted: <true / false>
 返答は、親が打ち直さずに logbook の行へ写す — 打ち直すと逐語でなくなり、script が読めない形の返答を読める形に直した保存物が反証の結果に混ざる。named query が返す返答は既知の形の秘密を `***` に伏せてあり、行の本文はその伏せ字のうえでの逐語になる。Agent tool の結果から伏せ字を戻すと打ち直しになり、invoke の後も消さない logbook に秘密が残るので、戻さない。写し方は次のとおり。
 
 1. 手順 4 の始めに (候補が 0 件でも)、この invoke 用の logbook を、`mktemp -d` で作業ツリーの外に作ったディレクトリの中に作る (`logbook create <logbook> --writer reviewer --writer refuter`)。logbook は host に入れた `logbook` の CLI で読み書きする。invoke を終えても消さない — 行を読んだかを後から logbook で確かめられるようにする
-2. agent id がない場合は起動側が候補ごとに完了済みの最終回答だけを作業ツリー外の非公開 dir に逐語で保存し、`redact-reply` にその原本を標準入力で渡す (`--consumer` は `ready-for-agent-review`)。agent id がある場合は named query `last-reply` を問う。条件 `agent_id` には返った refuter の agent id を、`--consumer` には `ready-for-agent-review` を渡す。この context で `swat-skills:transcript-query` をまだ invoke していなければ、問う前に Skill tool で invoke する。以降は、その invoke が返した本文の起動の形で問う。invoke し直すのは、その本文を context で読めなくなったときだけにする
+2. agent id がない場合は起動側が候補ごとに完了済みの最終回答だけを作業ツリー外の非公開 dir に逐語で保存し、`redact-reply` にその原本を標準入力で渡す (`--consumer` は `ready-for-agent-review`)。agent id がある場合は named query `last-reply` を問う。条件 `agent_id` には返った refuter の agent id を、`--consumer` には `ready-for-agent-review` を渡す。`swat-skills:transcript-query` の本文を開き、同じ context では再利用する。以降は、その本文の起動の形で問う。invoke し直すのは、その本文を context で読めなくなったときだけにする
 3. 返った成果物の path を `${CLAUDE_SKILL_DIR}/scripts/post-refuter-reply.py <logbook> --artifact <成果物の path> --candidate <候補の id>` に通す。`redact-reply` の成果物には必ず `--refuter-id <起動前に割り当てた担当の識別子>` を付ける。stdout の 1 行 (`refuter:<番号>`) をそのまま manifest のその候補の `reply` にする
 4. 次のどれかに当たった候補は、行を写さずに `reply` を null にし、`reply_error` に括弧の中の理由を書く — 返答の代わりを作らない
    - 担当が error を返したか、原本の取得・伏せ字処理が失敗した (実際の理由)

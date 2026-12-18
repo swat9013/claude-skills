@@ -19,13 +19,13 @@ CL を出す前の差分を、差分の重さで選んだ **レビュー段階**
 
 **同時に立てる subagent の上限**: 5 体。本 skill を並列に走らせる呼び出し元は、1 巡が同時に占める subagent をこの値で数える。
 
-進行役・担い手・反証者のどれを起動する前にも、`${CLAUDE_SKILL_DIR}/../claude-config-reference/references/wait-for-report.md` を Read する (同じ context で Read 済みなら読み直さない)。起動と待ちは、その文書のとおりに行う。
+進行役・担い手・反証者の起動前に、対象 repo が許す起動経路と、その完了待ち・報告取得の手順を確認する。Agent tool の待ち方は `${CLAUDE_SKILL_DIR}/../claude-config-reference/references/wait-for-report.md` を引く。
 
 ## 進行の置き場
 
 範囲・段階・Spec 源の確定と入力の準備 ([references/runner.md](references/runner.md)) は、各巡の **進行役** が進める。手順 2 の担い手の起動から手順 5 までは、呼び出し元が進める。担い手の起動と区分は呼び出し元が行う。
 
-`${CLAUDE_SKILL_DIR}/../agent-routing/SKILL.md` を Read し、対象 repo の指示に従って各役の担い手を決める。呼び出し元は PR・MR 本文が既にあれば file に置いて args に `pr-body=<file>` を足し、自分が進行役なら同じ手順で入力をそろえる。委ねる場合の prompt は次の形だけにする (作業の経緯を足さない)。
+`${CLAUDE_SKILL_DIR}/../agent-routing/SKILL.md` を Read し、対象 repo の指示に従って各役の担い手を決める。各担当は役の定義と権限の範囲を守る。独立した担当には本文所定の入力だけを渡し、作者の作業文脈から分ける。役に必要な条件がそろわない場合は [references/launch-failures.md](references/launch-failures.md) に従う。呼び出し元は PR・MR 本文が既にあれば file に置いて args に `pr-body=<file>` を足し、自分が進行役なら同じ手順で入力をそろえる。委ねる場合の prompt は次の形だけにする (作業の経緯を足さない)。
 
 ```
 最初の message で、次のコマンドの起動と file の Read をすべて並べる (`docs/agents/` の file は、対象 repo に無ければ無いものとして進む)。コマンドの出力と file の中身は、その応答の結果として全文を受け取る (変数に入れて後の応答で表示し直さない・途中で切らない)。以降も、読んだもの・撃ったものの結果は同じ応答の結果で受け取り、1 つの message に並べられる呼び出しは並べる。続けて runner.md の手順を「範囲」から「入力をそろえる」まで進めて、同書の「進行役の報告」を返す。
@@ -47,7 +47,7 @@ file:
 
 - 手順 5 の停止出力が届いたら、それを本 skill の出力にして終える
 - 「進行役の報告」の形が届いたら、手順 2 の担い手の起動へ進む
-- どちらも届かないとき (起動できなかったとき、または報告を返さずに止まったとき。後者の見分け方は冒頭で Read した `wait-for-report.md` に従う) は、[references/launch-failures.md](references/launch-failures.md) の「進行役の報告が届かない」を Read して進める
+- どちらも届かないとき (起動できなかったとき、または報告を返さずに止まったとき。起動経路の完了状態と取得した報告本文で判定する) は、[references/launch-failures.md](references/launch-failures.md) の「進行役の報告が届かない」を Read して進める
 
 ## 1. 範囲・段階・Spec 源を確定する
 
@@ -108,7 +108,7 @@ prompt は進行役の報告の `prompts:` 行の `adversarial` の file の pat
 
 起動した全観点の最終報告を待って手順 3 へ進む。ほかの観点がそろってから 10 分たっても欠陥探しが終わらなければ、その task だけを止めて失敗として扱う。最終報告が届いたとは、その観点の報告の本文 (指摘の一覧か、指摘なしの旨か、`入力を読めず:` の行) を会話の中で読める状態をいう。本文の届く先は tool の戻り・完了通知の `<result>`・別の message のどれかで、前の 2 つが起動の通知か別の message の案内なら、それは本文ではない。案内された message の本文を読む。完了通知の `<summary>` と `<status>` は、担い手が止まった事実だけを示す。指摘を持たないので、そこから節を書かない。
 
-起動した観点を 1 つずつ挙げて本文の有無を確かめ、本文の無い観点が残る間は、完了通知だけが届いた観点も含めて、手順 3 へ進まず、その観点の節も書かずに待つ。ただし、報告を返さずに止まった観点 (見分け方は冒頭で Read した `wait-for-report.md` に従う) は待ちを終える。reviewer・攻撃役なら、[references/launch-failures.md](references/launch-failures.md) の「reviewer・攻撃役・反証者が報告を返さずに止まった」を Read して進める。欠陥探しと進行役は、それぞれの節の分岐に従う。本文は別の作業の tool 呼び出しが続く間は届かないことがあるので、先に別の作業を進めたときも、終えてから同じように確かめる。
+起動した観点を 1 つずつ挙げて本文の有無を確かめ、本文の無い観点が残る間は、完了通知だけが届いた観点も含めて、手順 3 へ進まず、その観点の節も書かずに待つ。ただし、報告を返さずに止まった観点 (起動経路の完了状態と取得した報告本文で判定する) は待ちを終える。reviewer・攻撃役なら、[references/launch-failures.md](references/launch-failures.md) の「reviewer・攻撃役・反証者が報告を返さずに止まった」を Read して進める。欠陥探しと進行役は、それぞれの節の分岐に従う。本文は別の作業の tool 呼び出しが続く間は届かないことがあるので、先に別の作業を進めたときも、終えてから同じように確かめる。
 
 その巡で走らせる観点のうち、起動できたものが 0 本の巡は、手順 3 へ進まない。[references/launch-failures.md](references/launch-failures.md) の「起動できた観点が 0 本の巡」の条件と注記の規則に従い、次の出力を本 skill の出力にする。
 

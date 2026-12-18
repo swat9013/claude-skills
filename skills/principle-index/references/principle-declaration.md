@@ -1,6 +1,6 @@
 # 原則の申告
 
-判断に当てた原則を成果物に申告し、申告した原則の leaf をこの session で読んだかを確かめる手順。本書を Read させた手順が、この session の id を渡す。渡された id が、変数の literal のまま (`$` で始まる) なら、本書を Read させた playbook を開いた側が渡した id と読み替え、渡されていなければ空として扱う。本書の `${CLAUDE_SKILL_DIR}` は、本書を置いた `references/` の親ディレクトリと読み替える。
+判断に当てた原則を成果物に申告し、申告した原則の leaf をこの session で読んだかを確かめる手順。呼び出し元から渡された session ID は照合の補助引数に使う。変数の literal のまま (`$` で始まる) なら、playbook を開いた側から渡された値を使い、それも無ければ省く。本書の `${CLAUDE_SKILL_DIR}` は、本書を置いた `references/` の親ディレクトリと読み替える。
 
 ## 申告
 
@@ -10,9 +10,9 @@
 
 ## 確かめ
 
-1. 申告の行を、最終返答にも CL の説明文にも書く前に、作業ツリーの外の file に書く。「なし」なら 2 以降を通さない
-2. この context で `swat-skills:transcript-query` をまだ invoke していなければ Skill tool で invoke し、その本文の起動の形で named query `session-reads` を問う。条件 `session_id` に渡された session の id を、`--consumer` に `declared-principles` を渡す
+1. 申告の行を、最終返答にも CL の説明文にも書く前に、作業ツリーの外の file に書く。「なし」なら 2 以降を通さない。`${CLAUDE_SKILL_DIR}/scripts/check-declared-principles.py --declared <1 の file> --list-paths` を実行して、照合対象の絶対 path の配列を取る。名前はあるが対象が 0 件なら、索引を参照して名前を直してから進む
+2. [transcript-query の「現在のセッションでの読み取りの照合」](../../transcript-query/SKILL.md#現在のセッションでの読み取りの照合) の `current-reads` を `--consumer declared-principles` と、配列の各 path を `--path` で渡して実行する。leaf は索引が指定する読み方で読む。読み方をまだ取得していなければ、索引の手順で取得し、申告した leaf をその読み方で開いて判断に照らし直す
 3. `${CLAUDE_SKILL_DIR}/scripts/check-declared-principles.py --declared <1 の file> --reads <2 の成果物の path>` を走らせ、exit code で分ける
    - 0: 結果の行を「確かめ: 申告した原則はこの session で読んだ」とする
-   - 1 で、stdout が `unread` と `unknown` を持つ JSON として読める: 出力の `unread` の leaf を Read し、その leaf が変えたとした判断を leaf に照らし直す。判断が変われば変更と申告を直す。`unknown` の名前は索引にある名前に直すか行を消す。直したら 1 から通し直す。変更を直したなら、直した変更を、本書を Read させた手順の検証とレビューの step に通し直す
-   - それ以外 (exit 1 でも stdout が JSON として読めない・exit 2 で申告の行から名前を読めない・渡された id が `$` で始まるか空・named query が `stopped` で止まった・起動に失敗した): 止めずに、結果の行を「確かめ: 未確認 — <原因 1 行>」とする
+   - 1 で、stdout が `unread` と `unknown` を持つ JSON として読める: 出力の `unread` の leaf を同じ読み方で読み、その leaf が変えたとした判断を leaf に照らし直す。判断が変われば変更と申告を直す。`unknown` の名前は索引にある名前に直すか行を消す。直したら 1 から通し直す。変更を直したなら、直した変更を、本書を Read させた手順の検証とレビューの step に通し直す
+   - それ以外 (exit 1 でも stdout が JSON として読めない・exit 2 で申告の行から名前を読めない・照合が `stopped` で止まった・起動に失敗した): 止めずに、結果の行を「確かめ: 未確認 — <原因 1 行>」とする

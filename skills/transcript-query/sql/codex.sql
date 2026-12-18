@@ -27,12 +27,13 @@ FROM headers
 GROUP BY path;
 
 SET VARIABLE agents = (SELECT list(rel) FROM lake_codex_rollout JOIN lake_entry USING (path) WHERE is_agent);
--- session id で名指すと、その id の main の rollout がちょうど 1 つでなければ止まる。
+-- session id で名指すと、問いの母集団に含まれる同じ id の rollout がちょうど 1 つでなければ止まる。
 SET VARIABLE named_session = CASE WHEN getvariable('named_session_id') IS NULL THEN getvariable('named_session')
     ELSE (SELECT CASE WHEN count(*) = 1 THEN regexp_replace(first(rel), '\.jsonl$', '')
                       ELSE error('ambiguous_session') END
           FROM lake_codex_rollout JOIN lake_entry USING (path)
-          WHERE session_id = getvariable('named_session_id') AND NOT is_agent) END;
+          WHERE session_id = getvariable('named_session_id')
+            AND list_contains(getvariable('population'), CASE WHEN is_agent THEN 'subagent' ELSE 'main' END)) END;
 
 -- rollout は日付の dir に置かれ、subagent かは file の置き場でなく session_meta が決める。
 CREATE MACRO lake_file_kind_of(rel) AS
@@ -234,3 +235,76 @@ CREATE VIEW lake_question_answer AS
 SELECT NULL::VARCHAR AS path, NULL::VARCHAR AS transcript_kind, NULL::BIGINT AS line_seq, NULL::VARCHAR AS record_uuid,
        NULL::VARCHAR AS ts, NULL::BIGINT AS question_no, NULL::VARCHAR AS question, NULL::VARCHAR AS answer
 WHERE false;
+
+CREATE MACRO lake_requires_read_evidence() AS true;
+-- 名指しした rollout 自体が母集団で、別の dir に続きの transcript を持たない。
+CREATE MACRO lake_dir_may_hide_read_evidence(rel) AS false;
+
+-- Only the literal single-file cat call is evidence. The custom exec wrapper evaluates JavaScript,
+-- so matching a fragment inside the wrapper would not establish that the command ran.
+CREATE VIEW lake_strict_read_evidence AS
+WITH calls AS (
+    SELECT path, line_seq, item_kind, json_extract_string(p, '$.call_id') AS call_id,
+           count(*) OVER (PARTITION BY path, json_extract_string(p, '$.call_id')) AS call_count,
+           CASE
+               WHEN item_kind = 'function_call' AND json_extract_string(p, '$.name') = 'exec_command'
+                   THEN lake_json_value(p, '$.arguments')
+               WHEN item_kind = 'custom_tool_call' AND json_extract_string(p, '$.name') = 'exec'
+                   THEN try_cast(regexp_extract(json_extract_string(p, '$.input'),
+                       '^\s*text\(await tools\.exec_command\((\{[^\r\n]*\})\)\);?\s*$', 1) AS JSON)
+           END AS arguments
+    FROM lake_codex_event
+    WHERE item_kind IN ('function_call', 'custom_tool_call', 'local_shell_call')
+), reads AS (
+    SELECT *, coalesce(
+        nullif(regexp_extract(json_extract_string(arguments, '$.cmd'), '^cat ''(/[^''[:cntrl:]]+)''$', 1), ''),
+        regexp_extract(json_extract_string(arguments, '$.cmd'), '^cat (/[A-Za-z0-9_./\p{L}\p{M}\p{N}-]+)$', 1)
+    ) AS target_path
+    FROM calls
+    WHERE json_type(arguments) = 'OBJECT' AND json_keys(arguments) = ['cmd']
+), result_envelopes AS (
+    SELECT path, line_seq, item_kind, json_extract_string(p, '$.call_id') AS call_id,
+           json_extract_string(p, '$.output') AS output_text,
+           try_cast(json_extract_string(p, '$.output[1].text') AS JSON) AS shell_result,
+           item_kind = 'function_call_output' AND json_type(p, '$.output') = 'VARCHAR' AS direct_result,
+           item_kind = 'custom_tool_call_output' AND json_type(p, '$.output') = 'ARRAY'
+               AND json_array_length(p, '$.output') = 2
+               AND regexp_full_match(json_extract_string(p, '$.output[0].text'),
+                   'Script completed\nWall time [0-9.]+ seconds\nOutput:\n') AS wrapped_result
+    FROM lake_codex_event
+    WHERE item_kind IN ('function_call_output', 'custom_tool_call_output')
+), results AS (
+    SELECT path, line_seq, item_kind, call_id,
+           CASE WHEN direct_result THEN try_cast(regexp_extract(output_text,
+                    '^Chunk ID: [a-f0-9]+\r?\nWall time: [0-9.]+ seconds\r?\nProcess exited with code ([0-9]+)\r?\n', 1) AS BIGINT)
+                WHEN wrapped_result AND missing_path IS NULL
+                    THEN try_cast(json_extract_string(shell_result, '$.exit_code') AS BIGINT)
+           END AS exit_code,
+           missing_path
+    FROM (
+        SELECT *,
+               CASE WHEN wrapped_result THEN
+                   CASE
+                       WHEN coalesce(json_type(shell_result, '$.exit_code'), '') NOT IN ('BIGINT', 'UBIGINT')
+                           THEN 'payload.output[1].text.exit_code'
+                       WHEN json_type(shell_result, '$.output') IS DISTINCT FROM 'VARCHAR'
+                           THEN 'payload.output[1].text.output'
+                   END
+               END AS missing_path
+        FROM result_envelopes
+    )
+)
+SELECT c.target_path,
+       CASE WHEN c.call_count = 1 AND count(r.line_seq) = 1 THEN first(r.exit_code) = 0 END AS read_succeeded,
+       CASE WHEN c.call_count = 1 AND count(r.line_seq) = 1 THEN first(r.missing_path) END AS missing_path
+FROM reads c
+LEFT JOIN results r
+       ON r.path = c.path AND r.call_id = c.call_id AND c.call_id <> '' AND r.line_seq > c.line_seq
+      AND r.item_kind = c.item_kind || '_output'
+WHERE c.target_path <> ''
+GROUP BY c.path, c.line_seq, c.target_path, c.call_count;
+
+
+CREATE MACRO lake_read_evidence_rows(outcomes) AS TABLE
+    SELECT target_path, read_succeeded, missing_path, read_succeeded AS counted_in_history
+    FROM lake_strict_read_evidence;

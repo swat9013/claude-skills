@@ -12,6 +12,9 @@
 -- port (adapter が必ず作るもの)。列は下の view が読む列で、どの adapter も同じ名前と意味で返す。
 --   macro lake_file_kind_of(rel): file の種類 ('main' / 'subagent' と、adapter が知る transcript でない種類)
 --   macro lake_dir_in_population(rel): 読めない dir が母集団に関わるか
+--   macro lake_dir_may_hide_read_evidence(rel): 名指しした session の読み取り証拠が dir に残りうるか
+--   macro lake_read_evidence_rows(outcomes): 読み取りの path・成功の有無・対応した結果に欠けた path・履歴で数えるかを返す
+--   macro lake_requires_read_evidence(): named session-reads の履歴にも対応する成功結果を要求するか
 --   macro lake_line_epoch(line): 行の時刻 (unix 秒)
 --   view lake_file: 名指しの範囲の file と、その種類・transcript_kind
 --   view lake_line: 母集団の transcript の行 (line_seq は file の中で行の順に増える)
@@ -108,6 +111,9 @@ LEFT JOIN lake_tool_result r
        ON r.path = u.path AND r.tool_use_id = u.tool_use_id AND u.tool_use_id <> ''
       AND r.line_seq > u.line_seq AND (u.next_seq IS NULL OR r.line_seq < u.next_seq)
 QUALIFY row_number() OVER (PARTITION BY u.path, u.line_seq, u.block_no ORDER BY r.line_seq, r.block_no) = 1;
+
+-- 何を読み取りとみなすかと成功の判定は adapter が持つ。対応付け済みの tool を使う adapter に同じ表を渡す。
+CREATE VIEW lake_read_evidence AS SELECT * FROM lake_read_evidence_rows('lake_tool_outcome');
 
 -- 応答ごとに書き終えた値、つまり output が最大の行だけを数える。session の再開で応答の途中までが別の file へ
 -- 写るので、file をまたいで id を 1 回だけ数える。

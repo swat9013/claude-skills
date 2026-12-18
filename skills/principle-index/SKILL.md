@@ -8,9 +8,11 @@ user-invocable: true
 
 ## 読み方
 
-適用条件が今の作業に当たる leaf を Read で読む。当たる leaf が複数あれば全部読む。
+原則の申告で読み取りを照合する手順では、最初の leaf を開く前に [transcript-query の「現在のセッションでの読み取りの照合」](../transcript-query/SKILL.md#現在のセッションでの読み取りの照合) から `read-mode` を実行する。この session で以降に読む leaf にも、返った読み方を使う。読み方を取得できなくても leaf は開いて読み、照合できなかった理由を申告時に残す。
 
-leaf は本 file と同じディレクトリの `references/leaves/<name>.md` に置いてある (`<name>` は下の一覧が挙げる名前をそのまま使う)。skill 登録のない素の markdown なので、経路は Read だけ — 本 file を読ませた手順が後で `principle-*` を名指ししたときも、invoke せずこの path から Read する。
+適用条件が今の作業に当たる leaf を開いて読む。当たる leaf が複数あれば全部読む。
+
+leaf は本 file と同じディレクトリの `references/leaves/<name>.md` に置いてある (`<name>` は下の一覧が挙げる名前をそのまま使う)。skill 登録のない素の markdown なので、本 file を読ませた手順が後で `principle-*` を名指ししたときも、この path から本文を読む。
 
 <!-- 編集者向け: 以下の一覧は leaf の frontmatter からの生成物。直すのは leaf 側の description で、手書きは scripts/gate/verify-principle-index-sync.py が落とす -->
 

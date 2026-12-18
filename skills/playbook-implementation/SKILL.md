@@ -23,7 +23,7 @@ metadata:
 
 ## step
 
-1. 最初の工程の前に `${CLAUDE_SKILL_DIR}/../agent-routing/SKILL.md` を Read し、委譲の要否と各役の担当を決める。原則の索引を Read する。`${CLAUDE_SKILL_DIR}/../principle-index/SKILL.md` を Read し、索引の読み方に従って今回の作業に当たる leaf を読む。本 playbook は索引を内蔵していないので、この step を飛ばすと原則が 1 つも手元に来ない。以降の step が `principle-*` を名指ししたときも、索引の読み方に従う。
+1. 最初の工程の前に `${CLAUDE_SKILL_DIR}/../agent-routing/SKILL.md` を Read し、委譲の要否と各役の担当を決める。対象 repo の指示と利用できる起動機能を照らし、実装と必須の独立レビューの実行経路を先に確認する。実装の経路を確保できなければ、不足する機能・制約と利用可能な経路を示し、編集前に止まる。独立レビューだけが不足する場合は、未実施になる観点・理由・再開条件を事前に伝え、実装・検証を進めて ready 化を保留する。原則の索引を Read する。`${CLAUDE_SKILL_DIR}/../principle-index/SKILL.md` を Read し、索引の読み方に従って今回の作業に当たる leaf を読む。本 playbook は索引を内蔵していないので、この step を飛ばすと原則が 1 つも手元に来ない。以降の step が `principle-*` を名指ししたときも、索引の読み方に従う。
 
 2. 受け入れ条件を確定する。依頼の本文 (issue 等) を逐語で読み、何を満たせば完了かを列挙する。作業ツリーの外にある実体を触る条件は自分の担当から外し、誰の担当として残るかを書き出す (作業ツリーの外の変更は CL の差分にもレビューにも載らないので、抱えたままだと完了を示せない)。
 
@@ -33,14 +33,14 @@ metadata:
 
    修正計画を別の役に頼む場合は読み取り専用にし、原因と実行の証拠、受け入れ条件を渡す。触る file・変更の形・退けた案と理由を受け、委ねる側が上の基準で検討する。計画が得られないときは対象 repo の失敗時の指示に従い、理由を step 7 の判断に残す。
 
-5. テストと実装を書く。書く役は `implementer` の定義に従い、指定した作業ツリーで作業する。自分が書くときも次の項目を確定し、委ねるときは prompt に渡す。
+5. テストと実装を書く。書く役は `implementer` の定義に従い、指定した作業ツリーで作業する。対象 repo が許し、現在の担当が条件を満たせるなら、自分で同じ定義を読んで実行できる。別の担当なら step 1 で確認した経路と役の契約を使う。自分が書くときも次の項目を確定し、委ねるときは prompt に渡す。
    - 作業ツリーの絶対 path・branch・担当範囲
    - 依頼の原文の該当箇所と、step 2 で確定した受け入れ条件
    - step 4 で決めた変更の形。触る file の path・データの形・成功条件まで委ねる側が決めて渡す
    - 当てる原則 leaf の絶対 path (`${CLAUDE_SKILL_DIR}/../principle-index/references/leaves/<name>.md` を絶対 path に直す)。どの依頼にも `principle-verify-the-real-artifact` を渡す。実装には `principle-structure-simplicity` (責務の置き場と共通化の有無) / `principle-intention-revealing-names` (識別子と概念名) / `principle-signature-intent` (引数とシグネチャ) / `principle-fail-loudly` (エラー処理とフォールバック) を渡す。テストを先に書かせるなら `principle-tdd-rhythm` (失敗するテストを先に置く) / `principle-test-level-allocation` (レベル) / `principle-test-as-spec` (名前と構造) も渡す
    - テストを先に書くか。条件: 振る舞いを追加・修正し、その対象にテストを書くと `principle-test-thickness-by-property` が決めるとき、先に書かせる。振る舞いが変わらない作業 (文書・設定・構造だけのリファクタリング) と、テストを書かない性質の対象 (推論で効く文を含む) では先に書かせない
 
-   別の書く役を起動する前に `${CLAUDE_SKILL_DIR}/../claude-config-reference/references/wait-for-report.md` を Read し (同じ context で Read 済みなら読み直さない)、そのとおりに起動して待つ。
+   別の書く役の起動・完了待ち・報告の取得には step 1 で確認した経路の手順を使う。Agent tool の待ち方は `${CLAUDE_SKILL_DIR}/../claude-config-reference/references/wait-for-report.md` を引く。
 
    直しには元の依頼と前の報告と直す指摘の逐語を使う。委ねる場合は新しい実行に渡す。
 
@@ -51,7 +51,7 @@ metadata:
 6. 受け入れ条件ごとに実物で確かめる。書く役の報告 (判定と証拠) は意図として受け、確かめる対象と手段を引くのに使う。`principle-verify-the-real-artifact` の根拠の強さの段で受け入れ条件を 1 つずつ確かめ、判定 (検証済み・未検証・判断不能) と到達した段を書き留める — step 7 の PR 説明文で使う。検証済みと書ける段はこの leaf に従い、判断不能は合格に数えない。書く役か委ねる側の commit は `git log` と `git diff` で確かめる。
 
 7. PR 到達前にレビュー工程を通す。
-   - `${CLAUDE_SKILL_DIR}/references/review-to-pr.md` を Read し、その手順で `swat-skills:review-stage` を Skill tool で invoke する。PR 説明文は同書の「新規 PR」の項に従う
+   - `${CLAUDE_SKILL_DIR}/references/review-to-pr.md` を Read し、その手順で `swat-skills:review-stage` を開く。PR 説明文は同書の「新規 PR」の項に従う
    - step 4 で書き留めた理由と退けた案は、呼び出し元が判断を書く節を求めればその節に書く。求めなければ、`## 判断` の節を template の節と並べて足して短く載せる (`## 人が判断すること` に挙げた件は除く。中身が無ければ省く)
    - 同書の手順で直すとした変更 (Act on など) は、step 5 の直しの頼み方で書く役が直す。報告を受けたら step 6 で受け入れ条件を確かめ直し、同書の手順の続き (invoke し直すかレビューを終えるか) へ進む
    - step 6 で書き留めた受け入れ条件ごとの判定と到達した段は、`## 受け入れ条件の検証` の節を template の節と並べて足して載せる

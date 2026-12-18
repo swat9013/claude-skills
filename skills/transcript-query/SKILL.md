@@ -1,7 +1,7 @@
 ---
 name: transcript-query
 user-invocable: true
-description: Claude Code と Codex の transcript を読み取り専用で問い、出力先の path と件数と劣化の meta を返す観測の呼び出し口。Use when「観測窓の中の利用を named query で集計する」「過去の session で skill や tool がどれだけ使われたかを一度きり調べる」.
+description: 実行環境の transcript を読み取り専用で問い、出力先の path と件数と劣化の meta を返す観測の呼び出し口。Use when「観測窓の中の利用を named query で集計する」「過去の session で skill や tool がどれだけ使われたかを一度きり調べる」.
 ---
 
 # transcript-query
@@ -14,15 +14,18 @@ stdout は 1 個の JSON で、exit 0 は答えた、exit 1 は止まった。`s
 
 ## 入力元
 
-既定は `claude` (Claude Code の `~/.claude/projects/`)。`--source codex` を `named` または `ad-hoc` の**前**に置くと、`$CODEX_HOME/sessions/` (既定 `~/.codex/sessions/`) 以下の `rollout-*.jsonl` を読む。`--lake <dir>` も同じ位置に置くと、選んだ入力元の探索の起点をその dir に替える。
+ほかのセッションの記録を問うときは、コマンドの `--help` にある入力元・既定の置き場・提供する問いを確認する。`--source <入力元>` と `--lake <dir>` はサブコマンドの前に置く。
+
+## 現在のセッションでの読み取りの照合
+
+照合する file を開く前に `read-mode` を実行し、返った JSON の `instruction` に従って本文を読む。読み取りを照合するときは `current-reads` を使う。どちらも現在の実行環境から入力元を選ぶ。照合する file は絶対 path の `--path <file>` を繰り返して渡す。呼び出し元が session ID を持つ場合は補助の引数として渡し、値が無ければ省く。
 
 ```bash
-${CLAUDE_SKILL_DIR}/scripts/transcript_query.py --source codex named human-words --param session_id=<id> --consumer <出力 dir 名>
+${CLAUDE_SKILL_DIR}/scripts/transcript_query.py read-mode
+${CLAUDE_SKILL_DIR}/scripts/transcript_query.py current-reads --consumer <出力 dir 名> [--session-id <id>] [--path <file> ...]
 ```
 
-Codex で使える named query は `human-words`・`scan-prompts`・`select-prompt-candidates`。ほかは `unknown_query` で止まる。main の利用者の発話を採り、入力の写しや既知の注入文を除く。同じ発話の二重の記録か決めきれないときは多く数え、自動で送った依頼とも区別できない。`human-words` は発話だけを返し、`ref` は session id と file 内の行番号を `:` でつないだ値。
-
-Codex の ad-hoc では、`sql/claude.sql` の view は定義されない。subagent は独自の session id を持つ。使用量の列は、入力 token がキャッシュ読取を含まず、出力 token が推論の token を含まない。キャッシュ作成の列は、Codex の記録から読まない (未対応) ので常に 0 で、キャッシュ作成が無かった証拠にならない。
+`current-reads` は `session-reads` と同じ列を返す。対象ごとに同じセッションの成功結果を照合し、対象の指定を省くと全体を調べる。一部の結果が欠けても、同じ対象の再読に成功した証拠があれば照合できる。セッションの記録自体に破損があるか、対象の成否を決められない場合は理由付きで停止する。
 
 ## agent id のない担当の報告
 
@@ -47,7 +50,7 @@ ${CLAUDE_SKILL_DIR}/scripts/transcript_query.py redact-reply --consumer <出力 
 | `overhead` | cwd の repo の session に載った静的コンテキストの量と、memory file が注入された session 数と、compaction で捨てた token |
 | `last-reply` | 名指しした subagent の最後の返答の本文は何か (条件: `agent_id` — Agent tool の結果が返した agent id。本文は行の `reply` が整形せずに持ち、既知の形の秘密は `***` に伏せてある) |
 | `human-words` | 名指しした main の session で、人が手入力した発話と AskUserQuestion への答えの本文は何か (条件: `session_id` — 読む main の session の id。行は読み順で、`ref` が行を指し、本文は `text` が整形せずに持つ。人の言葉として逐語で写す本文なので、秘密の形も伏せない) |
-| `session-reads` | 名指しした session (main とその subagent) で Read tool が読めた file はどれか (条件: `session_id` — 読む session の id。error と user-reject の Read は数えず、結果の record が無い Read は数える) |
+| `session-reads` | 名指しした session で読めた file はどれか (条件: `session_id`。対象範囲と読み取りの判定は入力元の契約が持つ) |
 | `read-sessions` | 名指しした repo 内の文書ごとに、cwd の repo の session のうち窓の中でその文書を Read した session はいくつか (条件: `paths` — repo root からの相対 path のカンマ区切り) |
 
 ```bash
@@ -67,7 +70,7 @@ ${CLAUDE_SKILL_DIR}/scripts/transcript_query.py ad-hoc --limit <行数の上限>
 - SQL を書く前に `${CLAUDE_SKILL_DIR}/sql/common.sql` と、選んだ入力元の `${CLAUDE_SKILL_DIR}/sql/<入力元>.sql` を Read し、`lake_` で始まる view から選ぶ。view に無い事実だけ、`lake_line` の `line` の生の JSON へ書く
 - 問いは 1 本の SELECT に限る。結果は出力先に書かれるので、書き出しの文は要らない。lake の外は読めない
 - SQL の文字列 literal の `'` は shell の単一引用符を閉じるので、`--sql` の値は `'\''` で書くか、heredoc で変数に入れて渡す
-- 母集団は main と subagent の全部で、`transcript_kind` 列で絞れる。列を持たない view は `lake_file` を `path` で join して絞る。Claude Code の subagent の record は親の session id を持つので、session を数える問いは `transcript_kind = 'main'` で絞る
+- 母集団は main と subagent の全部で、`transcript_kind` 列で絞れる。列を持たない view は `lake_file` を `path` で join して絞る。main の session を数える問いは `transcript_kind = 'main'` で絞る
 - repo で絞る問いは `lake_cwd_repo` (`cwd`・`repo`・`unresolved_cause`) を join する
 - `truncated` が true なら、結果は `--limit` で打ち切られている
 - `--since` / `--until` は形式の照合の窓で、問いの絞り込みは SQL に書く。期間を絞る問いには同じ期間を渡す — 渡さないと全期間で照合し、変化の前の record で通る
@@ -86,6 +89,8 @@ ${CLAUDE_SKILL_DIR}/scripts/transcript_query.py ad-hoc --limit <行数の上限>
 - `stopped` があれば答えは無い
   - `schema_mismatch`・`lake_missing`・`lake_empty`・`config_unreadable` は答えなしで止まり、返り値をそのまま呼び出し元へ返す。`schema_mismatch` を 0 件へ読み替えない。`config_unreadable` の `next_action` は読めない利用者の設定 file を名指す案内で、直すのは利用者なので、file を書き換えずに返す
   - `permission`・`syntax`・`memory`・`query_failed`・`bad_argument`・`output_rejected` は渡した値の失敗で、`next_action` に従って SQL や引数を直して呼び直す。`next_action` が保守者への報告なら、`error_type` ごと呼び出し元へ返す
+  - `runtime_unidentified` は現在の実行環境を識別できなかった。 `cause` の `missing_marker` は実行環境の印が無い場合、`conflicting_markers` は複数の印が競合した場合。返された理由を使い、読み取りの証拠として扱わない
+  - `incomplete_reads` は照合に必要な読み取りの証拠が不足している。`cause` の `unreadable_session_dirs` は対象セッションの証拠が残りうるディレクトリを読めなかったことを示す。未読や 0 件へ読み替えず、止まった理由を使う
   - `empty_window`・`unknown_query` は問いの選び直しで、窓を広げるか一覧の名前で呼び直す。窓を決める手順がある呼び出し元は、その手順へ返す
   - `agent_transcript_unavailable`・`reply_unfinished`・`reply_empty` は、名指しした subagent の返答を取り出せなかった。どれも返答の代わりを作らず、返り値をそのまま呼び出し元へ返す。前の返答や手で写した本文で代えると、逐語でない本文が返答として使われる。返答の形は、subagent が返答を渡す tool (返す tool) の呼出しの入力か、tool を呼ばない text の 2 つ
     - `agent_transcript_unavailable` は `cause` が理由を分ける。`transcript_missing` は当たる transcript が無く、渡した id を確かめる。`transcript_ambiguous` は当たる transcript が `transcripts` 個ある。`transcript_unreadable` に `unreadable_dirs` (止まった返り値の key で、`degradation` のものとは別) が付けば、読めない dir の下にあるかを確かめられなかった。付かなければ、当たる transcript を読めない (権限か symlink)

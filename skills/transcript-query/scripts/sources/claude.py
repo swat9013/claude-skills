@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 
@@ -37,5 +38,10 @@ SOURCE = TranscriptSource(
     transcript_noun="transcript",
     default_lake=lambda: Path.home() / ".claude" / "projects",
     resolve_session=_session_transcript,
+    detects_runtime=lambda: os.environ.get("CLAUDECODE") == "1",
+    help_text=(
+        '既定の lake は ~/.claude/projects/。session-reads は main とその subagent の Read を調べる。'
+        'error と user-reject を除き、結果の record が無い Read は数える。'
+    ),
     variables=lambda: {"record_structure": record_structure(SOURCE.schema()["record"])},
 )

@@ -16,9 +16,8 @@
 
 原則 leaf の path は、この file の dir からの相対 path 1 本 (LEAVES) で決める。stdout に
 `{"unread": [名前...], "unknown": [名前...]}` を出す。unread は leaf の file はあるが Read した file に無い名前、
-unknown は leaf の file が無い名前 (この file の置き場からの leaf の有無で決める)。unread の照合は、Read した path を
-os.path.normpath で正規化 (".." を畳む) したあとの末尾が `principle-index/references/leaves/<名前>.md` に一致するかで行う。
-plugin の置き場 (版ごとの dir・symlink・worktree) は script と Read で違いうるので、root は比べない。
+unknown は leaf の file が無い名前。照合する path は対象の leaf と読み取り時の絶対 path の実体。
+symlink は解決し、同じ末尾を持つ別の配置は区別する。`--list-paths` は、申告した名前のうち実在する leaf の絶対 path の配列を返す。
 
 invariant:
 
@@ -33,12 +32,11 @@ import json
 import os
 import re
 import sys
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 # 原則 leaf は同じ skill の中にあるので、この file の dir からの相対 path 1 本で指す
 HERE = Path(__file__).resolve().parent
 LEAVES = (HERE / "../references/leaves").resolve()
-LEAF_TAIL = ("principle-index", "references", "leaves")
 LIST_MARK = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+")
 DECLARED_LINE = re.compile(r"^\s*[-*+]\s+[*`]*(principle-[a-z0-9-]+)")
 LEADING_MARKS = re.compile(r"^\s*(?:(?:[-*+]|\d+\.)\s+)?[*`]*")
@@ -80,13 +78,13 @@ def _is_skipped(line: str) -> bool:
 def read_paths(path: Path) -> set[str]:
     try:
         rows = json.loads(path.read_text(encoding="utf-8"))["rows"]
-        return {os.path.normpath(row["path"]) for row in rows}
+        return {os.path.realpath(row["path"]) for row in rows if os.path.isabs(row["path"])}
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise InputError(f"--reads が session-reads の成果物の形でない: {type(error).__name__}: {error}") from error
 
 
 def was_read(name: str, reads: set[str]) -> bool:
-    return any(PurePosixPath(read).parts[-4:] == LEAF_TAIL + (f"{name}.md",) for read in reads)
+    return os.path.realpath(LEAVES / f"{name}.md") in reads
 
 
 def check(names: list[str], reads: set[str]) -> dict[str, list[str]]:
@@ -100,10 +98,18 @@ def check(names: list[str], reads: set[str]) -> dict[str, list[str]]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--declared", type=Path, required=True)
-    parser.add_argument("--reads", type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--reads", type=Path)
+    mode.add_argument("--list-paths", action="store_true")
     args = parser.parse_args(argv)
     try:
-        result = check(declared_names(args.declared), read_paths(args.reads))
+        names = declared_names(args.declared)
+        if args.list_paths:
+            paths = [leaf.resolve().as_posix() for name in names
+                     if (leaf := LEAVES / f"{name}.md").is_file()]
+            print(json.dumps(paths, ensure_ascii=False))
+            return 0
+        result = check(names, read_paths(args.reads))
     except InputError as error:
         print(error, file=sys.stderr)
         return 2

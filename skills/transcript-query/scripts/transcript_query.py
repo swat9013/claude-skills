@@ -40,6 +40,7 @@ import duckdb
 SCRIPTS_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS_DIR))
 
+from named_queries import session_reads  # noqa: E402
 from named_query import ALL_POPULATION, RECOVERY, NamedQuery, QueryRun, Stopped, Window  # noqa: E402
 from named_query import resolve_repo as _resolve_repo  # noqa: E402
 from sources import claude, codex  # noqa: E402
@@ -191,6 +192,7 @@ def open_lake(lake: Path, population: tuple[str, ...], transcript: str | None = 
     con.execute("SET VARIABLE named_session_id = ?::VARCHAR", [session])
     con.execute("SET VARIABLE named_agent = ?::VARCHAR", [agent])
     con.execute("SET VARIABLE lake_root_length = ?", [len(str(lake))])
+    con.execute("SET VARIABLE unreadable_lake_dirs = ?::VARCHAR[]", [dirs])
     for name, value in adapter.variables().items():
         con.execute(f"SET VARIABLE {name} = ?", [value])
     try:
@@ -206,7 +208,7 @@ def open_lake(lake: Path, population: tuple[str, ...], transcript: str | None = 
     except duckdb.InvalidInputException as error:
         if "ambiguous_session" in str(error):
             raise Stopped("bad_argument",
-                          f"session id に当たる main の {adapter.transcript_noun} が 1 つに決まりません") from error
+                          f"session id に当たる母集団 {list(population)} の {adapter.transcript_noun} が 1 つに決まりません") from error
         if "lake_empty" not in str(error):
             raise
         if named_session is None and agent is None:
@@ -335,12 +337,13 @@ def check_snapshot(con: duckdb.DuckDBPyConnection, entries: list[dict], window: 
 
     path は親 (path が現れるはずの record の条件) が窓にあるときだけ確かめ、親があるのに現れなければ止める。
     親が窓に無い path と、親を書けない path (`parent` が null。無いのが正常の旗) の欠けは止めずに返す。
-    main の transcript を新しい順に読む。subagent の record も同じ形式で、読む量だけが数倍になる。
+    main の transcript と、子を直接名指した場合はその transcript を新しい順に読む。
     transcript を名指す問いも lake 全体で照らす。1 件の transcript には使わなかった機能の path が現れない。
     """
-    main = {row[0] for row in con.execute(
-        "SELECT path FROM lake_entry WHERE readable AND lake_file_kind_of(rel) = 'main'").fetchall()}
-    recent = sorted((e for e in entries if e["path"] in main and (window.since is None or e["mtime"] >= window.since)),
+    snapshot_files = {row[0] for row in con.execute(
+        "SELECT path FROM lake_entry WHERE readable AND "
+        "(lake_file_kind_of(rel) = 'main' OR rel = getvariable('named_session') || '.jsonl')").fetchall()}
+    recent = sorted((e for e in entries if e["path"] in snapshot_files and (window.since is None or e["mtime"] >= window.since)),
                     key=lambda e: e["mtime"], reverse=True)
     con.execute("SET VARIABLE snapshot_paths = ?", [[e["path"] for e in recent]])
     if not recent or not _lines_match(con, [], "true", window):
@@ -576,7 +579,8 @@ def _run_sql(con: duckdb.DuckDBPyConnection, sql: str, window: Window,
 
 
 def run_named_query(lake: Path, name: str, window: Window, consumer: str,
-                    given: Mapping[str, str] | None = None, source: TranscriptSource = claude.SOURCE) -> dict:
+                    given: Mapping[str, str] | None = None, source: TranscriptSource = claude.SOURCE, *,
+                    current_read_paths: tuple[str, ...] | None = None) -> dict:
     """named query を 1 本走らせる。照合を通らなければ集計を返さない。"""
     query = NAMED_QUERIES.get(name)
     if query is None:
@@ -584,21 +588,34 @@ def run_named_query(lake: Path, name: str, window: Window, consumer: str,
     if source.queries is not None and name not in source.queries:
         raise Stopped("unknown_query", f"{source.product} では {', '.join(sorted(source.queries))} が使えます")
     params = _resolve_params(name, query, given or {})
+    if name == "session-reads" and params["session_id"] == "current":
+        session_id = source.current_session_id() if source.current_session_id is not None else None
+        if not session_id or not session_id.strip():
+            raise Stopped("bad_argument", f"{source.product} の現在のセッション ID を取得できません")
+        params["session_id"] = session_id
     transcript = params[query.named_transcript] if query.named_transcript else None
     agent = params[query.named_agent] if query.named_agent else None
     session = params[query.named_session_id] if query.named_session_id else None
     return _retry_on_lake_change(
-        lambda: _run_named_query_once(lake, name, query, params, transcript, agent, session, window, consumer, source))
+        lambda: _run_named_query_once(lake, name, query, params, transcript, agent, session, window, consumer, source, current_read_paths))
 
 
 def _run_named_query_once(lake: Path, name: str, query: NamedQuery, params: dict[str, str], transcript: str | None,
                           agent: str | None, session: str | None, window: Window, consumer: str,
-                          source: TranscriptSource) -> dict:
+                          source: TranscriptSource, current_read_paths: tuple[str, ...] | None = None) -> dict:
     con, entries, unreadable_dirs = open_lake(lake, query.population(params), transcript, agent, session, source)
     meta: dict[str, Any] = {}
     try:
         absent_optional, absent_counted = check_snapshot(con, entries, window, name, source)
-        if query.build is None:
+        degradation = _degradation(con, unreadable_dirs)
+        contract = query.contract
+        if current_read_paths is not None or (
+                query is session_reads.QUERY and con.execute("SELECT lake_requires_read_evidence()").fetchone()[0]):
+            columns = ["path", "reads"]
+            rows = session_reads.verified_rows(con, current_read_paths or (), degradation)
+            if current_read_paths is not None:
+                contract = session_reads.CURRENT_CONTRACT
+        elif query.build is None:
             columns, rows = _run_sql(con, query.sql, window, params, {})
         else:
             built = query.build(QueryRun(con, window, params,
@@ -607,8 +624,7 @@ def _run_named_query_once(lake: Path, name: str, query: NamedQuery, params: dict
             columns = list(built[0]) if built else []
             rows = [tuple(row[column] for column in columns) for row in built]
         # 成果物は最後に書く。後の工程が止まると、path を返せない file が残る
-        degradation = _degradation(con, unreadable_dirs)
-        path = _write_result(consumer, name, columns, rows, query.contract, meta)
+        path = _write_result(consumer, name, columns, rows, contract, meta)
         counted = {} if absent_counted is None else {"absent_counted_paths": absent_counted}
         return {"path": str(path), "rows": len(rows), "absent_optional_paths": absent_optional, **counted,
                 "degradation": degradation, **({"meta": meta} if meta else {})}
@@ -634,10 +650,22 @@ def _param(text: str) -> tuple[str, str]:
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--source", choices=sorted(SOURCES), default="claude")
+    source_help = "\n\n".join(
+        f"{source.name}:\n{source.help_text}\n"
+        f"named query: {', '.join(sorted(source.queries if source.queries is not None else NAMED_QUERIES))}"
+        for source in SOURCES.values()
+    )
+    parser = argparse.ArgumentParser(description=__doc__, epilog=source_help,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--source", choices=sorted(SOURCES),
+                        help="入力元。read-mode と current-reads は実行環境から選び、指定する場合もその環境と一致させる。その他の既定は claude")
     parser.add_argument("--lake", type=Path)
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("read-mode", help="現在のセッションで照合できる読み方を返す")
+    reads = commands.add_parser("current-reads", help="現在のセッションで読めた file を照合する")
+    reads.add_argument("--session-id", default="", help="呼び出し元が渡す補助のセッション ID")
+    reads.add_argument("--consumer", required=True)
+    reads.add_argument("--path", action="append", default=[], help="照合する絶対 path。繰り返し指定できる")
     reply = commands.add_parser("redact-reply")
     reply.add_argument("--consumer", required=True)
     named = commands.add_parser("named")
@@ -670,11 +698,42 @@ def _redact_reply(consumer: str) -> dict[str, Any]:
     return {"path": str(path), "rows": 1}
 
 
+def _current_source(requested_source: str | None) -> TranscriptSource:
+    """両方の現在セッション操作で、実行環境を一意に確認してから adapter を選ぶ。"""
+    matches = [source for source in SOURCES.values() if source.detects_runtime()]
+    if not matches:
+        raise Stopped("runtime_unidentified", "この実行環境を識別する印がありません", cause="missing_marker")
+    if len(matches) != 1:
+        raise Stopped("runtime_unidentified", "複数の実行環境の印があり、現在のセッションを特定できません",
+                      cause="conflicting_markers")
+    source = matches[0]
+    if requested_source is not None and requested_source != source.name:
+        raise Stopped("bad_argument", "指定した入力元が現在の実行環境と一致しません")
+    return source
+
+
 def main(argv: list[str]) -> int:
     args = _parser().parse_args(argv)
-    source = SOURCES[args.source]
-    lake = args.lake or source.default_lake()
     try:
+        if args.command in {"read-mode", "current-reads"}:
+            source = _current_source(args.source)
+        else:
+            source = SOURCES[args.source] if args.source is not None else claude.SOURCE
+        if args.command == "read-mode":
+            print(json.dumps({"instruction": source.read_instruction}, ensure_ascii=False))
+            return 0
+        lake = args.lake or source.default_lake()
+        if args.command == "current-reads":
+            # 自動識別する環境では、失敗しても呼び出し元の別 ID に読み替えない。
+            session_id = "current" if source.current_session_id is not None else args.session_id
+            if not session_id.strip() or session_id.startswith("$"):
+                raise Stopped("bad_argument", "呼び出し元から現在のセッション ID が渡されていません")
+            if any(not Path(path).is_absolute() for path in args.path):
+                raise Stopped("bad_argument", "--path は絶対 path で渡してください")
+            result = run_named_query(lake, "session-reads", Window(None, None), args.consumer,
+                                     {"session_id": session_id}, source, current_read_paths=tuple(args.path))
+            print(json.dumps(result, ensure_ascii=False, default=str))
+            return 0
         if args.command == "redact-reply":
             print(json.dumps(_redact_reply(args.consumer)))
             return 0
