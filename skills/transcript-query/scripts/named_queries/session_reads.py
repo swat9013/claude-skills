@@ -24,6 +24,7 @@ CONTRACT = {
         "Claude Code では結果が error か user-reject の Read は数えない。結果の record が無い Read と、結果から成否を決められない Read は数える",
         "Claude Code の母集団は名指しした session の main と、その session の subagent の transcript。保証するのは同じ session のどれかの agent が読んだことまでで、どの agent が読んだかは区別しない",
         "Codex の母集団は名指しした rollout のみ。単一の絶対 path の cat と対応する exit 0 の結果を数える。同じ対象の再読に成功したら、その結果で照合する",
+        "Antigravity の母集団は名指しした transcript のみ。行範囲・バイト位置の指定が無い read_file と対応する切り詰め無しの成功結果を数える。同じ対象の再読に成功したら、その結果で照合する",
         "path は正規化しない。symlink・worktree の表記の違いは呼び出し元が畳む",
         "観測窓は形式の照合の範囲で、行の絞り込みには使わない",
     ],

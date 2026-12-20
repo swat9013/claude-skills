@@ -43,12 +43,12 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 from named_queries import session_reads  # noqa: E402
 from named_query import ALL_POPULATION, RECOVERY, NamedQuery, QueryRun, Stopped, Window  # noqa: E402
 from named_query import resolve_repo as _resolve_repo  # noqa: E402
-from sources import claude, codex  # noqa: E402
+from sources import agy, claude, codex  # noqa: E402
 from sources.base import SQL_DIR, TranscriptSource  # noqa: E402
 
 SKILL_DIR = SCRIPTS_DIR.parent
 NAMED_QUERIES_DIR = SCRIPTS_DIR / "named_queries"
-SOURCES: dict[str, TranscriptSource] = {source.name: source for source in (claude.SOURCE, codex.SOURCE)}
+SOURCES: dict[str, TranscriptSource] = {source.name: source for source in (claude.SOURCE, codex.SOURCE, agy.SOURCE)}
 # adapter の SQL の前後に読む SQL。前は adapter と共有する道具、後は port だけを読む入力元を問わない view
 PRELUDE_SQL = SQL_DIR / "prelude.sql"
 COMMON_SQL = SQL_DIR / "common.sql"
@@ -195,6 +195,7 @@ def open_lake(lake: Path, population: tuple[str, ...], transcript: str | None = 
     con.execute("SET VARIABLE unreadable_lake_dirs = ?::VARCHAR[]", [dirs])
     for name, value in adapter.variables().items():
         con.execute(f"SET VARIABLE {name} = ?", [value])
+    adapter.prepare_connection(con, lake)
     try:
         for sql in (PRELUDE_SQL, adapter.sql, COMMON_SQL):
             con.execute(sql.read_text(encoding="utf-8"))

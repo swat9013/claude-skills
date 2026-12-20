@@ -3,10 +3,11 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""ready-for-agent-review の手順 2 で読むべき file を一覧にし (list)、session が実際に読んだ file で覆われるかを照らす (check)。
+"""ready-for-agent-review の手順 2 で規範を列挙し、検査者の読み取りを照合する。
 
     norm-coverage.py list --root <対象 repo の root> [<repo root 相対の path>...]
-    norm-coverage.py check --required <list の出力の file> --reads <Read した file の成果物の file>
+    norm-coverage.py prepare --required <issue 別の一覧の file>
+    norm-coverage.py check --prepared <prepare の出力の file> [--reads <成果物の file> ...]
 
 list は stdout に JSON `{"required": [{"path": <絶対 path (realpath)>, "why": <入った理由>}], "notes": [...]}` を出す。
 一覧に入れるのは手順 2 のうち機械で決まるものだけ:
@@ -29,8 +30,13 @@ list は stdout に JSON `{"required": [{"path": <絶対 path (realpath)>, "why"
 
 意味判断を要るもの (構成の正本・gate・path の抜き出し・主題語での ADR の grep) は入れない。呼び出し元の手順が読む。
 
-check は required の各 path が reads の `rows` の `path` に現れるかを照らし、stdout に `{"uncovered": [{"path", "why"}]}` を出す。
-照合は realpath で畳む (symlink 経由の Read も数える)。実在しない path も、実在する親だけを畳んで比べる。
+prepare は `issues` (番号の列) と `required` を受け取る。各規範の `issues` は適用先で、省略は全件。
+同じ実体の適用先を合わせ、各規範に今回だけ使う symlink の絶対 path `read_path` を付けて返す。
+
+check --prepared は今回の `read_path` と reads の `rows` の `path` を逐語で照合する。
+`uncovered` に未確認の規範を、`by_issue` に各 issue に適用される未確認の規範を返す。各規範は元の `path` と `why` を持つ。
+--reads が無ければ確認済みは 0 件。複数の成功した照会結果は合わせて照合する。
+準備できない規範には read_path の代わりに error を残し、適用先だけの未確認分に含める。
 
 invariant:
 
@@ -49,6 +55,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 # 他の skill の file は、この file の dir からの相対 path 1 本で指す (skill の置き場の段数は配り方で変わり、この形の path だけがそれに合わせて書き換わる)
@@ -316,15 +323,91 @@ def _entries(data: dict, key: str, what: str, with_why: bool) -> list[dict]:
     return items
 
 
-def _fold(path: str) -> str:
-    return str(Path(path).resolve())
+def _issue_numbers(value: object) -> list[int]:
+    if (not isinstance(value, list) or not value
+            or any(type(number) is not int or number < 1 for number in value)
+            or len(set(value)) != len(value)):
+        raise CoverageUndecidable("issues は重複のない正の issue 番号の非空 list が必要")
+    return value
 
 
-def check_coverage(required_file: Path, reads_file: Path) -> dict:
-    required = _entries(_read_json(required_file, "required"), "required", "required", True)
-    read = {_fold(row["path"]) for row in _entries(_read_json(reads_file, "reads"), "rows", "reads", False)}
-    return {"uncovered": [{"path": item["path"], "why": item.get("why", "")} for item in required
-                          if _fold(item["path"]) not in read]}
+def require_scope(issues: list[int], required: list[dict]) -> None:
+    # 毎回読む規範があるので、適用先から落ちた issue を確認済みにはできない。
+    missing = set(issues)
+    for item in required:
+        missing.difference_update(_issue_numbers(item.get("issues", issues)))
+    if missing:
+        raise CoverageUndecidable(f"規範の適用先に無い issue: {sorted(missing)}")
+
+
+def prepare_reads(required_file: Path) -> dict:
+    data = _read_json(required_file, "required")
+    issues = _issue_numbers(data.get("issues"))
+    required = _entries(data, "required", "required", True)
+    require_scope(issues, required)
+    norms: dict[str, dict] = {}
+    prepared = []
+    for item in required:
+        if not Path(item["path"]).is_absolute():
+            raise CoverageUndecidable("required の path は絶対 path が必要")
+        scope = _issue_numbers(item.get("issues", issues))
+        if set(scope) - set(issues):
+            raise CoverageUndecidable("required に検査対象外の issue 番号がある")
+        try:
+            path = str(Path(item["path"]).resolve(strict=True))
+        except (OSError, RuntimeError) as error:
+            prepared.append({"path": item["path"], "why": item.get("why", ""), "issues": scope, "error": str(error)})
+            continue
+        norm = norms.setdefault(path, {"path": path, "why": [], "issues": set()})
+        why = item.get("why", "")
+        if why and why not in norm["why"]:
+            norm["why"].append(why)
+        norm["issues"].update(scope)
+
+    directory = Path(tempfile.mkdtemp(prefix="norm-coverage-")).resolve()
+    for index, norm in enumerate(norms.values(), start=1):
+        read_path = directory / str(index) / Path(norm["path"]).name
+        row = {"path": norm["path"], "why": " / ".join(norm["why"]), "issues": sorted(norm["issues"])}
+        try:
+            read_path.parent.mkdir()
+            read_path.symlink_to(norm["path"])
+            row["read_path"] = str(read_path)
+        except OSError as error:
+            row["error"] = str(error)
+        prepared.append(row)
+    return {"issues": issues, "required": prepared}
+
+
+def check_coverage(required_file: Path, reads_files: list[Path]) -> dict:
+    data = _read_json(required_file, "required")
+    required = _entries(data, "required", "required", True)
+    read = {row["path"] for reads_file in reads_files
+            for row in _entries(_read_json(reads_file, "reads"), "rows", "reads", False)}
+    by_issue: dict[int, list[dict]] = {issue: [] for issue in _issue_numbers(data.get("issues"))}
+    require_scope(list(by_issue), required)
+    uncovered = []
+    for item in required:
+        read_path = item.get("read_path")
+        if not item.get("error") and (
+                not isinstance(read_path, str) or not Path(read_path).is_absolute() or read_path == item["path"]):
+            raise CoverageUndecidable("照合には prepare が作った読み取り path が必要")
+        scope = _issue_numbers(item.get("issues"))
+        if set(scope) - by_issue.keys():
+            raise CoverageUndecidable("required に検査対象外の issue 番号がある")
+        try:
+            valid = (not item.get("error") and Path(read_path).is_symlink()
+                     and str(Path(read_path).resolve(strict=True)) == item["path"])
+        except (OSError, RuntimeError):
+            valid = False
+        if valid and read_path in read:
+            continue
+        missing = {"path": item["path"], "why": item.get("why", "")}
+        if not valid:
+            missing["error"] = item.get("error") or "今回の読み取り path から元の規範を確認できない"
+        uncovered.append(missing)
+        for issue in scope:
+            by_issue[issue].append(missing)
+    return {"uncovered": uncovered, "by_issue": by_issue}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -333,16 +416,21 @@ def main(argv: list[str] | None = None) -> int:
     listing = commands.add_parser("list")
     listing.add_argument("--root", type=Path, required=True)
     listing.add_argument("paths", nargs="*")
+    preparing = commands.add_parser("prepare")
+    preparing.add_argument("--required", type=Path, required=True)
     checking = commands.add_parser("check")
-    checking.add_argument("--required", type=Path, required=True)
-    checking.add_argument("--reads", type=Path, required=True)
+    checking.add_argument("--prepared", type=Path, required=True)
+    checking.add_argument("--reads", type=Path, action="append", default=[])
     args = parser.parse_args(argv)
     try:
         if args.command == "list":
             print(json.dumps(list_required(args.root.resolve(), args.paths), ensure_ascii=False, indent=2))
             return 0
-        result = check_coverage(args.required, args.reads)
-    except CoverageUndecidable as error:
+        if args.command == "prepare":
+            print(json.dumps(prepare_reads(args.required), ensure_ascii=False, indent=2))
+            return 0
+        result = check_coverage(args.prepared, args.reads)
+    except (CoverageUndecidable, OSError, RuntimeError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
     print(json.dumps(result, ensure_ascii=False, indent=2))

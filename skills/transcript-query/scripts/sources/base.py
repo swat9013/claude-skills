@@ -21,12 +21,17 @@ def _no_session(_lake: Path, _session_id: str) -> str | None:
     return None
 
 
+def _noop_prepare(_con: Any, _lake: Path) -> None:
+    return None
+
+
 @dataclass(frozen=True)
 class TranscriptSource:
     """1 つの入力元の adapter。
 
     `resolve_session` は session id を名指しの transcript の path へ解決する。None を返すと、SQL が
-    `named_session_id` から解決する。`variables` は adapter の SQL が読む変数。`queries` が None なら全 named query に答える。
+    `named_session_id` から解決する。`variables` は adapter の SQL が読む変数。`prepare_connection` は
+    SQL を読む前に接続へ補助の TEMP TABLE などを載せるフック。`queries` が None なら全 named query に答える。
     `detects_runtime` は実行環境の印を調べる。継承されうるセッション ID だけでは環境を識別しない。
     `current_session_id` は現在の識別子を返す関数。識別子を取る関数を持たない adapter には呼び出し元が ID を渡す。
     """
@@ -37,6 +42,7 @@ class TranscriptSource:
     default_lake: Callable[[], Path]
     resolve_session: Callable[[Path, str], str | None] = _no_session
     variables: Callable[[], dict[str, Any]] = dict
+    prepare_connection: Callable[[Any, Path], None] = _noop_prepare
     queries: frozenset[str] | None = None
     current_session_id: Callable[[], str | None] | None = None
 

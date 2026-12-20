@@ -8,6 +8,8 @@
 gh はこの script の外で撃ち、出力を保存した file を入力にする (script の中の gh は sandbox の除外指定に当たらない)。
 
 - `limit <一覧の file> --limit <L>`: 件数が --limit に届いていなければ `件数: <n>` を出す
+- `reconcile <開始時の対象> <報告>`: number を持つ JSON 配列どうしを照合する。報告には status と
+  空でない reason も要る。開始順に完了・未完了の番号を JSON で返す。未完了があっても照合できれば exit 0
 - `title-prefix <一覧の file> --path <負けた規範の path>`: 題名が `<path>:` で始まる issue を 1 行 1 件
   `#<番号> <題名>` で出す。当たらなければ `該当なし`
 - `append <一覧の file> --number <N> --title <題名>`: 起票した issue を一覧の file に足す
@@ -17,7 +19,7 @@ gh はこの script の外で撃ち、出力を保存した file を入力にす
   --json number,comments` の出力から、行頭が `規範の文案: <path>` で path の後ろに何も無い行を持つコメントの
   issue を 1 行 1 件 `#<番号>` で出す。当たらなければ `該当なし`
 
-一覧の file は `gh issue list --json number,title` (norm-draft は `number,comments`) の出力の JSON 配列で、gh の形だけを読む。
+reconcile 以外の一覧の file は `gh issue list --json number,title` (norm-draft は `number,comments`) の出力の JSON 配列で、gh の形だけを読む。
 
 終了コード: 0 は出し終えた (該当なしを含む)。2 は使えない入力か、件数が --limit に届いた — stdout に何も出さず、
 stderr に `引き直す: <理由>` を出す。
@@ -27,6 +29,7 @@ invariant:
 1. `limit` と `norm-draft` は、件数が --limit に届いたら判定せずに exit 2 で終える (超えた分は gh が黙って打ち切る)
 2. `origin-line` は `発端:` の行を 2 本にしない (行の置き方の正本は `issue-tracker-operations` の
    `references/body-rewrite.md`「書き換え案に残す行」)
+3. `reconcile` は開始時の各番号に結果がただ 1 つ対応し、余分な番号も無いときだけ成功する
 """
 
 from __future__ import annotations
@@ -74,7 +77,40 @@ def add_origin(text: str, issue: int) -> str | None:
     return f"{text.rstrip()}\n\n{ORIGIN} #{issue}\n"
 
 
+def index_by_number(rows: list[dict], path: Path) -> dict[int, dict]:
+    index = {}
+    for row in rows:
+        number = row["number"]
+        if type(number) is not int or number <= 0 or number in index:
+            raise Refetch(f"番号が不正か重複している ({path}: {number})")
+        index[number] = row
+    return index
+
+
+def reconcile(start: Path, report: Path) -> str:
+    expected = index_by_number(load(start, ("number",)), start)
+    results = index_by_number(load(report, ("number", "status", "reason")), report)
+    missing = sorted(expected.keys() - results.keys())
+    extra = sorted(results.keys() - expected.keys())
+    if missing or extra:
+        raise Refetch(f"報告の欠落 {missing}、対象外 {extra}")
+    groups: dict[str, list[int]] = {"完了": [], "未完了": []}
+    for number in expected:
+        row = results[number]
+        if not isinstance(row["reason"], str) or not row["reason"].strip():
+            raise Refetch(f"#{number} の理由が無い")
+        if row["status"] in ("反映済み", "据え置き", "対象外"):
+            groups["完了"].append(number)
+        elif row["status"] in ("停止", "未着手", "結果不明"):
+            groups["未完了"].append(number)
+        else:
+            raise Refetch(f"#{number} の結果を読めない ({row['status']})")
+    return json.dumps(groups, ensure_ascii=False)
+
+
 def run(args: argparse.Namespace) -> list[str]:
+    if args.cmd == "reconcile":
+        return [reconcile(args.file, args.report)]
     if args.cmd == "limit":
         issues = load(args.file, ("number",))
         check_limit(issues, args.limit, args.file)
@@ -105,6 +141,9 @@ def run(args: argparse.Namespace) -> list[str]:
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("reconcile", help="開始時の全件と報告を照合する")
+    s.add_argument("file", type=Path)
+    s.add_argument("report", type=Path)
     s = sub.add_parser("limit", help="件数が --limit に届いたかを見る")
     s.add_argument("file", type=Path)
     s.add_argument("--limit", type=int, required=True)

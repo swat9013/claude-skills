@@ -116,8 +116,8 @@ worktree 環境や並列セッションの起動など、作業の進め方そ�
 | `worktree-setup` | コマンド | 対象リポジトリに Claude Code の worktree 並列セッション環境 (settings の worktree キー / .worktreeinclude / 初期化 hook) をセットアップする。 |
 | `isolated-env-setup` | コマンド | AI coding agent に作業させる隔離環境 (Docker Sandboxes の microVM。 |
 | `issue-restructure` | コマンド | open issue を根本課題ごとのクラスタに束ねて課題型の issue へまとめ直す案を、人間の承認を通して tracker へ反映し、続けて backlog-triage の手順へ進む対話。 |
-| `backlog-triage` | コマンド | open issue のうち、裁定のコメントが無いか最後の裁定の後に変化があったものを issue-triage で裁き、AFK 境界の外側に残った判定と止まったものを、人間と設問のラウンドで決めて tracker と規範へ反映する対話 triage。 |
-| `issue-triage` | コマンド / 自動 | issue を 1 件以上受けて AFK 境界で振り分け、境界の内側 (ready-for-agent・close・wontfix・前提待ち (依存先の記録と needs-triage)) は tracker へ反映し、外側の判定 (規範の文案・深掘り・人手の作業・報告者への質問) と止まったものを呼び出し元へ返す. |
+| `backlog-triage` | コマンド | 番号指定の 1 件以上、または backlog の open issue を triage に通し、AFK 境界の内側は反映して、外側の判定を人と決める。 |
+| `issue-triage` | 自動 | 収集済みの情報で 1 件以上の issue を AFK 境界に照らし、issue ごとに判定か追加情報要求を返す。 |
 | `ready-for-agent-review` | コマンド / 自動 | issue 本文と triage コメントを対象 repo の規範と照らし、規範違反の指定・本文の要素の未閉鎖・規範同士の衝突を反証済みの修正提案として issue ごとに返す (issue を N 件まとめて受け、tracker へは書き込まない). |
 | `goal-drive` | コマンド | 人と合意した goal 契約に向けて複数の issue を実装役へ割り当て、判断待ちを goal の記録と dashboard で人に答えてもらい、受け入れ条件ごとの証拠をそろえて人の受け入れまで進める。 |
 

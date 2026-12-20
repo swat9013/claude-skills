@@ -1,0 +1,27 @@
+{
+  "record": [
+    {"path": "step_index", "type": "BIGINT", "parent": {}},
+    {"path": "source", "type": "VARCHAR", "parent": {}},
+    {"path": "type", "type": "VARCHAR", "parent": {}},
+    {"path": "status", "type": "VARCHAR", "parent": {}},
+    {"path": "created_at", "type": "VARCHAR", "parent": {}},
+    {"path": "content", "type": "VARCHAR", "parent": {"type": "USER_INPUT", "source": "USER_EXPLICIT"}, "counted_by": ["human-words"]},
+    {"path": "content[].text", "type": "JSON", "parent": null},
+    {"path": "input_tokens", "type": "BIGINT", "parent": {"type": "PLANNER_RESPONSE"}},
+    {"path": "cache_read_tokens", "type": "BIGINT", "parent": null},
+    {"path": "output_tokens", "type": "BIGINT", "parent": {"type": "PLANNER_RESPONSE"}},
+    {"path": "tool_calls[].name", "type": "VARCHAR", "parent": null},
+    {"path": "tool_calls[].args", "type": "JSON", "parent": null},
+    {"path": "tool_calls[].args.Path", "type": "VARCHAR", "parent": null},
+    {"path": "tool_calls[].args.StartLine", "type": "BIGINT", "parent": null},
+    {"path": "tool_calls[].args.EndLine", "type": "BIGINT", "parent": null},
+    {"path": "tool_calls[].args.ByteOffset", "type": "BIGINT", "parent": null},
+    {"path": "tool_calls[].args.CommandLine", "type": "VARCHAR", "parent": null},
+    {"path": "tool_calls[].args.command", "type": "VARCHAR", "parent": null},
+    {"path": "tool_calls[].args.cmd", "type": "VARCHAR", "parent": null},
+    {"path": "tool_calls[].args.path", "type": "VARCHAR", "parent": null},
+    {"path": "tool_calls[].args.file_path", "type": "VARCHAR", "parent": null},
+    {"path": "tool_calls[].args.url", "type": "VARCHAR", "parent": null},
+    {"path": "error", "type": "JSON", "parent": null}
+  ]
+}

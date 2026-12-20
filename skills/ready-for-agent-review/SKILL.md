@@ -34,23 +34,11 @@ issue ごとに番号・題名・本文・label・全コメントを逐語で読
 
 ## 2. 規範を揃える
 
-規範は N 件分をまとめて 1 回だけ揃える。毎回読むものは issue に依らず同じで、issue の変更対象から引くものは全 issue の path を合わせて読む。
+検査者は、同じ invoke の中で [規範の適用範囲と読み取りの確認](references/norm-collection.md) に従い、issue ごとの必須規範を列挙し、共通する読み取りを共有する。規範の候補を開く前に参照先の `read-mode` を実行する。停止条件に達したら、未確認の規範の影響を排除できない issue だけを手順 5 の停止の形で返す。残る issue は手順 3 へ進める。
 
-**必須規範を列挙する**: issue が変更・新設する path を本文とコメントから抜き出す。path が明示されていなければ、主題語で対象 repo を grep して変更先の候補 path を特定する。全 issue の path を合わせて次に 1 回で通す (特定できなければ path なし)。
+指摘の根拠にできる出典は、対象 repo の規範と、この手順が名指しで読む plugin 同梱の基準 (principle leaf・component reference・本文の要素) の file:line に限る。
 
-```bash
-${CLAUDE_SKILL_DIR}/scripts/norm-coverage.py list --root <対象 repo の root> [<repo root 相対の path>...]
-```
-
-出力は `mktemp` で作業ツリーの外に作った file に保存する。一覧の取得に失敗したら、全 issue を手順 5 の停止の形 (未反証の節は「候補なし」) で返す。停止理由には stderr と、「毎回読むもの」のうち path を特定できる規範の全件を未確認として書く。変更対象から引く規範と、path を特定できなかった毎回の規範は、列挙できなかった旨を書く。次の手順は「原因を直してから invoke し直す」とする。
-
-規範を開く前に `swat-skills:transcript-query` の本文と [呼び出し口](../transcript-query/references/caller-contract.md) を開く。本文の「現在のセッションでの読み取りの照合」に従って `read-mode` を実行する。以降の規範は返った読み方で開く。本文は同じ context で再利用する。
-
-`read-mode` の読み方を取得できなければ、全 issue を手順 5 の停止の形 (未反証の節は「候補なし」) で返す。停止理由には `required` の全件の path と why に加え、`stopped` と付随する理由 (起動失敗なら stderr) を書く。次の手順は「原因を直してから invoke し直す」とする。
-
-指摘の根拠にできる出典は 2 種類に限る: 対象 repo に書かれた規範の file:line と、この手順が名指しで読む plugin 同梱の基準 (principle leaf・component reference・本文の要素) の file:line。
-
-**同じ会話での再 invoke**: 同じ会話の前回の invoke の後に呼ばれたら、読み始める前に `${CLAUDE_SKILL_DIR}/references/reinvoke.md` を Read し、そのとおりに前回読んだ規範を使い回すかを決める。
+同じ会話で再 invoke されたときは、[再 invoke の手順](references/reinvoke.md) を開く。
 
 **毎回読むもの**:
 
@@ -59,7 +47,7 @@ ${CLAUDE_SKILL_DIR}/scripts/norm-coverage.py list --root <対象 repo の root> 
 - 本文の要素 `${CLAUDE_SKILL_DIR}/../issue-tracker-operations/references/body-elements.md` (軸 ① と軸 ② の判定基準)
 - 原則の索引 `${CLAUDE_SKILL_DIR}/../principle-index/SKILL.md` を Read し、索引が示す path から `principle-ai-delegation-boundary` (軸 ③ の AFK 境界) と `principle-norm-precedence` (軸 ③ の優先順位) と `principle-design-conformance` (軸 ① で設計 doc に照らすときの検査・区分と、設計 doc の置き場の引き方) を Read する
 
-**issue の変更対象から引くもの**: `required` の file のうち、ここまでに読んでおらず、前回から使い回す対象にも入っていないものを Read する。`required` には、毎回読むもののうち `CLAUDE.md` と plugin 同梱の file に加えて、次が入る。
+**issue の変更対象から引くもの**:`required` には、毎回読むもののうち `CLAUDE.md` と plugin 同梱の file に加えて、次が入る。
 
 - path に適用される `.claude/rules/**/*.md`
 - harness の指示文の component の reference (各 component の責務定義は、issue が置き場を指定するときの適合基準になる)
@@ -71,28 +59,11 @@ script が決めるのは機械で決まる分だけで、次は読んで決め�
 - `notes` が挙げた読み: hook の file (中身を読み、Claude へ届ける注入文を持つなら同じ置き場の `hook-inject.md` を読む)、`paths` を読めなかった rules、glob で書けない適用範囲の除外・適用範囲が空・索引が無い設計 doc の行 (読んで当たるかを決める)、一覧から外した path (root 相対で渡し直す)
 - 設計 doc: 索引から当たる設計 doc を、「毎回読むもの」で読んだ `principle-design-conformance` の「設計 doc の置き場の引き方」で決めて読む (当たる設計 doc が無ければ読まない)
 - ADR: `docs/agents/domain.md` が案内する ADR の置き場を、issue の主題語で grep して当たった ADR。status が Superseded / Deprecated でないものに限る
-- 構成の正本のうちカテゴリ分けと配置規則・依存の向きを定める節と、それを検査する gate: `required` に入らないので、読んだかは次の確かめで見えない
-
-揃えたら、対象 repo で `git rev-parse HEAD` と `git status --porcelain -- <読んだ対象 repo の file> <規範の置き場>` を引く。規範の置き場は `.claude/rules/` と、`docs/agents/domain.md` が案内する ADR と設計 doc の置き場 — 前回の後に新しく書かれた規範 file も、ここに untracked として出る。同じ会話の次の invoke は、この 2 つの結果で`references/reinvoke.md` の条件を確かめる。
-
-**読んだかを確かめる**: 規範を読んだことは、出力の `読んだ規範:` の行の申告ではなく、この session の transcript の観測で確かめる。次の 2 つを順に行う。
-
-1. `transcript-query` の本文の起動の形で `current-reads` を実行する。`--consumer` に `ready-for-agent-review` を、`required` に並ぶ全件の絶対 path を 1 件ずつ `--path` で渡す。`${CLAUDE_SESSION_ID}` が展開済みの空でない値なら `--session-id` に渡す。空か未展開ならこの引数を省く
-2. 成果物の path を `${CLAUDE_SKILL_DIR}/scripts/norm-coverage.py check --required <上で保存した file> --reads <成果物の path>` に通す。exit 0 なら覆われている。exit 1 なら `uncovered` が未確認の file を示す
-
-前回の規範を使い回したとき、`uncovered` があるか、`current-reads` が `incomplete_reads` または `schema_mismatch` で止まったら、使い回した `required` の file をすべて `read-mode` が返した読み方で読み直す。全件の照合を一度やり直してから、下の停止の条件を判定する。
-
-`uncovered` が残れば、全 issue を手順 5 の停止の形で返す。停止理由に `uncovered` の path と why を並べ、未反証の節は「候補なし」とする。次の手順は「挙がった file を Read してから invoke し直す」とする。
-
-次のときも、読んだと確かめられないので、全 issue を同じ停止の形 (未反証の節は「候補なし」) で返す。停止理由には、原因に加えて上で保存した file の `required` に並んだ path を全件並べる (どれも読んだと確かめられていない規範として呼び出し元へ返す)。次の手順は原因ごとに書く。
-
-- `current-reads` が `stopped` で止まったら、transcript-query の返り値の読み方に従って直し、問い直す。答えが無ければ、停止理由に `stopped` と付随する理由を書く。次の手順は「返り値が示す原因を直してから invoke し直す」とする
-- `current-reads` が `stopped` の JSON なしに 0 以外で終わったら、停止理由に stderr を書く。次の手順は「stderr が示す原因を直してから invoke し直す」とする
-- `norm-coverage.py check` の起動に失敗した (exit 2 か起動の失敗): 停止理由に stderr を書く。次の手順は「stderr が示す原因 (`--required` の file が読めないなど) を直してから invoke し直す」とする
+- 構成の正本のうちカテゴリ分けと配置規則・依存の向きを定める節と、それを検査する gate
 
 ## 3. 3 軸で候補を出す
 
-issue ごとに、3 軸すべてを、検査対象の本文 (書き換え案が添えられていればその文面) と triage コメントの全体に当て、当たったもののうち手順 2 の出典 (file:line) を示せるものを、重要度で絞らずに全件候補にする (示せない指摘は推測)。出した候補を落とす段は手順 4 の反証だけ。
+手順 1・2 を通った issue ごとに、3 軸すべてを、検査対象の本文 (書き換え案が添えられていればその文面) と triage コメントの全体に当て、当たったもののうち手順 2 の出典 (file:line) を示せるものを、重要度で絞らずに全件候補にする (示せない指摘は推測)。出した候補を落とす段は手順 4 の反証だけ。
 
 - **① 規範違反の指定**: issue や triage コメントが示す選択肢・置き場・構造の指定のうち、その通りに実装すると手順 2 の規範に反するもの。たとえば、層規則で禁じた向きの参照を生む「双方向にする」という選択肢や、component の責務定義に反する置き場への絞り込み。issue に選択肢が並ぶ場合、1 つでも違反する選択肢があれば指摘する。worker はどれでも選びうるため。
   - **受け入れ条件に入った解き方**: 受け入れ条件が、解けたかの観測ではなく解き方 (書き込む節・文面の逐語) を指定している行。修正案は、その行を観測できる条件に言い直し、解き方を候補として受け入れ条件の外へ移す形にする。規範か設計 doc が解き方を決めていれば、受け入れ条件の外でその path と見出しを引く形にする — 受け入れ条件に残すと、実装とレビューがよりよい解き方を受け入れ条件への違反として退ける
@@ -108,7 +79,7 @@ issue ごとに、3 軸すべてを、検査対象の本文 (書き換え案が�
 
 ## 4. 全候補に反証を当てる
 
-反証の返答は、手順の後半で `swat-skills:transcript-query` が取り出す。道具が動くことは手順 2 の「読んだかを確かめる」で確かめ済みで、動かなければ手順 2 が全 issue を停止の形で返している。
+反証の返答は、手順の後半で `swat-skills:transcript-query` が取り出す。手順 2 で規範の読み取りを確認できた issue の候補だけを反証に回す。
 
 手順 3 で全 issue から出た候補すべてに、1 件につき独立した `refuter` に反証を頼む。対象 repo が許し、要求性能・読み取り専用の権限・定義の手順と出力を守る別の担当も使える。自身で代行しない。全件に当てるのは、提案がそのまま issue 本文へ反映されうるため。反証を経ない指摘が混ざると、誤った修正が本文に入るか、承認する人が指摘ごとに確からしさを確かめ直すことになる。
 
@@ -208,7 +179,7 @@ issue 置き場: <置き場> (<呼び出し元の指定 / 宣言 / 宣言が指�
 
 ヘッダの 3 つの件数は `sort-refutations.py` の最後の出力の `counts` を写し、節は `sections` に並んだ見出しだけを置く。指摘が 0 件なら `### 指摘` に「該当なし」と書く。
 
-提案を返さずに止まる issue は、上の形の代わりに次の形で返す。停止は issue ごとで、止まった issue の停止は他の issue のブロックに影響しない。
+提案を返さずに止まる issue は、上の形の代わりに次の形で返す。停止は issue ごとで、止まった issue の停止は他の issue のブロックに影響しない。返す前に入力の番号と照合し、停止した issue を含む全件に 1 ブロックずつあることを確かめる。
 
 停止理由は `停止:` と同じ 1 行に収める。未確認の規範は path と理由を組にし、全件を ` / ` でつなぐ。stderr などの改行は `\n` と書いて、後続の行の内容も同じ行に残す。
 
