@@ -20,6 +20,7 @@
     {"path": "payload.output[0].text", "type": "JSON", "parent": null},
     {"path": "payload.output[1].text", "type": "JSON", "parent": null},
     {"path": "payload.output[1].text.exit_code", "type": "BIGINT", "parent": null, "decode": "payload.output[1].text"},
+    {"path": "payload.output[1].text.original_token_count", "type": "BIGINT", "parent": null, "decode": "payload.output[1].text"},
     {"path": "payload.output[1].text.output", "type": "VARCHAR", "parent": null, "decode": "payload.output[1].text"},
     {"path": "payload.action", "type": "JSON", "parent": null},
     {"path": "payload.action.command", "type": "JSON", "parent": null},

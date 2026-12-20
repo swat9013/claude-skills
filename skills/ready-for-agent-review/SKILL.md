@@ -36,6 +36,18 @@ issue ごとに番号・題名・本文・label・全コメントを逐語で読
 
 規範は N 件分をまとめて 1 回だけ揃える。毎回読むものは issue に依らず同じで、issue の変更対象から引くものは全 issue の path を合わせて読む。
 
+**必須規範を列挙する**: issue が変更・新設する path を本文とコメントから抜き出す。path が明示されていなければ、主題語で対象 repo を grep して変更先の候補 path を特定する。全 issue の path を合わせて次に 1 回で通す (特定できなければ path なし)。
+
+```bash
+${CLAUDE_SKILL_DIR}/scripts/norm-coverage.py list --root <対象 repo の root> [<repo root 相対の path>...]
+```
+
+出力は `mktemp` で作業ツリーの外に作った file に保存する。一覧の取得に失敗したら、全 issue を手順 5 の停止の形 (未反証の節は「候補なし」) で返す。停止理由には stderr と、「毎回読むもの」のうち path を特定できる規範の全件を未確認として書く。変更対象から引く規範と、path を特定できなかった毎回の規範は、列挙できなかった旨を書く。次の手順は「原因を直してから invoke し直す」とする。
+
+規範を開く前に `swat-skills:transcript-query` の本文と [呼び出し口](../transcript-query/references/caller-contract.md) を開く。本文の「現在のセッションでの読み取りの照合」に従って `read-mode` を実行する。以降の規範は返った読み方で開く。本文は同じ context で再利用する。
+
+`read-mode` の読み方を取得できなければ、全 issue を手順 5 の停止の形 (未反証の節は「候補なし」) で返す。停止理由には `required` の全件の path と why に加え、`stopped` と付随する理由 (起動失敗なら stderr) を書く。次の手順は「原因を直してから invoke し直す」とする。
+
 指摘の根拠にできる出典は 2 種類に限る: 対象 repo に書かれた規範の file:line と、この手順が名指しで読む plugin 同梱の基準 (principle leaf・component reference・本文の要素) の file:line。
 
 **同じ会話での再 invoke**: 同じ会話の前回の invoke の後に呼ばれたら、読み始める前に `${CLAUDE_SKILL_DIR}/references/reinvoke.md` を Read し、そのとおりに前回読んだ規範を使い回すかを決める。
@@ -47,7 +59,7 @@ issue ごとに番号・題名・本文・label・全コメントを逐語で読
 - 本文の要素 `${CLAUDE_SKILL_DIR}/../issue-tracker-operations/references/body-elements.md` (軸 ① と軸 ② の判定基準)
 - 原則の索引 `${CLAUDE_SKILL_DIR}/../principle-index/SKILL.md` を Read し、索引が示す path から `principle-ai-delegation-boundary` (軸 ③ の AFK 境界) と `principle-norm-precedence` (軸 ③ の優先順位) と `principle-design-conformance` (軸 ① で設計 doc に照らすときの検査・区分と、設計 doc の置き場の引き方) を Read する
 
-**issue の変更対象から引くもの**: issue が変更・新設する path を本文とコメントから抜き出す。path が明示されていなければ、主題語で対象 repo を grep して変更先の候補 path を特定する。全 issue の path を合わせて `${CLAUDE_SKILL_DIR}/scripts/norm-coverage.py list --root <対象 repo の root> [<repo root 相対の path>...]` に 1 回で通す (特定できなければ path なし)。出力は `mktemp` で作業ツリーの外に作った file に保存する。`required` の file のうち、ここまでに読んでいないものを Read する。`required` には、毎回読むもののうち `CLAUDE.md` と plugin 同梱の file に加えて、次が入る。
+**issue の変更対象から引くもの**: `required` の file のうち、ここまでに読んでおらず、前回から使い回す対象にも入っていないものを Read する。`required` には、毎回読むもののうち `CLAUDE.md` と plugin 同梱の file に加えて、次が入る。
 
 - path に適用される `.claude/rules/**/*.md`
 - harness の指示文の component の reference (各 component の責務定義は、issue が置き場を指定するときの適合基準になる)
@@ -65,14 +77,17 @@ script が決めるのは機械で決まる分だけで、次は読んで決め�
 
 **読んだかを確かめる**: 規範を読んだことは、出力の `読んだ規範:` の行の申告ではなく、この session の transcript の観測で確かめる。次の 2 つを順に行う。
 
-1. `swat-skills:transcript-query` の本文を開き、同じ context では再利用する。同 skill の起動は network を要しうる (依存を取得する) ので、この手順は取得先へ network が通ることを前提にする。以降は、その本文の起動の形で named query `session-reads` を問う。本文を開き直すのは、その本文を context で読めなくなったときだけにする。条件 `session_id` にこの session の id `${CLAUDE_SESSION_ID}` を、`--consumer` に `ready-for-agent-review` を渡す。成果物は、この session の main と全 subagent の Read のうち、結果が失敗でないものを数える。確かめられるのは、同じ session のどれかの agent が読んだことまでで、どの agent が読んだかは区別しない
-2. 成果物の path を `${CLAUDE_SKILL_DIR}/scripts/norm-coverage.py check --required <上で保存した file> --reads <成果物の path>` に通す。exit 0 なら覆われている。exit 1 は `uncovered` の file を手順 2 で Read していないことを示す。全 issue を手順 5 の停止の形で返し、停止理由に `uncovered` の path と why を並べ、未反証の節は「候補なし」、次の手順は「挙がった file を Read してから invoke し直す」とする
+1. `transcript-query` の本文の起動の形で `current-reads` を実行する。`--consumer` に `ready-for-agent-review` を、`required` に並ぶ全件の絶対 path を 1 件ずつ `--path` で渡す。`${CLAUDE_SESSION_ID}` が展開済みの空でない値なら `--session-id` に渡す。空か未展開ならこの引数を省く
+2. 成果物の path を `${CLAUDE_SKILL_DIR}/scripts/norm-coverage.py check --required <上で保存した file> --reads <成果物の path>` に通す。exit 0 なら覆われている。exit 1 なら `uncovered` が未確認の file を示す
+
+前回の規範を使い回したとき、`uncovered` があるか、`current-reads` が `incomplete_reads` または `schema_mismatch` で止まったら、使い回した `required` の file をすべて `read-mode` が返した読み方で読み直す。全件の照合を一度やり直してから、下の停止の条件を判定する。
+
+`uncovered` が残れば、全 issue を手順 5 の停止の形で返す。停止理由に `uncovered` の path と why を並べ、未反証の節は「候補なし」とする。次の手順は「挙がった file を Read してから invoke し直す」とする。
 
 次のときも、読んだと確かめられないので、全 issue を同じ停止の形 (未反証の節は「候補なし」) で返す。停止理由には、原因に加えて上で保存した file の `required` に並んだ path を全件並べる (どれも読んだと確かめられていない規範として呼び出し元へ返す)。次の手順は原因ごとに書く。
 
-- session の id が `${` で始まる文字列のまま残るか空: 停止理由にその値を書き、次の手順は「session の id が展開される環境で invoke し直す」とする
-- named query が `stopped` で止まり、transcript-query の返り値の読み方に従って直して問い直しても答えが無い: 停止理由に `stopped` の値を書き、次の手順は「`stopped` の値が示す原因を直してから invoke し直す」とする
-- `transcript-query` の起動に失敗した (Skill の invoke か named query が、`stopped` の JSON なしに 0 以外で終わった): 停止理由に stderr (取得先と拒否された通信先が分かる行) を書く。次の手順は「`transcript-query` が依存を取得できる (取得先へ network が通る) 環境で invoke し直す」とする
+- `current-reads` が `stopped` で止まったら、transcript-query の返り値の読み方に従って直し、問い直す。答えが無ければ、停止理由に `stopped` と付随する理由を書く。次の手順は「返り値が示す原因を直してから invoke し直す」とする
+- `current-reads` が `stopped` の JSON なしに 0 以外で終わったら、停止理由に stderr を書く。次の手順は「stderr が示す原因を直してから invoke し直す」とする
 - `norm-coverage.py check` の起動に失敗した (exit 2 か起動の失敗): 停止理由に stderr を書く。次の手順は「stderr が示す原因 (`--required` の file が読めないなど) を直してから invoke し直す」とする
 
 ## 3. 3 軸で候補を出す
@@ -194,6 +209,8 @@ issue 置き場: <置き場> (<呼び出し元の指定 / 宣言 / 宣言が指�
 ヘッダの 3 つの件数は `sort-refutations.py` の最後の出力の `counts` を写し、節は `sections` に並んだ見出しだけを置く。指摘が 0 件なら `### 指摘` に「該当なし」と書く。
 
 提案を返さずに止まる issue は、上の形の代わりに次の形で返す。停止は issue ごとで、止まった issue の停止は他の issue のブロックに影響しない。
+
+停止理由は `停止:` と同じ 1 行に収める。未確認の規範は path と理由を組にし、全件を ` / ` でつなぐ。stderr などの改行は `\n` と書いて、後続の行の内容も同じ行に残す。
 
 ```markdown
 ## ready-for-agent-review: #<N>

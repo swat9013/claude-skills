@@ -13,7 +13,11 @@
 ## 1. 材料を集める
 
 - **goal の記録**: `driver show` の出力を読む。問い (選択肢・推奨・答え・取り消し・問い直しの thread)・人に宛てた依頼と応え・差し戻しの理由 (状態の履歴)・受け入れ条件ごとの証拠の判定の推移 (確かめた時刻の順)・「経過」の行 (失敗の行と、CL が merged か closed と知った時刻を含む) を使う。CL の merge の時刻は tracker から引く
-- **goal を進めた session の人の言葉**: `swat-skills:transcript-query` の本文を開き、named query `human-words` を問う。条件 `session_id` に、`driver show` の `session_ids` の id を 1 つずつ当て、`--consumer` に `goal-drive` を渡す。人が goal を進める session で言った言葉を、問いの答えと差し戻しの理由に並べて読む。引けないとき (本文を開けない・`stopped` が返る・記録の `session_ids` が空) は、transcript を引けなかったことを人に示し、記録だけで進める。一部の id だけ引けなければ、引けなかった id を人に示し、引けた分で進める
+- **goal を進めた session の人の言葉**: `swat-skills:transcript-query` の本文を開き、named query `human-words` を問う。条件 `session_id` に、`driver show` の `session_ids` の id を 1 つずつ当て、`--consumer` に `goal-drive` を渡す。
+  - goal の記録などで各 session の実行環境を確かめ、対応する入力元を `--source` に渡す。実行環境が分からなければ、`--help` が示す `human-words` 対応の入力元を、取得できるまで順に試す。指定方法と成否は同 skill の「入力元」と「返り値の読み方」に従う
+  - `--help` にある入力元ごとの注意に従う。自動送信も返す入力元では、取得した発話の出所を goal の記録などと照合し、人が入力したと確認できた発話を人の言葉として扱う
+  - 発話の出所を確認できなければ、該当する session ID と確認できなかった範囲を人に示す。確認できた発話と goal の記録で進める
+  - 確認した人の言葉を、問いの答えと差し戻しの理由に並べて読む。本文を開けない、記録の `session_ids` が空、または試した入力元でどの id も引けないときは、transcript を引けなかったことを人に示し、記録だけで進める。一部の id だけ引けなければ、引けなかった id を人に示し、引けた分で進める
 
 ## 2. 候補を出す
 

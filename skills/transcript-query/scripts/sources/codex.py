@@ -18,6 +18,10 @@ SOURCE = TranscriptSource(
         "対象 file ごとに単独の cat で読み、絶対 path 全体を shell の単一引用符で囲む。"
         "例: cat '/absolute path/日本語.md'。exec の JavaScript tool では 1 file ずつ "
         """text(await tools.exec_command({"cmd":"cat '/absolute path/日本語.md'"})) を実行する。"""
+        '出力が途中で切れたら、次の 2 行で同じ file を読み直す。\n'
+        '// @exec: {"max_output_tokens": 30000}\n'
+        """text(await tools.exec_command({"cmd":"cat '/absolute path/日本語.md'"}))"""
+        "\n"
         "単一引用符や改行を含む path はこの形では扱えない。"
     ),
     help_text=(

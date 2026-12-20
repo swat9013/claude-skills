@@ -240,8 +240,7 @@ CREATE MACRO lake_requires_read_evidence() AS true;
 -- 名指しした rollout 自体が母集団で、別の dir に続きの transcript を持たない。
 CREATE MACRO lake_dir_may_hide_read_evidence(rel) AS false;
 
--- Only the literal single-file cat call is evidence. The custom exec wrapper evaluates JavaScript,
--- so matching a fragment inside the wrapper would not establish that the command ran.
+-- Match the whole JavaScript input. The only accepted pragma raises the output limit for a retry.
 CREATE VIEW lake_strict_read_evidence AS
 WITH calls AS (
     SELECT path, line_seq, item_kind, json_extract_string(p, '$.call_id') AS call_id,
@@ -251,7 +250,7 @@ WITH calls AS (
                    THEN lake_json_value(p, '$.arguments')
                WHEN item_kind = 'custom_tool_call' AND json_extract_string(p, '$.name') = 'exec'
                    THEN try_cast(regexp_extract(json_extract_string(p, '$.input'),
-                       '^\s*text\(await tools\.exec_command\((\{[^\r\n]*\})\)\);?\s*$', 1) AS JSON)
+                       '^\s*(?:// @exec: \{"max_output_tokens": 30000\}\r?\n)?text\(await tools\.exec_command\((\{[^\r\n]*\})\)\);?\s*$', 1) AS JSON)
            END AS arguments
     FROM lake_codex_event
     WHERE item_kind IN ('function_call', 'custom_tool_call', 'local_shell_call')
@@ -273,26 +272,54 @@ WITH calls AS (
                    'Script completed\nWall time [0-9.]+ seconds\nOutput:\n') AS wrapped_result
     FROM lake_codex_event
     WHERE item_kind IN ('function_call_output', 'custom_tool_call_output')
-), results AS (
-    SELECT path, line_seq, item_kind, call_id,
-           CASE WHEN direct_result THEN try_cast(regexp_extract(output_text,
-                    '^Chunk ID: [a-f0-9]+\r?\nWall time: [0-9.]+ seconds\r?\nProcess exited with code ([0-9]+)\r?\n', 1) AS BIGINT)
+), decoded_results AS (
+    SELECT *,
+           CASE WHEN direct_result THEN regexp_extract(output_text,
+               '(?s)^Chunk ID: [a-f0-9]+\r?\nWall time: [0-9.]+ seconds\r?\nProcess exited with code ([0-9]+)\r?\n'
+               '(?:Original token count: ([0-9]+)\r?\n)?(?:Output|Final output):(?:\r?\n|$)(.*)$',
+               ['exit_code', 'original_token_count', 'contents'])
+           END AS direct_shell_result,
+           CASE WHEN wrapped_result THEN
+               CASE
+                   WHEN coalesce(json_type(shell_result, '$.exit_code'), '') NOT IN ('BIGINT', 'UBIGINT')
+                       THEN 'payload.output[1].text.exit_code'
+                   WHEN json_type(shell_result, '$.output') IS DISTINCT FROM 'VARCHAR'
+                       THEN 'payload.output[1].text.output'
+               END
+           END AS missing_path
+    FROM result_envelopes
+), result_contents AS (
+    SELECT path, line_seq, item_kind, call_id, missing_path,
+           CASE WHEN direct_result THEN try_cast(direct_shell_result.exit_code AS BIGINT)
                 WHEN wrapped_result AND missing_path IS NULL
                     THEN try_cast(json_extract_string(shell_result, '$.exit_code') AS BIGINT)
            END AS exit_code,
-           missing_path
-    FROM (
-        SELECT *,
-               CASE WHEN wrapped_result THEN
-                   CASE
-                       WHEN coalesce(json_type(shell_result, '$.exit_code'), '') NOT IN ('BIGINT', 'UBIGINT')
-                           THEN 'payload.output[1].text.exit_code'
-                       WHEN json_type(shell_result, '$.output') IS DISTINCT FROM 'VARCHAR'
-                           THEN 'payload.output[1].text.output'
-                   END
-               END AS missing_path
-        FROM result_envelopes
-    )
+           CASE WHEN direct_result THEN direct_shell_result.contents
+                WHEN wrapped_result THEN json_extract_string(shell_result, '$.output')
+           END AS contents,
+           CASE WHEN direct_result THEN try_cast(direct_shell_result.original_token_count AS UBIGINT)
+                WHEN wrapped_result AND json_type(shell_result, '$.original_token_count') IN ('BIGINT', 'UBIGINT')
+                    THEN try_cast(json_extract_string(shell_result, '$.original_token_count') AS UBIGINT)
+           END AS original_token_count
+    FROM decoded_results
+), truncation_signals AS (
+    SELECT *,
+           try_cast(regexp_extract(contents,
+               '^Warning: truncated output \(original token count: ([0-9]+)\)\r?\nTotal output lines: [0-9]+\r?\n\r?\n',
+               1) AS UBIGINT) AS warning_token_count,
+           try_cast(regexp_extract(contents, '…([1-9][0-9]*) tokens truncated…', 1) AS UBIGINT) AS omitted_tokens
+    FROM result_contents
+), results AS (
+    SELECT path, line_seq, item_kind, call_id, missing_path,
+           CASE
+               -- Tool metadata takes precedence over text that may be quoted by the file.
+               WHEN omitted_tokens <= coalesce(original_token_count, warning_token_count) THEN NULL
+               -- A count in tokens cannot corroborate a count of omitted characters.
+               WHEN warning_token_count IS NOT NULL
+                    AND regexp_matches(contents, '…[1-9][0-9]* chars truncated…') THEN NULL
+               ELSE exit_code
+           END AS exit_code
+    FROM truncation_signals
 )
 SELECT c.target_path,
        CASE WHEN c.call_count = 1 AND count(r.line_seq) = 1 THEN first(r.exit_code) = 0 END AS read_succeeded,
