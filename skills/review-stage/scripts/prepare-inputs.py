@@ -6,7 +6,7 @@
 """review-stage の巡の入力を一時ディレクトリへそろえ、path を JSON で stdout へ出す。
 
 2 回に分けて呼ぶ。`start` は review-stage の args を読み分け、兄弟の resolve-range.py で範囲を決め、差分と commit 一覧を
-取得し、決まっている段階・issue ref・issue の取得コマンドの雛形を返す。呼び出し元が段階を判定した後の `prompts` は、段階と巡から
+取得し、決まっている段階・issue ref を返す。呼び出し元が段階を判定した後の `prompts` は、段階と巡から
 走らせる観点を導き、issue の取得結果の見分け・設計規則の番号を引く行の一覧・rubric の読み込み・規約の収集
 (CLAUDE.md・`paths` が当たる `.claude/rules/`・宣言された規約)・レビュー指示 (`REVIEW.md`) の読み込み・観点ごとの prompt の組み立てを行う。issue は呼び出し元が
 取得して `--issue-result` (gh / glab の取得結果) か `--issue-file` (本文) で渡し、本 script は tracker を撃たない。
@@ -314,7 +314,6 @@ def start(args: argparse.Namespace) -> dict:
         return _stopped("failed", "--script=prepare-inputs", reviewed, f"--stderr={_failure_summary(e)}", *incomplete)
     if "issue" in given:
         collected["issue_refs"] = [{"ref": ref, "source": "args"} for ref in dict.fromkeys(r.strip() for r in given["issue"].split(",")) if ref]
-    fetch_commands = _load_script(ISSUE_FETCH).fetch_commands
     diff_text = _inline_text(collected["diff"], DIFF_TEXT_LIMIT)
     # 出力が途中で切れても判断に使う値が残るよう、短い値を先、差分を最後に置く
     return {
@@ -322,7 +321,6 @@ def start(args: argparse.Namespace) -> dict:
         "stage": stage,
         **{key: resolved[key] for key in RANGE_KEYS},
         "notes": resolved["notes"] + ([f"args を読めず: {' '.join(unread)}"] if unread else []),
-        "issue_commands": {tracker: fetch_commands(tracker, "<置き場>", ["<N>"], False)[0] for tracker in ("gh", "glab")},
         **collected,
         "diff_reads": _diff_reads(collected["diff"]) if diff_text is None else [],
         "numstat_text": _inline_text(collected["numstat"], NUMSTAT_TEXT_LIMIT),
@@ -840,7 +838,7 @@ def main(argv: list[str]) -> int:
     p = sub.add_parser("prompts", help="観点ごとの prompt file を組み立てる")
     p.add_argument("--dir", required=True, help="start が返した dir")
     p.add_argument("--stage", choices=STAGES, required=True, help="この巡の段階。走らせる観点はこれと巡の種類から決まる")
-    p.add_argument("--issue-result", action="append", default=[], help="<ref>=<取得結果の file>。start の issue_commands で取得した gh / glab の出力")
+    p.add_argument("--issue-result", action="append", default=[], help="<ref>=<取得結果の file>。issue-fetch.py command で取得した gh / glab の出力")
     p.add_argument("--issue-file", action="append", default=[], help="<ref>=<本文の file>。gh / glab でない tracker から取得した issue の body")
     p.add_argument("--issue-missing", action="append", default=[], help="<ref>=<理由>。呼び出し元が本文を取得できなかった ref")
     p.add_argument("--issue-excluded", action="append", default=[], help="<ref>=<理由>。Spec 源から外した ref (pull request を指す番号など)")

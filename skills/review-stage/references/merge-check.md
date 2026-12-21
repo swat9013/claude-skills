@@ -12,12 +12,12 @@ ready 化の前提として、必須の独立レビューがそろったかを�
 
 - 対象は、依頼が CL を名指せばその CL、全部を頼めば、merge を代行する側が追っている CL のうち依頼の時点で open なものの全部。条件で CL を選ばない。1 本だけ名指した依頼にも当てる — 名指しは差分を読んだ証拠にならない
 - auto-merge として merge するときは、対象は、システムが出した CL のうち merge する側が merge しようとするもの。下の「依頼の時点」は merge 判定を始める時点と読む
-- 依頼の時点で、CL ごとに head の SHA を控える (`gh pr view <番号> -R <CL の repo> --json headRefOid` / `glab mr view <番号> -R <CL の repo>` の SHA)
+- 依頼の時点で、CL ごとに head の SHA を控える。GitHub では [JSON 取得](../../issue-tracker-operations/references/json-fetch.md) の「個別 CL の照会」の `cl-head.json`、GitLab では `glab mr view <番号> -R <CL の repo>` の SHA を使う。取得に失敗した CL は、コマンド・終了コード・stderr を人に返し、merge 判定を保留する
 - 確かめる前に、CL の repo の remote を fetch し、`git remote set-head <remote> --auto` で既定 branch を引き直す — script は fetch しないので、漏らすと古い履歴と古い宣言で判定する
 
 ## script の走らせ方
 
-- **CL の file**: 作業ツリー外の今回の取得用 file を決め、`merge-check.py command --tracker <gh | glab> --number <番号> --repo <CL の repo> --output <file>` が出すコマンドをそのまま実行する。コマンドが標準出力だけを file に保存し、標準エラーは実行結果に残る。終了コードが 0 のときだけ、この file を `lint`・`check` の `--cl` に渡す。取得に失敗したら標準エラーと終了コードを記録して判定を止める。途中まで書かれた file や前回の file は使わない。GitHub・GitLab のほかの tracker では script を通さず、その tracker の CLI で取得した CL の状態と git の履歴に、script の `--help` が挙げる語と項目の定義を当てる
+- **CL の file**: [JSON 取得](../../issue-tracker-operations/references/json-fetch.md) の「CL の取得」に従う。成功した file を `lint`・`check` の `--cl` に渡す。取得に失敗したら判定を止める。GitHub・GitLab のほかの tracker では script を通さず、その tracker の CLI で取得した CL の状態と git の履歴に、script の `--help` が挙げる語と項目の定義を当てる
 - **判定**: CL の repo を cwd にして `merge-check.py check --cl <保存した file> --remote <remote> --purpose <delegated | ready | auto-merge> [--recorded-head <控えた SHA>] [--explicit-request] [--pending-output <file>]... [--human-label <label>] [--recheck-exit <N>]` を走らせ、stdout の JSON を読む。`--human-label` には「人の判断を待つ CL の label」の綴りを渡す。どの項目を当てるかと出力の鍵は `--help` が持つ
 - **script の失敗**: exit code が 0 でなければ判定せず、その CL を merge しない。実行したコマンドと stderr を根拠に「人へ返す」で返す — 投稿の印を読めないとき・head か target が repo に無いとき・宣言を読めないときもここに当たる
 

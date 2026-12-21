@@ -13,6 +13,7 @@ skill の手順が issue tracker に行う操作の手順と、操作を撃つ�
 | [placement](references/placement.md) | issue か CL へのコマンドを撃つ前に、置き場を決めるとき・文面に置き場をまたぐ issue の参照を書くか読むとき |
 | [body-rewrite](references/body-rewrite.md) | issue の本文を書き換えるとき |
 | [body-elements](references/body-elements.md) | issue の本文を書くとき・検査するとき |
+| [JSON 取得](references/json-fetch.md) | tracker の出力を file に取得して判定に渡すとき |
 | [fetch-result-keys](references/fetch-result-keys.md) | issue の取得結果 (JSON) から番号・本文・コメントなどを読むとき・その取得に要る指定を決めるとき |
 | [state-label](references/state-label.md) | issue の状態の label を付け替えるとき |
 | [close-reopen](references/close-reopen.md) | issue を close / reopen するとき |
@@ -21,6 +22,6 @@ skill の手順が issue tracker に行う操作の手順と、操作を撃つ�
 | [filing-criteria-defaults](references/filing-criteria-defaults.md) | 対象 repo の「follow-up issue の起票」節の基準の箇条を、既定の値の見出し語と照らすとき |
 | [minor-nonconformity](references/minor-nonconformity.md) | 窓の中の軽微な不適合 (起票しないとした欠陥) を集めるとき・上流の課題の issue の本文で挙げるとき・CL の説明文に残す形の正本を確かめるとき |
 
-gh と glab の issue の取得コマンド・取得結果の検査・共通の鍵への正規化・本文の切り出しは `${CLAUDE_SKILL_DIR}/scripts/issue-fetch.py` (subcommand `command` / `read` / `body`) で行い、表の fetch-result-keys はその鍵の対応の正本として読む。軽微な不適合の集計は `${CLAUDE_SKILL_DIR}/scripts/minor-nonconformity.py` (subcommand `collect`) で行い、取得コマンドと出力の読み方は表の minor-nonconformity が持つ。
+gh と glab の issue の取得コマンド・取得結果の検査・共通の鍵への正規化・本文の切り出しは `${CLAUDE_SKILL_DIR}/scripts/issue-fetch.py` (subcommand `command` / `read` / `body`) で行い、表の fetch-result-keys はその鍵の対応の正本として読む。軽微な不適合の集計は `${CLAUDE_SKILL_DIR}/scripts/minor-nonconformity.py` (subcommand `collect`) で行い、取得は表の JSON 取得、出力の読み方は表の minor-nonconformity を参照する。
 
 issue の起票と、`body-rewrite.md` の待ちのコメントを除く自由文のコメントの手続きは持たない。起票は対象 repo の issue の規範に従う。持つのは、節から欠けた基準の箇条の既定の値と、軽微な不適合を残す形と集め方だけ。

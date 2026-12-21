@@ -19,7 +19,7 @@ model: pro
 
 ## 手順
 
-1. **CL の branch に入る。** `git fetch <remote>` の後、`git switch <CL の branch>` し、`<remote>/<CL の branch>` を `git merge --ff-only` で取り込む。switch か取り込みが通らなければ、作業せずに `返事待ち` の最終報告で、コマンドと出力を返す — 別の作業ツリーが branch を持っているか、手元に remote に無い commit がある。CL の base は、起動の入力の値でなく CL の現在の base (`gh pr view <番号> --json baseRefName` / `glab mr view <番号>`) を引いて使う — 前段の CL が merge されると、親は知らせずに target を付け替える。続けて、前の最終報告と CL の説明文を読み、用件の文脈を得る
+1. **CL の branch に入る。** `git fetch <remote>` の後、`git switch <CL の branch>` し、`<remote>/<CL の branch>` を `git merge --ff-only` で取り込む。switch か取り込みが通らなければ、作業せずに `返事待ち` の最終報告で、コマンドと出力を返す — 別の作業ツリーが branch を持っているか、手元に remote に無い commit がある。CL の base は、起動の入力の値でなく CL の現在の base を引いて使う。GitHub では [JSON 取得](../skills/issue-tracker-operations/references/json-fetch.md) の「個別 CL の照会」の `cl-metadata.json` の `baseRefName`、GitLab では `glab mr view <番号>` を使う。取得に失敗したら変更を始めず、コマンド・終了コード・stderr を返す — 前段の CL が merge されると、親は知らせずに target を付け替える。続けて、前の最終報告と CL の説明文を読み、用件の文脈を得る
 
 2. **ready の CL に人の依頼でない変更を足すときは、足す前に CL を draft に戻し、ready に戻すときに判定し直す。** 戻すかと、戻し方と判定し直し方は、共通の規則が path を示す merge 判定の手順 (`merge-check.md`) の「ready にするときの判定」の「ready の後に足す変更」の項に従う。人の依頼でない変更は、親の指示 (ほかの行から返った依頼と、計画の更新に合わせた変更を含む) で足す変更で、起動の入力が人の依頼の中継と示した用件は除く — ready のまま足すと、ready にしたときの判定が足した変更を見ないまま残る。前段 branch・target の取り込みと conflict の解消は CL 自身の変更に数えないので当たらない
 

@@ -33,7 +33,7 @@ ${CLAUDE_SKILL_DIR}/scripts/render-output.py failed --script prepare-inputs --re
 - `diff_text` / `numstat_text`: 差分と numstat の中身。大きい差分では null になる。段階はこの差分から判定する — git で取り直すと、担い手が読む差分と同じものである保証が無くなる
 - `notes`: 出力の注記へそのまま積む行
 - `diff_notes`: `prompts` が失敗した巡にだけ使う (「入力をそろえる」)。ほかの巡は、`prompts` の `notes` が同じ行を持つ
-- `issue_refs` / `issue_commands`: 「Spec 源」で使う
+- `issue_refs`: 「Spec 源」で使う
 - `dir`: この巡に専有の一時ディレクトリ。取得した file はここに置く
 
 `notes` のうち、次の 2 つは以降の手順を変える。
@@ -75,7 +75,7 @@ Spec の入力は issue の body だけにする。title / labels / comments は
 
 **取得**は、ref ごとに 1 つの Bash で行い、結果を `prompts` の option で渡す。`prompts` は tracker を読まない。
 
-- gh / glab: `issue_commands` の雛形の `<N>` と `<置き場>` を埋め、標準出力だけを `dir` の下の ref ごとに別の file へ redirect する。終了コードが 0 のときだけ file を `--issue-result '<ref>=<file>'` で渡す (`<ref>` は `#N` か `<置き場>#N`)。Spec 源の採否と本文の切り出しは script が行う
+- gh / glab: 置き場・番号・tracker が決まったら、[JSON 取得](../../issue-tracker-operations/references/json-fetch.md) の「issue の取得」に従う。取得用 dir は `start` の `dir` の下に ref ごとに作る。成功した file を `--issue-result '<ref>=<file>'` で渡す (`<ref>` は `#N` か `<置き場>#N`)。Spec 源の採否と本文の切り出しは script が行う
 - ほかの tracker: CLI 規約にある issue を読むコマンドで取得し、body だけを `dir` の file に置いて `--issue-file '<ref>=<file>'` で渡す。応答が pull request を示せば `--issue-excluded '<ref>=pull request を指す番号'`、merge request を示せば `--issue-excluded '<ref>=merge request を指す番号'` で渡す
 - 取得できなかった ref: `--issue-missing '<ref>=<理由>'` で渡す。理由は取得コマンドのエラーの 1 行目で、空なら `exit <終了コード>` にする (空の理由は `prompts` が拒む)
 
@@ -89,7 +89,7 @@ Spec を走らせる巡では、取得が成功した Spec 源の応答を file 
 
 各条件の依存先が URL で指定されていれば、その URL の置き場と種別を使う。番号での参照は placement.md の「置き場をまたぐ参照の書き方」で解決する。tracker は「Spec 源」の規約・host・remote の順で決めて、置き場を明示してこの巡に照会する。種別が不明な GitHub の番号は Issues API を照会し、取得が成功した応答の `pull_request` の有無で見分ける。PR なら PR の情報を取る。GitLab は issue と MR を `#` と `!` で見分け、MR の `state`・`target_branch`・`merged_at` は Merge Requests API で確認する。古い clone の履歴や close の事実だけで merge の有無を判定しない。
 
-依存先の各照会は標準出力だけを `dir` 内の照会ごとに別の file に保存し、標準エラーは実行結果に残す。終了コードが 0 のときだけ取得 file を読み、失敗時は標準エラーと終了コードを未確認の理由に使う。GitHub の種別照会は `gh api --hostname <依存先 host> repos/<依存先 owner>/<依存先 repo>/issues/<N> > <dir 内の種別取得 file>`、PR の照会は `gh pr view <N> -R <依存先 host>/<依存先 owner>/<依存先 repo> --json state,baseRefName,mergedAt > <dir 内の PR 取得 file>` で行う。
+依存先の各照会は [JSON 取得](../../issue-tracker-operations/references/json-fetch.md) の「Spec 源の依存先」に従い、取得用 dir はこの巡の `dir` の下に作る。失敗時は標準エラーと終了コードを未確認の理由に使う。
 
 各依存先について、条件の原文と出典、置き場・種別・番号、照会時点、tracker が返した状態、条件の照合に必要な merge 先の branch・merge 日時を、この巡の `dir` 内に Spec 源ごとに別の file で記録する (例 `dependency-evidence-1.md`)。merge 済みと merge せず close を区別できる状態を残し、指定 branch と実際の merge 先を照合できるようにする。本文に依存条件があるが参照先を一意に特定できないときや、取得に失敗したとき、条件の判定に必要な値がないときは、該当する条件を理由付きで「未確認」と記す。依存条件がある Spec 源ごとに `--dependency-evidence '<ref>=<file>'` を 1 回渡す。ref は `--issue-result` / `--issue-file` と同じ表記にする。`prompts` は採用した本文の ref に対応する証拠だけを 1 つの file にまとめ、path を `dependency_evidence` に返す。
 

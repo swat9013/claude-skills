@@ -10,7 +10,8 @@ tracker の CLI (gh / glab) はこの script の外で撃つ。この script が
 鍵の対応の正本は `references/fetch-result-keys.md` の表 (tests が表と下の定数を突き合わせる)。
 値が null の本文・label・コメントは空として読む (本文の無い glab の issue は `description` が null になる)。
 
-- `command --tracker <gh|glab> --repo <issue 置き場> [--with-blocked-by] <N>...`: issue ごとの取得コマンドを 1 行 1 件 stdout へ出す。
+- `command --tracker <gh|glab> --repo <issue 置き場> --output-dir <dir> [--with-blocked-by] <N>...`: issue ごとの取得コマンドを 1 行 1 件 stdout へ出す。
+  標準出力を今回の取得用 dir の `issue-<N>.json` に保存する。終了コード 0 のときだけ読み、失敗時は標準エラーと終了コードを確認する。
   `--with-blocked-by` は gh の `--json` に `blockedBy` を足す (古い gh は `blockedBy` を知らず取得が落ちるので、要る呼び出し元だけが付ける)
 - `read <取得結果の file> --number <N>`: file を検査し、使えれば共通の鍵の JSON を stdout へ出す。
   共通の鍵は `form` (`gh` / `glab`)・`number`・`title`・`body`・`labels` (label 名の配列)・
@@ -77,13 +78,19 @@ class Refetch(Exception):
     """取得結果の file が使えない。message が取り直す理由。"""
 
 
-def fetch_commands(tracker: str, repo: str, numbers: list[int] | list[str], with_blocked_by: bool) -> list[str]:
-    """issue ごとの取得コマンド。番号と置き場に埋める前の印 (`<N>` など) を渡すと、雛形になる。"""
-    repo = shlex.quote(repo)  # 出力の行はそのまま Bash で撃たれる
+def fetch_commands(tracker: str, repo: str, numbers: list[int], with_blocked_by: bool,
+                   *, output_dir: Path | None = None) -> list[str]:
+    """issue ごとの取得コマンド。subprocess で stdout を受ける呼び出し元は output_dir を省く。"""
+    repo = shlex.quote(repo)
     if tracker == "gh":
         fields = f"{GH_FIELDS},{GH_BLOCKED_BY}" if with_blocked_by else GH_FIELDS
-        return [f"gh issue view {n} -R {repo} --json {fields}" for n in numbers]
-    return [f"glab issue view {n} -R {repo} --comments --output json" for n in numbers]
+        commands = [f"gh issue view {n} -R {repo} --json {fields}" for n in numbers]
+    else:
+        commands = [f"glab issue view {n} -R {repo} --comments --output json" for n in numbers]
+    if output_dir is None:
+        return commands
+    return [f"{command} > {shlex.quote(str(output_dir / f'issue-{n}.json'))}"
+            for n, command in zip(numbers, commands, strict=True)]
 
 
 def _load(path: Path, number: int) -> tuple[str, dict]:
@@ -188,6 +195,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     c = sub.add_parser("command", help="issue ごとの取得コマンドを出す")
     c.add_argument("--tracker", choices=sorted(FORM_KEYS), required=True)
     c.add_argument("--repo", required=True, help="issue 置き場 (-R に渡す値)")
+    c.add_argument("--output-dir", type=Path, required=True, help="今回の取得用に作った dir")
     c.add_argument("--with-blocked-by", action="store_true", help="gh の --json に blockedBy を足す (古い gh は知らない)")
     c.add_argument("numbers", nargs="+", type=int)
     r = sub.add_parser("read", help="取得結果の file を検査し、共通の鍵の JSON を出す")
@@ -203,7 +211,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     if args.cmd == "command":
-        print("\n".join(fetch_commands(args.tracker, args.repo, args.numbers, args.with_blocked_by)))
+        if any(separator in str(args.output_dir) for separator in ("\n", "\r")):
+            print("引数の誤り: --output-dir に改行を含められない", file=sys.stderr)
+            return 2
+        if any(separator in args.repo for separator in ("\n", "\r")):
+            print("引数の誤り: --repo に改行を含められない", file=sys.stderr)
+            return 2
+        commands = fetch_commands(args.tracker, args.repo, args.numbers, args.with_blocked_by,
+                                  output_dir=args.output_dir)
+        print("\n".join(commands))
         return 0
     try:
         normalized = read_result(args.file, args.number)

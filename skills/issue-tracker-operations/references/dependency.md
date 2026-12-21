@@ -10,12 +10,12 @@ tracker が依存の関連を持つかは、対象 repo の CLI 規約に従う�
 
 記録する前に、依存先ごとに記録済みかを確かめ、記録済みの依存先は記録し直さない — 同じ手順をかけ直しても、tracker に何も書き足さないため。
 
-- **gh**: 本 skill の dir の下の `scripts/issue-fetch.py command --with-blocked-by` が出すコマンドで取得し (呼び出し元がこの指定で取った取得結果があればそれを使う)、`read` の出力の `blocked_by` (node ごとの `url` と `state`) で読む。url が依存先の issue を指す node があれば記録済み。取得が落ちる古い gh (`fetch-result-keys.md`) では `--with-blocked-by` を付けずに取り直し、依存先は `gh api repos/<owner>/<repo>/issues/<N>/dependencies/blocked_by` の出力 (依存先の issue の一覧) で読む
+- **gh**: 呼び出し元が `--with-blocked-by` で取った取得結果があれば再利用する。取得するときは [JSON 取得](json-fetch.md) の「issue の取得」に従って `--with-blocked-by` を指定し、成功した file を `read` に通す。その出力の `blocked_by` (node ごとの `url` と `state`) で読み、依存先の issue を指す URL があれば記録済み。古い gh が `blockedBy` を知らないときは、同書の「古い gh の依存先」の `blocked-by.json` を取得し、成功した一覧で記録済みか確かめる。取得に失敗したら記録済みかの判定を保留し、依存先を追加する操作に進まない
 - **依存の関連を持たない tracker**: 本文の先頭の `Blocked by: #<N>, #<N>` 行に依存先の番号があれば記録済み
 
 ## 記録の仕方
 
-- **tracker の依存の関連で記録する。** GitHub の issue dependencies なら `gh issue edit <N> -R <issue 置き場> --add-blocked-by <依存先>` で記録する (複数なら `,` で区切る)。この flag を持たない古い gh では、依存先ごとに `gh api --method POST repos/<owner>/<repo>/issues/<N>/dependencies/blocked_by -F issue_id=<依存先の database id>` で記録する。database id は `gh api repos/<依存先の owner>/<依存先の repo>/issues/<依存先>` の `.id` で、`#` の番号でも `node_id` でもない
+- **tracker の依存の関連で記録する。** GitHub の issue dependencies なら `gh issue edit <N> -R <issue 置き場> --add-blocked-by <依存先>` で記録する (複数なら `,` で区切る)。この flag を持たない古い gh では、依存先ごとに `gh api --method POST repos/<owner>/<repo>/issues/<N>/dependencies/blocked_by -F issue_id=<依存先の database id>` で記録する。database id は同書の「古い gh の依存先」で取得に成功した `blocker-issue.json` の `.id` で、`#` の番号でも `node_id` でもない
 - **関連を持たない tracker では本文で記録する。** 本文の先頭に `Blocked by: #<N>` 行を置き、行が既にあれば未記録の依存先の番号を同じ行に足す (行を 2 本にしない)。本文の書き換えなので、`body-rewrite.md` の基準の保存・open CL の確かめ・書き戻しを、旧本文の記録まで含めて通す。issue を作る本文に初めから `Blocked by:` 行を入れるなら、書き換えにならない
 
 ## 消し方

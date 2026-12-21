@@ -8,7 +8,7 @@ SKILL.md の手順「goal 契約を合意する」で関わる issue を読む�
 
 issue 置き場は、goal の記録の「置き場」の欄の値にする。記録を作る前 (SKILL.md の手順「goal 契約を合意する」) は、`${CLAUDE_SKILL_DIR}/../issue-tracker-operations/references/placement.md` を Read して決める。同書の呼び出し元の指定は、起動時の依頼文 (args) による置き場の repo の名指しを指す。同書が止まるとしたときは、同書が渡すとしたものを挙げて置き場を人に問う — 記録はこの置き場で作るので、この問いは判断待ちに積まず、契約の案と同じくこのセッションで問う。
 
-issue は、置き場を常に明示して `${CLAUDE_SKILL_DIR}/../issue-tracker-operations/scripts/issue-fetch.py` の `command --tracker <gh|glab> --repo <issue 置き場> <N>...` (gh は `--with-blocked-by` を付ける。`--tracker` は issue 置き場の tracker) が出すコマンドで引く — cwd 推論に任せると、cwd と置き場が別 repo の構成で同じ番号の別 issue を読む。取得結果は issue ごとに file へ保存し、同じ script の `read <取得結果の file> --number <N>` の stdout を別の file に保存する (取得に失敗したか `read` が exit 2 で終えた issue は空の file になる)。その file を `${CLAUDE_SKILL_DIR}/scripts/read-issues.py classify --repo <issue 置き場> <N>=<file>...` で分ける。`target` 以外 (`closed`・`pr`・`unreadable`) は対象から外し、どれに当たるかを付けて報告へ載せる。
+issue は [JSON 取得](../../issue-tracker-operations/references/json-fetch.md) の「issue の取得」に従って引く (gh は `--with-blocked-by` を付ける)。取得に成功したら `read <dir>/issue-<N>.json --number <N>` の stdout を別の file に保存する。取得か `read` が失敗した issue は標準エラーと終了コードを控え、今回の区分け用には空の file を渡す。その file を `${CLAUDE_SKILL_DIR}/scripts/read-issues.py classify --repo <issue 置き場> <N>=<file>...` で分ける。`target` 以外 (`closed`・`pr`・`unreadable`) は対象から外し、どれに当たるかを付けて報告へ載せる。
 
 tracker が gh でも glab でもないときは、これらの script (issue-fetch.py と、classify・下の deps) を使わず、対象 repo の issue の規範が決める取得の出力を読んで、同じ区分と依存先を決める — issue-fetch.py は gh と glab の出力の形しか読めない。区分の順と依存先の抜き出し方は `read-issues.py --help` の `classify` と `deps` の項に従う。決めた依存先と状態は、`read-issues.py deps` の出力の形 (`issues`・`states`) の file に書いて「計画を組む」の `--deps` に渡す。
 

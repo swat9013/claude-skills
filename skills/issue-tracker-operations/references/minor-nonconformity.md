@@ -24,13 +24,7 @@ CL の説明文に見出し `## 軽微な不適合` の節を置き、1 件を 1
 
 ## 集める
 
-窓は、CL の merge か issue の close から 8 週。取得は script の外で撃ち、出力を作業ツリーの外の file に受けて script に渡す (script の中の gh は sandbox の除外指定に当たらない)。置き場は [placement](placement.md) で決め、`-R` で明示する。`<始点>` は今日の 8 週前の日付 (`YYYY-MM-DD`)。
-
-```bash
-gh pr list -R <CL 置き場> --state merged --base <既定 branch> --search "merged:>=<始点>" --limit 1000 --json number,body,mergedAt,url
-gh issue list -R <issue 置き場> --state closed --label wontfix --search "closed:>=<始点>" --limit 1000 --json number,title,closedAt,url
-gh issue list -R <issue 置き場> --state all --search "\"説明する軽微な不適合\" in:body" --limit 1000 --json number,body
-```
+窓は、CL の merge か issue の close から 8 週。置き場は [placement](placement.md) で決める。GitHub は [JSON 取得](json-fetch.md) の「軽微な不適合の集計」の 3 件を取る (`limit=1000`、`since` は今日の 8 週前の `YYYY-MM-DD`)。全部の取得が成功したときだけ集計する。
 
 `wontfix` は対象 repo の `docs/agents/triage-labels.md` が持つ綴りで書く。GitLab は、対象 repo の `docs/agents/issue-tracker.md` の CLI 規約の取得コマンドで同じ 3 つを JSON に取る。script は要素の鍵で形を見分け、鍵の対応は [fetch-result-keys](fetch-result-keys.md) と同じ (merge request は `iid`・`description`・`merged_at`・`web_url`、issue は `iid`・`title`・`description`・`closed_at`・`web_url`)。
 

@@ -2013,10 +2013,54 @@ def events(conn: Record, row_qid: dict[int, str]) -> list[dict]:
 def _event_history(conn: Record) -> list[dict]:
     history = rows(conn, "event")
     handled = {r["handled_report"] for r in history if "handled_report" in r}
+    settled = {r["settled_triage_stop"] for r in history if "settled_triage_stop" in r}
     for event in history:
         if "report_file" in event or "report_agent" in event:
             event["report_pending"] = event["id"] not in handled
+        if "triage_stop" in event:
+            event["triage_pending"] = event["id"] not in settled
     return history
+
+
+def _triage_stop_event(conn: Record, proposal_file: str | None, settles: int | None) -> dict:
+    fields = {}
+    if proposal_file is not None:
+        proposal = _read_json(proposal_file)
+        required = {"issue", "base", "patch", "follow_up"}
+        if (not isinstance(proposal, dict) or not required <= proposal.keys()
+                or proposal.keys() - required - {"report", "application", "reselect"}
+                or not all(isinstance(proposal[key], str) for key in ("issue", "base", "patch"))
+                or not isinstance(proposal["follow_up"], bool)
+                or not ISSUE_REF_RE.fullmatch(proposal["issue"])):
+            raise RecordError("停止案の JSON には issue・base・patch の文字列と follow_up の真偽値が要る")
+        if "report" in proposal:
+            _check_triage_report(conn, proposal["issue"], proposal["report"])
+        if "application" in proposal and (not isinstance(proposal["application"], dict)
+                                          or not proposal["application"]):
+            raise RecordError("反映予定と証拠を application の JSON object に置く")
+        if "reselect" in proposal and (proposal["reselect"] is not True or settles is None):
+            raise RecordError("現行版の選び直しは未解決の停止案を置き換えて記録する")
+        fields["triage_stop"] = proposal
+    if settles is not None:
+        previous = next((r for r in _event_history(conn)
+                         if r["id"] == settles and r.get("triage_pending")), None)
+        if previous is None:
+            raise RecordError("未解決の triage の停止行の番号が要る")
+        if proposal_file is not None and fields["triage_stop"]["issue"] != previous["triage_stop"]["issue"]:
+            raise RecordError("置き換える案の issue が停止行と異なる")
+        fields["settled_triage_stop"] = settles
+    return fields
+
+
+def _check_triage_report(conn: Record, issue: str, report: object) -> None:
+    if not isinstance(report, dict) or set(report) != {"request", "reply"}:
+        raise RecordError("停止案の report には request と reply の行参照が要る")
+    response = next((r for r in _messages(conn) if _ref(r) == report["reply"]), None)
+    if (response is None or response["reply_to"] != report["request"]
+            or not any(r["kind"] == "request" and r["issue"] == issue and report["request"] in _rows_of(r)
+                       and any(t["ref"] == report["reply"] and t["kind"] == THREAD_HUMAN for t in r["thread"])
+                       for r in human_requests(conn))):
+        raise RecordError("停止案の issue・報告・応えた依頼の版が一致しない")
 
 
 def _first_of(conn: Record, ref: str) -> str:
@@ -2244,6 +2288,10 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     report.add_argument("--report-file", type=Path)
     report.add_argument("--report-agent")
     report.add_argument("--handled-report", type=int)
+    s.add_argument("--triage-stop-file")
+    settlement = s.add_mutually_exclusive_group()
+    settlement.add_argument("--settles-triage-stop", type=int)
+    settlement.add_argument("--withdraws-triage-stop", type=int, metavar="ID")
     for name in ("unread", "open-requests", "open-human-requests", "close"):
         d.add_parser(name).add_argument("db", type=Path)
     s = d.add_parser("show")
@@ -2384,6 +2432,13 @@ def run(a: argparse.Namespace) -> int:
         add_evidence(conn, _read_json(a.file))
     elif a.cmd == "event":
         event = {"text": a.text if a.file is None else _read_text(a.file)}
+        if a.withdraws_triage_stop is not None:
+            if a.triage_stop_file is not None or not event["text"].strip():
+                raise RecordError("取り下げには理由が要る。置き換えの案は同時に指定できない")
+            event.update(_triage_stop_event(conn, None, a.withdraws_triage_stop))
+            event["triage_stop_withdrawn"] = True
+        if a.triage_stop_file is not None or a.settles_triage_stop is not None:
+            event.update(_triage_stop_event(conn, a.triage_stop_file, a.settles_triage_stop))
         if a.report_file is not None:
             if not a.report_file.is_absolute() or a.report_file.exists():
                 raise RecordError("報告には未使用の絶対 path が要る")
@@ -2400,7 +2455,7 @@ def run(a: argparse.Namespace) -> int:
                 raise RecordError("未処理の起動の番号が要る")
             event["handled_report"] = a.handled_report
         number = append(conn, "event", event)
-        if a.report_file is not None or a.report_agent is not None:
+        if a.report_file is not None or a.report_agent is not None or a.triage_stop_file is not None:
             print(number)
     elif a.cmd == "unread":
         _print_json(unread(conn))

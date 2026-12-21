@@ -8,8 +8,10 @@
 tracker の CLI はこの script の外で撃ち、その出力をそのまま保存した file を入力にする。撃つコマンドは `command` が出す
 (読む鍵の正本は下の GH_PR_FIELDS と normalize で、コマンドもそこから組み立てる)。
 
-- `command --tracker <gh|glab> --repo <CL の repo> <番号>...`: CL ごとの状態の取得コマンドを 1 行 1 件出す (--tracker と番号は必須)
-- `command --auto-delete --repo <CL の repo>`: merge で head branch を消す設定の取得コマンド (gh だけ) を 1 行出す。番号か `--tracker glab` を一緒に渡すと exit 2
+- `command --tracker <gh|glab> --repo <CL の repo> --output-dir <dir> <番号>...`: CL ごとの状態の取得コマンドを 1 行 1 件出す (--tracker と番号は必須)
+- `command --auto-delete --repo <CL の repo> --output-dir <dir>`: merge で head branch を消す設定の取得コマンド (gh だけ) を 1 行出す。番号か `--tracker glab` を一緒に渡すと exit 2
+  標準出力を今回の取得用 dir の `cl-<番号>.json` または `auto-delete.json` に保存する。
+  終了コード 0 のときだけ読み、失敗時は標準エラーと終了コードを確認する。
 - `classify <計画の file> <CL の取得結果の file>...`: 計画の file は cl-plan.py build の出力 (target を付け替えたら
   `target` を直したもの)。取得結果は `command` のコマンドの出力で、head branch で計画の行に当てる。CL ごとに次を JSON で出す
   - `conflict`: open の CL に出す。true は conflict している (`mergeable` が `CONFLICTING` / `has_conflicts` が true)、false は
@@ -156,6 +158,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     m = sub.add_parser("command", help="CL の状態か、head branch を消す設定の取得コマンドを出す")
     m.add_argument("--tracker", choices=["gh", "glab"], help="CL の状態の取得で必須")
     m.add_argument("--repo", required=True, help="CL の repo")
+    m.add_argument("--output-dir", type=Path, required=True, help="今回の取得用に作った dir")
     m.add_argument("--auto-delete", action="store_true", help="merge で head branch を消す設定の取得コマンド (gh だけ)")
     m.add_argument("numbers", nargs="*", type=int)
     c = sub.add_parser("classify", help="CL ごとの状態の区分を出す")
@@ -169,13 +172,21 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     if args.cmd == "command":
+        if any(separator in str(args.output_dir) for separator in ("\n", "\r")):
+            print("引数の誤り: --output-dir に改行を含められない", file=sys.stderr)
+            return 2
+        if any(separator in args.repo for separator in ("\n", "\r")):
+            print("引数の誤り: --repo に改行を含められない", file=sys.stderr)
+            return 2
         if args.auto_delete and (args.numbers or args.tracker == "glab"):
             print("引数の誤り: --auto-delete は gh の設定だけを引き、CL の番号も glab も取らない", file=sys.stderr)
             return 2
         if not args.auto_delete and (not args.tracker or not args.numbers):
             print("引数の誤り: CL の状態の取得には --tracker と CL の番号が要る", file=sys.stderr)
             return 2
-        print("\n".join(commands(args.tracker, args.repo, args.numbers, args.auto_delete)))
+        names = ["auto-delete.json"] if args.auto_delete else [f"cl-{n}.json" for n in args.numbers]
+        for command, name in zip(commands(args.tracker, args.repo, args.numbers, args.auto_delete), names, strict=True):
+            print(f"{command} > {shlex.quote(str(args.output_dir / name))}")
         return 0
     if args.cmd == "auto-delete":
         print(auto_delete(args.file))

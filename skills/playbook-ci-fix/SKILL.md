@@ -22,11 +22,11 @@ metadata:
 
 1. 最初の工程の前に `${CLAUDE_SKILL_DIR}/../agent-routing/SKILL.md` を Read し、委譲の要否と各役の担当を決める。原則の索引を Read する。`${CLAUDE_SKILL_DIR}/../principle-index/SKILL.md` を Read し、索引の読み方に従って今回の作業に当たる leaf を読む。本 playbook は索引を内蔵していないので、この step を飛ばすと原則が 1 つも手元に来ない。以降の step が `principle-*` を名指ししたときも、索引の読み方に従う。
 
-2. 失敗した check を読む。`gh pr checks <CL 番号> -R <CL repo> --json name,state,link` で失敗した check を列挙する (exit code は読まない — 失敗があると 1 で終わるのが正常)。GitHub Actions なら `gh run view <run-id> -R <CL repo> --log-failed` で失敗 log を読む。
+2. 失敗した check を読む。[JSON 取得](../issue-tracker-operations/references/json-fetch.md) の「CI の照会」に従い `cl-checks.json` を取得し、失敗した check を列挙する。取得に失敗したらコマンド・終了コード・stderr を添え、原因の判定を保留する。GitHub Actions なら `gh run view <run-id> -R <CL repo> --log-failed` で失敗 log を読む。
 
 3. 失敗を作業ツリーで再現する。手元で再現できない失敗は推測で push せず、続行不能として呼び出し元のフローで人へ返す。原因が自分の変更の外にある失敗 (base branch でも落ちる / 外部サービス起因) も同じく人へ返す。
 
-4. 原因を直す。手元で失敗が通ることを確かめてから commit する — テストを消して通すのは修正ではない。この CL の失敗と同じ種類の失敗が他の branch でも出ていて (GitHub Actions なら `gh run view <run-id> -R <CL repo> --json workflowName` で workflow 名を引き、`gh run list -R <CL repo> --workflow <workflow 名> --status failure --json headBranch,displayTitle` で直近の失敗を見る)、繰り返しを生む側 (テストの書き方・検査の設定) の原因がこの CL の範囲の外なら、担当範囲の外で見つけたものとして、作業ツリーの repo の issue の規範に従う。
+4. 原因を直す。手元で失敗が通ることを確かめてから commit する — テストを消して通すのは修正ではない。この CL の失敗と同じ種類の失敗が他の branch でも出ていて ([JSON 取得](../issue-tracker-operations/references/json-fetch.md) の「CI の照会」の `run-workflow.json` で workflow 名を引き、`failed-runs.json` で直近の失敗を見る。取得に失敗した場合は、他 branch の失敗の判定を保留してコマンド・終了コード・stderr を返す)、繰り返しを生む側 (テストの書き方・検査の設定) の原因がこの CL の範囲の外なら、担当範囲の外で見つけたものとして、作業ツリーの repo の issue の規範に従う。
 
 5. PR 到達前にレビュー工程を通す。出力は PR を出した後にコメントで投稿する。既存 CL では push が PR 到達に当たり、対象差分は原因を直した修正差分に絞る (`swat-skills:review-stage` の args に `<修正前の head>..HEAD` を渡す。渡さないと起点 branch からの CL 全体を見る)。
    - `swat-skills:review-stage` を Skill tool で invoke する前に `${CLAUDE_SKILL_DIR}/../playbook-implementation/references/review-to-pr.md` を Read し、その手順を通す。PR 説明文は同書の「既存 CL」の項に従う
