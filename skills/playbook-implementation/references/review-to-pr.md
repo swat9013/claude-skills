@@ -13,7 +13,7 @@ playbook の「PR 到達前にレビュー工程を通す」step の続きとし
   - `要`: Act on を直して commit し、前巡の出力を保存した file を `prev=<file>` で渡して invoke し直す
   - そのほか: Act on を直して commit し、レビューを終える
 - 巡ごとの出力は、注記行まで含めて逐語で、作業ツリーの外の file に保存する
-- PR を出したら (既存の PR なら push したら)、remote を fetch し、`${CLAUDE_SKILL_DIR}/../review-stage/scripts/merge-check.py` の `command` が出すコマンドで CL の file を取る。その file で `lint` を走らせる (引数は `--help`)。まだ投稿していない保存した file を投稿の順に `--pending-output` で、下の `ready-for-human` の役の label の綴りを `--human-label` で渡す。exit 0 になるまで出力の指示どおりに直す。続けて、保存した file を走らせた順に 1 file 1 コメントでそのまま投稿する (`gh pr comment <番号> --body-file <file>` / `glab mr note create <番号> --resolvable=false < <file>`)。新規 PR では、最後の巡は「新規 PR」の項の判定を済ませてから投稿する
+- PR を出したら (既存の PR なら push したら)、remote を fetch し、[merge-check.md](../../review-stage/references/merge-check.md) の「script の走らせ方」の「CL の file」を読んで取得する。同項の取得成功の条件を満たした file で `lint` を走らせる (引数は `--help`)。まだ投稿していない保存した file を投稿の順に `--pending-output` で、下の `ready-for-human` の役の label の綴りを `--human-label` で渡す。exit 0 になるまで出力の指示どおりに直す。続けて、保存した file を走らせた順に 1 file 1 コメントでそのまま投稿する (`gh pr comment <番号> --body-file <file>` / `glab mr note create <番号> --resolvable=false < <file>`)。新規 PR では、最後の巡は「新規 PR」の項の判定を済ませてから投稿する
 - 直さなかった指摘と担当範囲の外で見つけた欠陥は、作業ツリーの repo の issue の規範に従って起票するかを決める。規範の起票の節に無い基準の見出し語は `${CLAUDE_SKILL_DIR}/../issue-tracker-operations/references/filing-criteria-defaults.md` の既定の値で読む
 - 人の選択が要る件 (答えのない Consider と、書かれた規範から決まらない件) が残る CL は、説明文の先頭に `## 人が判断すること` の節を置いて件を番号つきで挙げ (指摘・選択肢・推奨・人に委ねる理由)、`ready-for-human` の役の label (綴りは作業ツリーの repo の `docs/agents/triage-labels.md`。無ければ `ready-for-human`) を付ける
   - 設計 doc か規範の文面・構造を変える件には、前後の考え方・構造を `diff` の fence の素描 (`-` が前、`+` が推奨の状態。推奨の無い件は選択肢ごとに fence を分ける) で添える — 件は判断待ちの問いとして差分から離れても読まれる

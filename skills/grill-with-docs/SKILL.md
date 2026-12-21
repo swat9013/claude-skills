@@ -14,6 +14,8 @@ Skill tool で `swat-skills:grilling` と `swat-skills:domain-modeling` を呼�
 
 最初のラウンドの前に、原則 leaf `${CLAUDE_SKILL_DIR}/../principle-index/references/leaves/principle-design-conformance.md` の「設計 doc の置き場の引き方」を Read し、問い詰める対象が触れる file に適用される設計 doc を決める。決める根拠は、file の path を対象 repo の `docs/agents/domain.md` の節「設計 doc の置き場」の表の適用範囲に当てることにする。決定が触れる領域の語からは推測しない — 領域の語で選ぶと、適用範囲の外の設計 doc を読み、当たる設計 doc を読み落とす。当たる設計 doc があればそれを Read し、設問を設計 doc の保証・設計規則・境界・状態の変更として立てる — skill や規範の文面から始めると、設計 doc が既に決めた境界と食い違う案を出し、設問が設計の外で回る。
 
+ADR や設計 doc の決定を変えないという推奨を出す前に、その回の案が触れる決定の該当文を開き、案の変更を一つずつ照合する。許される依存先が列挙で限定されていれば、列挙外の依存を足す案はその決定を変える枝として扱う。決定を変えない推奨には、照合した該当文を逐語で引き、出典 (file:line かリンクと見出し) と、案がその文を満たす理由を添える。該当文を確認できないときは、決定への影響が未確認だと示す。
+
 ## 原則を当てる
 
 最初のラウンドの前に `${CLAUDE_SKILL_DIR}/../principle-index/SKILL.md` を Read し、索引の読み方に従って問い詰める対象に当たる leaf を読む。以降のラウンドでも、設問がまだ読んでいない leaf の適用条件に当たれば、その leaf を読んでから推奨を出す — 決定木が広がると当たる leaf も変わるので、最初の Read だけでは後から出た枝に届かない。

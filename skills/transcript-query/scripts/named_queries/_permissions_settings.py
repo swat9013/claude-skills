@@ -4,7 +4,7 @@
 (設計規則 (9))。
 
 汎用スキル制約により依存は Claude Code 標準ファイルのみ
-(`~/.claude/settings.json` / `<repo>/.claude/settings(.local).json` /
+(`<config dir>/settings.json` / `<repo>/.claude/settings(.local).json` /
 install 済み plugin の `hooks/hooks.json`)。swat-skills 固有の hook 資産には触らない。
 
 ## invariant 一覧 (テストが項目ごとに拒否か値の検査を 1 本持つ):
@@ -21,9 +21,11 @@ from __future__ import annotations
 import dataclasses
 import json
 import re
+import stat
 from pathlib import Path
 
 from named_queries._permissions_matcher import hook_command_key
+from named_query import Stopped
 
 # `Tool(pattern)` 形式を解体する。tool 名の位置に wildcard (`mcp__foo__*`) を許すのは
 # 公式 doc の "Tool name wildcards" 節がその形を定めるため。**許さないと regex 自体が
@@ -105,7 +107,22 @@ def parse_permission_entry(raw: str, category: str, source_path: str,
                            confidence=confidence, match_kind=match_kind)
 
 
-def _load_json(path: Path) -> tuple[dict | None, str | None]:
+def _config_unreadable(path: Path) -> Stopped:
+    return Stopped("config_unreadable", f"{path} を読めません。設定 file の path と権限を確かめてください")
+
+
+def _is_settings_file(path: Path, *, user_config: bool) -> bool:
+    if not user_config:
+        return path.is_file()
+    try:
+        return stat.S_ISREG(path.stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as error:
+        raise _config_unreadable(path) from error
+
+
+def _load_json(path: Path, *, user_config: bool = False) -> tuple[dict | None, str | None]:
     """読めた JSON object と、読めなかったときの理由 (`unreadable` / `invalid_json` / `not_an_object`)。
 
     `{}` (空だが健全) と「読めなかった」を呼び分けるために None と理由を分ける —
@@ -114,15 +131,19 @@ def _load_json(path: Path) -> tuple[dict | None, str | None]:
     """
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError):
+    except (FileNotFoundError, NotADirectoryError, UnicodeDecodeError):
+        return None, "unreadable"
+    except OSError as error:
+        if user_config:
+            raise _config_unreadable(path) from error
         return None, "unreadable"
     except json.JSONDecodeError:
         return None, "invalid_json"
     return (data, None) if isinstance(data, dict) else (None, "not_an_object")
 
 
-def _read_json(path: Path) -> dict:
-    return _load_json(path)[0] or {}
+def _read_json(path: Path, *, user_config: bool = False) -> dict:
+    return _load_json(path, user_config=user_config)[0] or {}
 
 
 def _installed_plugins_path(config_dir: Path) -> Path:
@@ -153,9 +174,10 @@ def _sandbox_excluded_commands(data: dict) -> list[str]:
 
 def read_permission_entries(settings_path: Path, scope: str) -> list[PermissionEntry]:
     """settings.json から permission entry を列挙する。file が無ければ空 list。"""
-    if not settings_path.is_file():
+    user_config = scope == "global"
+    if not _is_settings_file(settings_path, user_config=user_config):
         return []
-    data = _read_json(settings_path)
+    data = _read_json(settings_path, user_config=user_config)
     entries: list[PermissionEntry] = []
     permissions = data.get("permissions")
     if isinstance(permissions, dict):
@@ -250,7 +272,8 @@ def _resolved_path(path: Path) -> str:
 def _describe_candidate(candidate: dict, section: str) -> dict:
     """候補 1 件を「読んだか / 読まなかったならなぜか」の行に落とす。"""
     path: Path = candidate["path"]
-    exists = path.is_file()
+    user_config = candidate["scope"] == "global"
+    exists = _is_settings_file(path, user_config=user_config)
     in_section = section in candidate["sections"]
     # global 層だけは section project でも突合用に読む
     read_for_cross_layer_match = candidate["scope"] == "global"
@@ -260,7 +283,7 @@ def _describe_candidate(candidate: dict, section: str) -> dict:
         reason = "out_of_section"
     elif not exists:
         reason = "absent"
-    elif _load_json(path)[1] is not None:
+    elif _load_json(path, user_config=user_config)[1] is not None:
         reason = "unparsed"
     else:
         reason = "read" if in_section else "cross_layer_match"
@@ -320,7 +343,7 @@ def read_hook_entries(settings_path: Path, scope: str,
     matchers に畳む — raw entry のままだと、同じ script を複数 matcher で登録した
     hook に同じ fire を重複計上してしまう。
     """
-    data = _read_json(settings_path)
+    data = _read_json(settings_path, user_config=scope == "global")
     grouped: dict[tuple[str, str], dict] = {}
     for event, matcher_groups in (data.get("hooks") or {}).items():
         if not isinstance(matcher_groups, list):
@@ -367,14 +390,15 @@ def enumerate_hook_sources(repo_root: Path, global_settings: Path,
     ]
     # skills ディレクトリプラグイン (symlink 配置) は installed_plugins.json に
     # 載らない。載らない側が本 repo の配布形なので、両方の install 形を列挙する
+    installed = _installed_plugins_path(config_dir)
+    installed_plugins = (_read_json(installed, user_config=True)
+                         if _is_settings_file(installed, user_config=True) else {})
     skills_root = config_dir / "skills"
     if skills_root.is_dir():
         for entry in sorted(skills_root.iterdir()):
             sources.append({"path": entry / "hooks" / "hooks.json",
                             "scope": f"plugin:{entry.name}", "source": "plugin"})
-    for plugin_key, entries in (
-            _read_json(_installed_plugins_path(config_dir))
-            .get("plugins") or {}).items():
+    for plugin_key, entries in (installed_plugins.get("plugins") or {}).items():
         if not isinstance(entries, list) or not entries:
             continue
         first = entries[0] if isinstance(entries[0], dict) else {}
@@ -389,7 +413,7 @@ def enumerate_hook_sources(repo_root: Path, global_settings: Path,
     deduped: list[dict] = []
     seen: set[str] = set()
     for source in sources:
-        if not source["path"].is_file():
+        if not _is_settings_file(source["path"], user_config=source["scope"] == "global"):
             continue
         try:
             key = str(source["path"].resolve())
@@ -417,7 +441,8 @@ def describe_unreadable_declared_state(section: str, repo_root: Path, global_set
     paths += [source["path"] for source in enumerate_hook_sources(repo_root, global_settings, config_dir)]
     rows: dict[str, dict] = {}
     for path in paths:
-        if path.is_file() and (reason := _load_json(path)[1]) is not None:
+        user_config = path in (global_settings, _installed_plugins_path(config_dir))
+        if _is_settings_file(path, user_config=user_config) and (reason := _load_json(path, user_config=user_config)[1]) is not None:
             rows[str(path)] = {"path": str(path), "reason": reason}
     return sorted(rows.values(), key=lambda row: row["path"])
 

@@ -10,6 +10,8 @@
 
 `<spec>` 欄は Spec の指摘のときだけ、SKILL.md 手順 2「進行役の報告」の `spec` の file の path を埋める (Spec reviewer に渡したものと同じ)。他の観点では欄ごと落とす。
 
+`<dependency-evidence>` 欄は依存条件に関する Spec の指摘で、`dependency_evidence` があるときだけ埋める。その巡の Spec reviewer に渡した file の path をそのまま使う。
+
 `<design-docs>` 欄は設計の指摘のときだけ、SKILL.md 手順 2「進行役の報告」の `design-doc:` 行を埋める。他の観点では欄ごと落とす。
 
 ```
@@ -26,6 +28,10 @@
 <spec>
 <SPEC_FILE_PATH>
 </spec>
+
+<dependency-evidence>
+<DEPENDENCY_EVIDENCE_FILE_PATH>
+</dependency-evidence>
 
 <claim-sources>
 <CLAIM_SOURCES_FILE_PATH>
@@ -45,6 +51,6 @@
 - 欠陥探し: 欠陥の発生を弾いている箇所 (検査・型・caller の前提) の file:line
 - adversarial verification: 攻撃の経路を弾いている箇所 (検査・型・caller の前提) の file:line / 出どころを issue・commit message・PR 本文・docstring と名指しした主張について、そこに宣言されていないことを示す <claim-sources> か差分の該当行 (暗黙の主張と既存の契約は、出どころに書かれていなくても攻める主張なので、この種類の具体物では反証しない)
 - 原則: file:line / 弾いている caller / 変更そのものの根拠を問う指摘について、指摘が求める根拠を書いた <commit-messages> の commit と本文の引用 (理由や記録をコード・文書の中に残すことを問う指摘には認めない)
-- Spec: spec を満たしている実装の file:line
+- Spec: spec を満たしている実装の file:line / 依存条件の成否を示す <dependency-evidence> の記録。merge が条件なら指定 branch と期限も照らす。「未確認」だけでは違反も反証も成立しない。要求は <spec> の本文から読み、依存先の情報から要求を足さない。
 - 設計: 差分が設計 doc の保証・設計規則・境界に沿っていることを示す設計 doc の file:line / 差分が変えた構造を設計 doc が既に記述していることを示す設計 doc の file:line / Evidence に添えられた、設計 doc に優先する規範に差分が沿っていることを示すその規範の file:line
 ```

@@ -26,7 +26,7 @@ process (goal を進めるセッション) が無くなるまで動く。無く�
   判断待ちと依頼と知らせの見出しには、問いの番号か行の id (goal を進めるセッションが人に言う名前) を出す。
   終わった goal (受け入れ済み・取り下げ) の対応待ちは、記録に行が残っていても出さず、数えない。
   合意・受け入れ・対話の待ちは記録から、merge の待ちは画面が引いた tracker の応答 (open で draft でない CL) から、表示のたびに
-  組み立て、記録に書かない。合意と受け入れの待ちは、決める材料 (合意なら goal 契約の案のすべての欄、受け入れなら結果と受け入れ条件ごとの
+  組み立て、記録に書かない。合意と受け入れの待ちは、決める材料 (合意なら goal 契約の案のすべての欄と起票・登録予定、受け入れなら結果と受け入れ条件ごとの
   証拠) と操作を持つ card で出す
 - 合意・受け入れ・差し戻しは、goal の状態を書かず、Command Message (goal-record.py の command) を goal を進めるセッションに宛てて書く。
   合意と受け入れは押した後に confirmation を 1 回挟み、差し戻しは入力した理由の文と一緒に 1 回で送る。送った言葉に acknowledgement が付くまで
@@ -271,14 +271,15 @@ def _issue_reasons(g: dict) -> dict[str, str]:
     held: set[str] = set()
     reasons: dict[str, str] = {}
     for c in g["issue_changes"]:
+        key = record.issue_key(c["ref"])
         if c["op"] == "add":
-            if c["id"] > agreed and c["ref"] not in held:
-                reasons[c["ref"]] = c["reason"]
-            held.add(c["ref"])
+            if c["id"] > agreed and key not in held:
+                reasons[key] = c["reason"]
+            held.add(key)
         else:
-            held.discard(c["ref"])
-            reasons.pop(c["ref"], None)
-    return reasons
+            held.discard(key)
+            reasons.pop(key, None)
+    return {ref: reasons[key] for ref in g["issues"] if (key := record.issue_key(ref)) in reasons}
 
 
 def _waits(g: dict) -> list[dict]:
@@ -310,6 +311,7 @@ def _decision(g: dict) -> dict | None:
         "basis": g["basis"],
         "since": g["state_history"][-1].get("at"),
         "contract": {k: g["contract"][k] for k in record.CONTRACT_KEYS} if kind == "合意" else None,
+        "issue_plan": g["contract"].get("issue_plan", []) if kind == "合意" else None,
         "command": {k: sent[-1][k] for k in ("command", "at", "acknowledged", "applied")} if sent else None,
     }
 
@@ -1908,7 +1910,14 @@ function evidenceList(conditions, open) {
   return h("ul", {class: "plain"}, conditions.map(function (c) { const li = makeConditionRow(open); fillConditionRow(li, c); return li; }));
 }
 function decisionBody(g, d) {
-  if (d.kind === "合意") return CONTRACT_FIELDS.map(function (f) { return [h("h4", {}, f[1]), contractField(d.contract[f[0]])]; });
+  if (d.kind === "合意") {
+    const fields = CONTRACT_FIELDS.map(function (f) { return [h("h4", {}, f[1]), contractField(d.contract[f[0]])]; });
+    const operations = {add: "追加", remove: "除外", outside: "契約外で追跡"};
+    const plan = d.issue_plan.map(function (item) {
+      return h("li", {}, operations[item.op] + " · " + (item.ref || "起票予定"), md(item.reason));
+    });
+    return [fields, h("h4", {}, "起票・登録予定"), plan.length ? h("ul", {}, plan) : h("p", {class: "sub"}, "無い。")];
+  }
   return [h("h4", {}, "結果"), g.result == null ? h("p", {class: "sub"}, "無い。") : md(g.result), h("h4", {}, "受け入れ条件"), evidenceList(g.conditions, true)];
 }
 function makeDecisionCard(g, d, isNew) {
@@ -1991,7 +2000,7 @@ function midDecision(c) { return c.confirming || c.sending !== null || !!(c.ta &
 // (focus があって描き直さなかった回は、前の版のまま残し、書き換わった後の版で送らない)
 function fillDecisionBody(c, g, d) {
   if (c.basis !== null && midDecision(c)) return;
-  if (patch(c.body, [d.kind, d.contract, g.result, g.conditions], function () { return decisionBody(g, d); })) c.basis = d.basis;
+  if (patch(c.body, [d.kind, d.contract, d.issue_plan, g.result, g.conditions], function () { return decisionBody(g, d); })) c.basis = d.basis;
 }
 function renderDecisions(goals, freshKeys) {
   const want = new Map();

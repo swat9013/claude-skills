@@ -62,6 +62,7 @@ invariant:
 20. 対象 repo のレビュー指示 (root の `REVIEW.md`) は `origin` の既定ブランチ (`refs/remotes/origin/HEAD`) の版だけを読み、作業ツリーと
     head の版は読まない。渡すのは欠陥探し (依頼の本文 `defect.prompt.md` に中身を貼る)・攻撃役・原則 (dir に書いた file の path) で、
     Spec と設計には渡さない。版を引けない・無いときは止めず、注記は渡す観点のうちその巡に走らせる節へ積む
+21. Spec の依存先の証拠は、採用した本文と同じ ref にひもづく file だけを集め、巡の証拠 file として渡す
 """
 
 from __future__ import annotations
@@ -398,6 +399,24 @@ def _spec_text(issues: list[Issue]) -> str:
     return "".join(f'<issue ref="{ref}">\n{body}</issue>\n' for ref, body in bodies)
 
 
+def _dependency_evidence(specs: list[str], spec_refs: set[str], outputs: tuple[Path, ...]) -> list[str]:
+    sections = []
+    for spec in specs:
+        ref, sep, filename = spec.partition("=")
+        if not sep or not ref or not filename:
+            raise ValueError(f"--dependency-evidence の形が違う: {spec} (<ref>=<file>)")
+        if ref not in spec_refs:
+            continue
+        evidence = Path(filename)
+        if not evidence.is_file():
+            raise ValueError(f"Spec の依存先の証拠 file が無い: {evidence}")
+        for path in outputs:
+            if path.exists() and path.samefile(evidence):
+                raise ValueError(f"Spec の依存先の証拠 file {evidence} が生成先 {path} と重なる")
+        sections.append(f"## {ref}\n\n{evidence.read_text()}\n")
+    return sections
+
+
 @functools.cache
 def _load_script(path: Path):
     spec = spec_from_file_location(path.stem.replace("-", "_"), path)
@@ -523,10 +542,23 @@ def prompts(args: argparse.Namespace) -> dict:
     missing = "; ".join(f"{i.ref}: {i.failure}" for i in issues if i.body is None)
     excluded_refs = fetched.excluded + [_split_ref_reason("--issue-excluded", s) for s in args.issue_excluded]
     spec = _spec_text(issues)
+    spec_file = out / "spec.md"
+    rubric = out / "rubric.md"
+    claim_sources = out / "claim-sources.md"
+    prompt_paths = {name: out / f"{name}.prompt.md" for name in run}
+    evidence_sections = []
+    if "spec" in run and spec:
+        outputs = (
+            spec_file, rubric, claim_sources, out / REVIEW_INSTRUCTIONS_FILE, out / RULE_REFS_FILE,
+            *prompt_paths.values(),
+        )
+        evidence_sections = _dependency_evidence(args.dependency_evidence, {i.ref for i in issues if i.body}, outputs)
+
     notes: dict[str, list[str]] = {name: [] for name in SECTION_NAMES}
     result: dict = {
         "perspectives_line": _section_line(run), "next_round_line": _section_line(next_round),
-        "prompts": {}, "spec": None, "claim_sources": None, "refetch": fetched.refetch, "notes": notes,
+        "prompts": {}, "spec": None, "dependency_evidence": None, "claim_sources": None,
+        "refetch": fetched.refetch, "notes": notes,
     }
     excluded = (out / EXCLUDED_FILE).read_text().splitlines()
     timing = "初回" if round_ == "first" else "再レビュー"
@@ -537,8 +569,8 @@ def prompts(args: argparse.Namespace) -> dict:
             notes[name] += _generated_notes(excluded)
 
     if spec:
-        (out / "spec.md").write_text(spec)
-        result["spec"] = str(out / "spec.md")
+        spec_file.write_text(spec)
+        result["spec"] = str(spec_file)
     if missing and "adversarial" in run:
         notes["adversarial"].append(f"出どころ欠落: {missing}")
     if "spec" in run:
@@ -577,18 +609,29 @@ def prompts(args: argparse.Namespace) -> dict:
             "REVIEW_INSTRUCTIONS": DEFECT_REVIEW_INSTRUCTIONS.format(body=review_md.read_text().rstrip("\n")) if review_md else "",
         })
     if "principle" in run:
-        shutil.copyfile(RUBRIC, out / "rubric.md")
+        shutil.copyfile(RUBRIC, rubric)
         rule_files, rule_notes = _rule_files(repo_root, changed)
         declared, declared_notes = _declared_rules(repo_root, changed)
         notes["principle"] += rule_notes + declared_notes
         texts["principle"] = _render("principle", {
             "DIFF": str(diff), "EXCLUDED_LINE": excluded_line, "COMMIT_MESSAGES": str(commit_messages),
-            "RUBRIC": str(out / "rubric.md"), "RULE_FILES": "\n".join(rule_files) or "なし",
+            "RUBRIC": str(rubric), "RULE_FILES": "\n".join(rule_files) or "なし",
             "DECLARED_RULES": "\n".join(declared) or "なし", "REVIEW_INSTRUCTIONS": review_ref,
             "ADOPTION_RULES": adoption,
         })
     if "spec" in run and spec:
-        texts["spec"] = _render("spec", {**common, "SPEC": result["spec"], "ADOPTION_RULES": adoption})
+        evidence = None
+        if evidence_sections:
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", prefix="dependency-evidence-", suffix=".md", dir=out, delete=False,
+            ) as combined:
+                combined.write("\n".join(evidence_sections))
+                evidence = combined.name
+        result["dependency_evidence"] = evidence
+        texts["spec"] = _render("spec", {
+            **common, "SPEC": result["spec"], "ADOPTION_RULES": adoption,
+            "DEPENDENCY_EVIDENCE": f"<dependency-evidence>\n{evidence}\n</dependency-evidence>\n" if evidence else "",
+        })
     if args.design_skip and "design" in run:
         notes["design"].append(f"設計 skip: {args.design_skip}")
     if "design" in run and args.design_doc:
@@ -603,7 +646,6 @@ def prompts(args: argparse.Namespace) -> dict:
         })
     if "adversarial" in run:
         pr_body = Path(round_state["pr_body"]).read_text() if round_state["pr_body"] else None
-        claim_sources = out / "claim-sources.md"
         claim_sources.write_text(_claim_sources(commit_messages.read_text(errors="replace"), spec, pr_body))
         result["claim_sources"] = str(claim_sources)
         critical = f"<critical-areas>\n{args.critical_areas}\n</critical-areas>" if args.critical_areas else ""
@@ -613,7 +655,7 @@ def prompts(args: argparse.Namespace) -> dict:
         })
 
     for name, text in texts.items():
-        path = out / f"{name}.prompt.md"
+        path = prompt_paths[name]
         path.write_text(text)
         result["prompts"][name] = str(path)
     return result
@@ -802,6 +844,7 @@ def main(argv: list[str]) -> int:
     p.add_argument("--issue-file", action="append", default=[], help="<ref>=<本文の file>。gh / glab でない tracker から取得した issue の body")
     p.add_argument("--issue-missing", action="append", default=[], help="<ref>=<理由>。呼び出し元が本文を取得できなかった ref")
     p.add_argument("--issue-excluded", action="append", default=[], help="<ref>=<理由>。Spec 源から外した ref (pull request を指す番号など)")
+    p.add_argument("--dependency-evidence", action="append", default=[], help="<ref>=<file>。指定した Spec 源の依存先の証拠")
     p.add_argument("--design-doc", action="append", default=[], help="<置き場> | <索引>。宣言の表のうち差分に当たる行だけを渡す")
     p.add_argument("--design-place", action="append", default=[], help="<置き場>。宣言の表の全行を渡す (ほかの設計 doc 自身の番号を引く行を一覧から外すのに使う)")
     p.add_argument("--design-skip", help="設計を走らせる巡で、当たる設計 doc が無い理由")

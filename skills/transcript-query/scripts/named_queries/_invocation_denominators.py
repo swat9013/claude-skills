@@ -18,6 +18,8 @@ invariant:
 from __future__ import annotations
 
 import json
+import os
+import stat
 from collections.abc import Collection
 from pathlib import Path
 
@@ -28,10 +30,12 @@ PLUGIN_MANIFEST_REL = Path(".claude-plugin") / "plugin.json"
 
 def _read_json_object(path: Path) -> dict | None:
     """無い file は空。在るのに読めないか object でない file は None。"""
-    if not path.is_file():
-        return {}
     try:
+        if not stat.S_ISREG(path.stat().st_mode):
+            return {}
         data = json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, NotADirectoryError):
+        return {}
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
@@ -63,6 +67,16 @@ def _marketplace_plugins(config_dir: Path) -> dict[str, str | None]:
     return plugins
 
 
+def _has_plugin_manifest(entry: Path) -> bool:
+    try:
+        return stat.S_ISREG((entry / PLUGIN_MANIFEST_REL).stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        # 後段の manifest 読み取りで分母から外し、path を meta に出す。
+        return True
+
+
 def _skills_dir_plugins(config_dir: Path) -> dict[str, str | None]:
     """`~/.claude/skills/<名前>/` に直置き (多くは symlink) された plugin。
 
@@ -70,10 +84,16 @@ def _skills_dir_plugins(config_dir: Path) -> dict[str, str | None]:
     Claude Code が namespace に使うのが dir の名前だから。install 先も symlink を解決しない。
     """
     skills_dir = config_dir / "skills"
-    if not skills_dir.is_dir():
+    try:
+        entries = sorted(skills_dir.iterdir())
+        if not os.access(skills_dir, os.X_OK):
+            raise PermissionError(skills_dir)
+    except (FileNotFoundError, NotADirectoryError):
         return {}
-    return {entry.name: str(entry) for entry in sorted(skills_dir.iterdir())
-            if (entry / PLUGIN_MANIFEST_REL).is_file()}
+    except OSError as error:
+        raise Stopped("config_unreadable",
+                      f"{skills_dir} を列挙できません。設定ディレクトリの path と権限を確かめてください") from error
+    return {entry.name: str(entry) for entry in entries if _has_plugin_manifest(entry)}
 
 
 def enumerate_installed_plugins(config_dir: Path) -> dict[str, str | None]:

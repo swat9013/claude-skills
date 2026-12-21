@@ -1,4 +1,4 @@
-"""Claude Code の transcript (`~/.claude/projects/`) の adapter。"""
+"""Claude Code の設定ディレクトリと transcript の adapter。"""
 
 from __future__ import annotations
 
@@ -9,6 +9,14 @@ from pathlib import Path
 
 from named_query import Stopped
 from sources.base import TranscriptSource
+
+
+def config_dir() -> Path:
+    """呼び出し時の Claude Code の利用者設定の置き場。"""
+    configured = os.environ.get("CLAUDE_CONFIG_DIR")
+    if configured:
+        return Path(configured).absolute()
+    return (Path.home() / ".claude").absolute()
 
 
 def record_structure(entries: list[dict]) -> str:
@@ -36,11 +44,12 @@ SOURCE = TranscriptSource(
     name="claude",
     product="Claude Code",
     transcript_noun="transcript",
-    default_lake=lambda: Path.home() / ".claude" / "projects",
+    default_lake=lambda: config_dir() / "projects",
     resolve_session=_session_transcript,
     detects_runtime=lambda: os.environ.get("CLAUDECODE") == "1",
     help_text=(
-        '既定の lake は ~/.claude/projects/。session-reads は main とその subagent の Read を調べる。'
+        '既定の lake は $CLAUDE_CONFIG_DIR/projects/ (未設定・空なら ~/.claude/projects/)。'
+        'session-reads は main とその subagent の Read を調べる。'
         'error と user-reject を除き、結果の record が無い Read は数える。'
     ),
     variables=lambda: {"record_structure": record_structure(SOURCE.schema()["record"])},

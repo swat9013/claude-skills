@@ -3,7 +3,7 @@
 観測窓の tool 実行と hook の fire を view から読み、declared state (settings) と突き合わせて、
 読む順の part を `rows` に並べる。決定的ルールは view の macro が評価する。bucket は確定しない。
 
-section: project (cwd × 当該 repo 実績) / global (`~/.claude/settings.json` × 全 repo 実績) / all。
+section: project (cwd × 当該 repo 実績) / global (利用者の settings.json × 全 repo 実績) / all。
 
 invariant:
 1. 不正な `section` と `transcript_kind` は lake を読む前に止める。窓の片側が欠けたら答えを返さない
@@ -28,11 +28,10 @@ from named_queries import _permissions_contract as contract
 from named_queries import _permissions_matcher as matcher
 from named_queries import _permissions_settings as settings_mod
 from named_query import ALL_POPULATION, MAIN_POPULATION, NamedQuery, QueryRun, Stopped, checkout_root
+from sources import claude
 
 SECTIONS = {"project": ("project",), "global": ("global",), "all": ("project", "global")}
 POPULATIONS = {"main": MAIN_POPULATION, "all": ALL_POPULATION}
-GLOBAL_SETTINGS = Path("~/.claude/settings.json").expanduser()
-CONFIG_DIR = Path("~/.claude").expanduser()
 
 # section の `settings_sources` に出す reason (= その section の分母そのもの)。
 SECTION_DENOMINATOR_REASONS = ("read", "absent", "unparsed")
@@ -689,27 +688,27 @@ def _summarize_settings_sources(described: list[dict], entries: list[settings_mo
 
 
 def build_section(name: str, events: list[Event], repo_root: Path, main_checkout: Path | None,
-                  split_epoch: float) -> tuple[dict, list]:
+                  split_epoch: float, global_settings: Path) -> tuple[dict, list]:
     """section 1 つ分の集計と、その section の設定 entry (rule 評価の入力)。
 
     rule 評価は mart 全体の総実行数 (判定可能性) を要するので、ここでは行わない。
     """
     roots = _scope_roots(name, repo_root)
     scoped = [event for event in events if not roots or matcher.cwd_in_scope(event.cwd, roots)]
-    entries = settings_mod.collect_permission_entries(name, repo_root, GLOBAL_SETTINGS, main_checkout)
+    entries = settings_mod.collect_permission_entries(name, repo_root, global_settings, main_checkout)
     matched = _entry_matches(entries, scoped)
     coverage = axis_b_coverage(entries, matched, scoped)
     if name == "global":
         global_coverage = coverage
     else:
-        global_entries = settings_mod.collect_permission_entries("global", repo_root, GLOBAL_SETTINGS, main_checkout)
+        global_entries = settings_mod.collect_permission_entries("global", repo_root, global_settings, main_checkout)
         global_coverage = axis_b_coverage(global_entries, _entry_matches(global_entries, scoped), scoped)
     axis_a = build_axis_a(entries, matched, scoped, split_epoch)
     axis_b = build_axis_b(scoped, coverage, global_coverage)
     bypass = build_bypass_sequences(scoped)
     return {
         "settings_sources": _summarize_settings_sources(
-            settings_mod.describe_settings_paths(name, repo_root, GLOBAL_SETTINGS, main_checkout), entries),
+            settings_mod.describe_settings_paths(name, repo_root, global_settings, main_checkout), entries),
         "event_count": len(scoped),
         "distinct_sessions": len({event.session_id for event in scoped}),
         "outcome_totals": dict(collections.Counter(event.outcome for event in scoped)),
@@ -792,6 +791,8 @@ def build(run: QueryRun) -> list[dict]:
     if run.window.since is None or run.window.until is None:
         raise Stopped("bad_argument", "permissions は --since と --until の両方が要ります (窓を前後半に割るため)")
     section_param = run.params["section"]
+    config_dir = claude.config_dir()
+    global_settings = config_dir / "settings.json"
     # cwd は絶対 path なので、相対の値のまま比べると project section が黙って 0 件になる
     repo_root = Path(os.path.abspath(os.path.expanduser(run.params["repo_root"] or os.getcwd())))
     main_root, main_unresolved, main_checkout = (_main_checkout(repo_root) if section_param != "global"
@@ -799,7 +800,8 @@ def build(run: QueryRun) -> list[dict]:
     midpoint = (run.window.since + run.window.until) / 2
     events = _events(run)
     firings = run.select(HOOK_FIRINGS)
-    built = {name: build_section(name, events, repo_root, main_checkout, midpoint) for name in SECTIONS[section_param]}
+    built = {name: build_section(name, events, repo_root, main_checkout, midpoint, global_settings)
+             for name in SECTIONS[section_param]}
     sections = {name: section for name, (section, _entries) in built.items()}
     # section all の project は global の部分集合なので、足すと同じ実行を 2 度数える
     total_events = (sections["global"] if "global" in sections else sections["project"])["event_count"]
@@ -813,7 +815,7 @@ def build(run: QueryRun) -> list[dict]:
     def per_section(pick) -> dict:
         return {name: pick(name, section) for name, section in sections.items()}
 
-    hooks = settings_mod.collect_hook_entries(repo_root, GLOBAL_SETTINGS, CONFIG_DIR)
+    hooks = settings_mod.collect_hook_entries(repo_root, global_settings, config_dir)
     bodies = {
         "meta": {
             "observation_window": {"start": _stamp(run.window.since), "end": _stamp(run.window.until),
@@ -824,11 +826,11 @@ def build(run: QueryRun) -> list[dict]:
             "repo_root": str(repo_root.resolve()),
             "main_checkout_root": main_root,
             "main_checkout_unresolved": main_unresolved,
-            "global_settings": str(GLOBAL_SETTINGS),
+            "global_settings": str(global_settings),
             "settings_denominator": settings_mod.describe_settings_paths(
-                section_param, repo_root, GLOBAL_SETTINGS, main_checkout),
+                section_param, repo_root, global_settings, main_checkout),
             "unreadable_declared_state": settings_mod.describe_unreadable_declared_state(
-                section_param, repo_root, GLOBAL_SETTINGS, CONFIG_DIR, main_checkout),
+                section_param, repo_root, global_settings, config_dir, main_checkout),
             "total_events": total_events,
             "sufficient_threshold": contract.DEFAULT_SUFFICIENT_THRESHOLD,
             "sufficient_for_relative_judgment": sufficient,

@@ -17,7 +17,7 @@ ready 化の前提として、必須の独立レビューがそろったかを�
 
 ## script の走らせ方
 
-- **CL の file**: `merge-check.py command --tracker <gh | glab> --number <番号> --repo <CL の repo>` が出すコマンドを撃ち、出力をそのまま作業ツリーの外の file に保存する。GitHub・GitLab のほかの tracker では script を通さず、その tracker の CLI で取得した CL の状態と git の履歴に、script の `--help` が挙げる語と項目の定義を当てる
+- **CL の file**: 作業ツリー外の今回の取得用 file を決め、`merge-check.py command --tracker <gh | glab> --number <番号> --repo <CL の repo> --output <file>` が出すコマンドをそのまま実行する。コマンドが標準出力だけを file に保存し、標準エラーは実行結果に残る。終了コードが 0 のときだけ、この file を `lint`・`check` の `--cl` に渡す。取得に失敗したら標準エラーと終了コードを記録して判定を止める。途中まで書かれた file や前回の file は使わない。GitHub・GitLab のほかの tracker では script を通さず、その tracker の CLI で取得した CL の状態と git の履歴に、script の `--help` が挙げる語と項目の定義を当てる
 - **判定**: CL の repo を cwd にして `merge-check.py check --cl <保存した file> --remote <remote> --purpose <delegated | ready | auto-merge> [--recorded-head <控えた SHA>] [--explicit-request] [--pending-output <file>]... [--human-label <label>] [--recheck-exit <N>]` を走らせ、stdout の JSON を読む。`--human-label` には「人の判断を待つ CL の label」の綴りを渡す。どの項目を当てるかと出力の鍵は `--help` が持つ
 - **script の失敗**: exit code が 0 でなければ判定せず、その CL を merge しない。実行したコマンドと stderr を根拠に「人へ返す」で返す — 投稿の印を読めないとき・head か target が repo に無いとき・宣言を読めないときもここに当たる
 
@@ -42,7 +42,7 @@ ready 化の前提として、必須の独立レビューがそろったかを�
 `--purpose delegated` で走らせ、項目 1〜6 に当たる CL は merge しない。項目 1・2・4〜6 は `hit` が true なら当たり、項目 3 は次の箇条で当たるかを決める。`--recorded-head` には控えた SHA を渡す。人がその CL の merge を言葉で頼んだ依頼 (CL を名指すか、全部と言った依頼) では `--explicit-request` を足す (`delegated` だけの option で、`--recorded-head` が要る)。人の言葉が merge を頼んでいない代行 (人が判断する件への答えを merge の依頼として扱うときなど) では足さない — 件への答えは、人が記録を読んだことを示さない。
 
 - 項目 3 は、人の答えが付いた行を数えない。人の答えが付いた行は、`listed_as_answered` が true (CL の説明文の `### 人が答えた件` に行の逐語が載る) で、そこに人の答えの逐語・答えの出典 (人が答えを書いた記録と、その中の答えの場所。goal の判断待ちの答えなら goal の識別子・設問の番号・答えの行、CL の上の答えならそのコメント) が載り、merge する側が出典の記録から同じ答えを引ける行に限る。出典を読めないか、引いた答えが説明文の答えと逐語で違えば、答えは付いていない — 説明文は CL を書いた agent が書くので、答えが人の言葉かは記録で確かめる
-- 項目 6 は merge の直前に、remote を fetch し直し、CL の file を取り直して script を走らせ直して当てる。当たらなければ、控えを項目 6 の `recorded_head` へ更新する
+- 項目 6 は初回と merge の直前に当てる。直前は remote を fetch し直し、CL の file を取り直して script を走らせ直す。今の head が控えた head を含まない履歴の巻き戻しや書き換えでも当たる。当たらなければ、控えを項目 6 の `recorded_head` へ更新する
 - 項目 11 は、項目 6 の後に当てる。remote を fetch し直し、CL の head が target の先頭を含まなければ (`git merge-base --is-ancestor <remote>/<target> <今の head>` が偽)、target を CL の branch へ取り込み、CL の repo の commit と push の検査を通して push する。検査が落ちれば当たる。依頼で最初に merge する CL にも当てる — git が conflict を出さない CL の組み合わせでも、取り込んだ木で検査が落ちうる
   - 取り込みは `git merge --no-commit <remote>/<target>` に続けて `git commit --no-edit` で commit する — conflict の無い `git merge` は commit の hook を走らせない。commit と push に hook を飛ばす option (`--no-verify` など) を付けない。conflict したら解消してから commit する
   - 検査が落ちたら push しない。push したら、控えを push した head へ更新する。この merge commit は、target を取り込む merge commit として項目 4 と 6 に数えない
@@ -55,7 +55,7 @@ ready 化の前提として、必須の独立レビューがそろったかを�
 
 当たった CL の branch を target にしている CL は、答えが届くまで merge しない。依存しない残りの CL は merge 判定を続ける。
 
-人が merge すると答えたら、その時点の head の SHA を控え直し、同じ根拠でもう一度人へ返さず、その label を外す。答えの後にさらに commit が増えたら、項目 6 を当て直す。
+人が merge すると答えたら、問いに対象の head の SHA が記録されていればその SHA を控えに使う。問いに SHA が無ければ答えの時点の head を控える。同じ根拠でもう一度人へ返さず、その label を外す。控えを使って項目 6 を当て直す。
 
 ## merge する
 

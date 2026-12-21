@@ -32,6 +32,7 @@ import os
 import re
 import stat
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
@@ -165,21 +166,69 @@ def _check_named_agent(con: duckdb.DuckDBPyConnection, unreadable_dirs: int) -> 
                       " (権限が無いか symlink)", cause="transcript_unreadable")
 
 
-def open_lake(lake: Path, population: tuple[str, ...], transcript: str | None = None,
+def _lake_identity(lake: Path) -> tuple[tuple[int, int], ...]:
+    """探索先とその祖先を識別し、途中で symlink に変わった経路を拒む。"""
+    identity = []
+    for path in (*reversed(lake.parents), lake):
+        info = path.lstat()
+        if stat.S_ISLNK(info.st_mode):
+            raise OSError(f"{path} が symlink に変わりました")
+        if not stat.S_ISDIR(info.st_mode):
+            raise NotADirectoryError(str(path))
+        identity.append((info.st_dev, info.st_ino))
+    return tuple(identity)
+
+
+@dataclass(frozen=True)
+class _LakeSelection:
+    path: Path
+    identity: tuple[tuple[int, int], ...] | Stopped
+
+    @classmethod
+    def capture(cls, lake: Path, source: TranscriptSource) -> _LakeSelection:
+        # 引数や問いの検証が先に止まれるように、探索先のエラーは verify まで保つ。
+        try:
+            identity = _lake_identity(lake)
+        except (FileNotFoundError, NotADirectoryError):
+            return cls(lake, Stopped(
+                "lake_missing", f"{lake} に lake がありません。--lake または {source.product} の設定を確かめてください"))
+        except OSError as error:
+            return cls(lake, _lake_unreadable(lake, error.strerror or str(error)))
+        return cls(lake, identity)
+
+    def verify(self) -> None:
+        if isinstance(self.identity, Stopped):
+            raise self.identity
+        try:
+            unchanged = _lake_identity(self.path) == self.identity
+        except OSError as error:
+            raise _lake_unreadable(self.path, str(error)) from error
+        if not unchanged:
+            raise _lake_unreadable(self.path, "探索先か祖先のディレクトリが変わりました")
+        if not os.access(self.path, os.R_OK | os.X_OK):
+            raise _lake_unreadable(self.path, "ディレクトリの読み取りか検索に必要な権限がありません")
+
+
+def open_lake(selection: Path | _LakeSelection, population: tuple[str, ...], transcript: str | None = None,
               agent: str | None = None, session: str | None = None,
               source: TranscriptSource = claude.SOURCE) -> tuple[duckdb.DuckDBPyConnection, list[dict], int]:
     """読み取り専用で固めた接続に view を載せる。母集団は接続ごとに決め、`transcript` はそれを 1 session に、
-    `agent` は 1 つの subagent の transcript に絞る。`session` は session id で、`transcript` の代わりに 1 session に絞る。"""
+    `agent` は 1 つの subagent の transcript に絞る。`session` は session id で、`transcript` の代わりに 1 session に絞る。
+    `selection` は呼び出し元が選んだ探索先。"""
     adapter = source
-    lake = lake.resolve()
-    if not lake.is_dir():
-        raise Stopped("lake_missing", f"{lake} に lake がありません。{adapter.product} を使った環境で呼んでください")
+    if isinstance(selection, Path):
+        selection = _LakeSelection.capture(selection, source)
+    lake = selection.path
+    selection.verify()
+    entries, dirs = _walk_lake(lake)
+    selection.verify()
+    if "." in dirs:
+        raise _lake_unreadable(lake)
     if session is not None:
         transcript = adapter.resolve_session(lake, session) or transcript
     if agent is not None and not re.fullmatch(r"[^/\s]+", agent):
         raise Stopped("bad_argument", "agent id は Agent tool の結果が返した agentId を空白と / を含めずに渡してください")
     named_session = None if transcript is None else _named_session(lake, transcript)
-    entries, dirs = _walk_lake(lake)
     con = duckdb.connect(config={"memory_limit": MEMORY_LIMIT, "threads": str(THREADS)})
     _lock_down(con, lake)
     con.execute(
@@ -481,7 +530,7 @@ def _lake_change(error: duckdb.Error, con: duckdb.DuckDBPyConnection) -> _LakeCh
     return _LakeChanged(vanished & read["population_paths"])
 
 
-def _retry_on_lake_change(run_once: Callable[[], dict]) -> dict:
+def _retry_on_lake_change(selection: _LakeSelection, run_once: Callable[[], dict]) -> dict:
     """消えた file を読めない file として一覧から外し、lake を開き直してやり直す。
 
     消えた母集団の transcript は劣化の `unreadable_files` に足す — やり直しの lake の一覧には載らないので、足さないと
@@ -493,8 +542,13 @@ def _retry_on_lake_change(run_once: Callable[[], dict]) -> dict:
         try:
             result = run_once()
         except _LakeChanged as changed:
+            selection.verify()
             vanished |= changed.vanished
             continue
+        except (Stopped, duckdb.Error) as error:
+            if not isinstance(error, Stopped) or error.kind not in {"lake_missing", "lake_unreadable"}:
+                selection.verify()
+            raise
         result["degradation"]["unreadable_files"] += len(vanished)
         return result
     raise Stopped("query_failed", "問いの途中で lake の transcript が消え続けました (古い transcript の掃除など)。"
@@ -526,7 +580,7 @@ def _snapshot_meta(con: duckdb.DuckDBPyConnection, entries: list[dict], window: 
         return {"snapshot_not_checked": _stop_on_query_failure(error).kind}
 
 
-def run_ad_hoc(lake: Path, sql: str, limit: int, consumer: str, window: Window = Window(),
+def run_ad_hoc(lake: Path | _LakeSelection, sql: str, limit: int, consumer: str, window: Window = Window(),
                source: TranscriptSource = claude.SOURCE) -> dict:
     """想定外の問い。view か lake の生の JSON への SELECT を、行数の上限まで実行する。
 
@@ -535,11 +589,13 @@ def run_ad_hoc(lake: Path, sql: str, limit: int, consumer: str, window: Window =
     if limit < 1:
         raise Stopped("bad_argument", "--limit は 1 以上で渡してください")
     _require_single_select(sql)
-    return _retry_on_lake_change(lambda: _run_ad_hoc_once(lake, sql, limit, consumer, window, source))
+    selection = _LakeSelection.capture(lake, source) if isinstance(lake, Path) else lake
+    return _retry_on_lake_change(selection, lambda: _run_ad_hoc_once(selection, sql, limit, consumer, window, source))
 
 
-def _run_ad_hoc_once(lake: Path, sql: str, limit: int, consumer: str, window: Window, source: TranscriptSource) -> dict:
-    con, entries, unreadable_dirs = open_lake(lake, ALL_POPULATION, source=source)
+def _run_ad_hoc_once(selection: _LakeSelection, sql: str, limit: int, consumer: str, window: Window,
+                     source: TranscriptSource) -> dict:
+    con, entries, unreadable_dirs = open_lake(selection, ALL_POPULATION, source=source)
     try:
         _prepare_repo_table(con, sql)
         cursor = con.execute(sql)
@@ -548,6 +604,7 @@ def _run_ad_hoc_once(lake: Path, sql: str, limit: int, consumer: str, window: Wi
         # 成果物は最後に書く。後の工程が止まると、path を返せない file が残る
         degradation = _degradation(con, unreadable_dirs)
         snapshot = _snapshot_meta(con, entries, window, source)
+        selection.verify()
         path = _write_result(consumer, "query", columns, rows[:limit], None)
         return {"path": str(path), "rows": min(len(rows), limit), "truncated": len(rows) > limit,
                 "degradation": degradation, **snapshot}
@@ -579,7 +636,7 @@ def _run_sql(con: duckdb.DuckDBPyConnection, sql: str, window: Window,
     return [column[0] for column in cursor.description], cursor.fetchall()
 
 
-def run_named_query(lake: Path, name: str, window: Window, consumer: str,
+def run_named_query(lake: Path | _LakeSelection, name: str, window: Window, consumer: str,
                     given: Mapping[str, str] | None = None, source: TranscriptSource = claude.SOURCE, *,
                     current_read_paths: tuple[str, ...] | None = None) -> dict:
     """named query を 1 本走らせる。照合を通らなければ集計を返さない。"""
@@ -597,14 +654,17 @@ def run_named_query(lake: Path, name: str, window: Window, consumer: str,
     transcript = params[query.named_transcript] if query.named_transcript else None
     agent = params[query.named_agent] if query.named_agent else None
     session = params[query.named_session_id] if query.named_session_id else None
-    return _retry_on_lake_change(
-        lambda: _run_named_query_once(lake, name, query, params, transcript, agent, session, window, consumer, source, current_read_paths))
+    population = query.population(params)
+    selection = _LakeSelection.capture(lake, source) if isinstance(lake, Path) else lake
+    return _retry_on_lake_change(selection, lambda: _run_named_query_once(
+        selection, population, name, query, params, transcript, agent, session, window, consumer, source, current_read_paths))
 
 
-def _run_named_query_once(lake: Path, name: str, query: NamedQuery, params: dict[str, str], transcript: str | None,
-                          agent: str | None, session: str | None, window: Window, consumer: str,
-                          source: TranscriptSource, current_read_paths: tuple[str, ...] | None = None) -> dict:
-    con, entries, unreadable_dirs = open_lake(lake, query.population(params), transcript, agent, session, source)
+def _run_named_query_once(selection: _LakeSelection, population: tuple[str, ...], name: str, query: NamedQuery,
+                          params: dict[str, str], transcript: str | None, agent: str | None, session: str | None,
+                          window: Window, consumer: str, source: TranscriptSource,
+                          current_read_paths: tuple[str, ...] | None = None) -> dict:
+    con, entries, unreadable_dirs = open_lake(selection, population, transcript, agent, session, source)
     meta: dict[str, Any] = {}
     try:
         absent_optional, absent_counted = check_snapshot(con, entries, window, name, source)
@@ -625,6 +685,7 @@ def _run_named_query_once(lake: Path, name: str, query: NamedQuery, params: dict
             columns = list(built[0]) if built else []
             rows = [tuple(row[column] for column in columns) for row in built]
         # 成果物は最後に書く。後の工程が止まると、path を返せない file が残る
+        selection.verify()
         path = _write_result(consumer, name, columns, rows, contract, meta)
         counted = {} if absent_counted is None else {"absent_counted_paths": absent_counted}
         return {"path": str(path), "rows": len(rows), "absent_optional_paths": absent_optional, **counted,
@@ -713,8 +774,14 @@ def _current_source(requested_source: str | None) -> TranscriptSource:
     return source
 
 
+def _lake_unreadable(lake: Path, reason: str | None = None) -> Stopped:
+    details = f" ({reason})" if reason else ""
+    return Stopped("lake_unreadable", f"{lake} を開けません{details}。探索先の path と読み取り・検索権限を確かめてください")
+
+
 def main(argv: list[str]) -> int:
     args = _parser().parse_args(argv)
+    lake = None
     try:
         if args.command in {"read-mode", "current-reads"}:
             source = _current_source(args.source)
@@ -723,7 +790,15 @@ def main(argv: list[str]) -> int:
         if args.command == "read-mode":
             print(json.dumps({"instruction": source.read_instruction}, ensure_ascii=False))
             return 0
-        lake = args.lake or source.default_lake()
+        if args.command == "redact-reply":
+            print(json.dumps(_redact_reply(args.consumer)))
+            return 0
+        lake = (args.lake if args.lake is not None else source.default_lake()).absolute()
+        try:
+            lake = lake.resolve()
+        except (OSError, RuntimeError) as error:
+            raise _lake_unreadable(lake, str(error)) from error
+        selection = _LakeSelection.capture(lake, source)
         if args.command == "current-reads":
             # 自動識別する環境では、失敗しても呼び出し元の別 ID に読み替えない。
             session_id = "current" if source.current_session_id is not None else args.session_id
@@ -731,24 +806,24 @@ def main(argv: list[str]) -> int:
                 raise Stopped("bad_argument", "呼び出し元から現在のセッション ID が渡されていません")
             if any(not Path(path).is_absolute() for path in args.path):
                 raise Stopped("bad_argument", "--path は絶対 path で渡してください")
-            result = run_named_query(lake, "session-reads", Window(None, None), args.consumer,
+            result = run_named_query(selection, "session-reads", Window(None, None), args.consumer,
                                      {"session_id": session_id}, source, current_read_paths=tuple(args.path))
-            print(json.dumps(result, ensure_ascii=False, default=str))
-            return 0
-        if args.command == "redact-reply":
-            print(json.dumps(_redact_reply(args.consumer)))
-            return 0
-        window = Window(_epoch(args.since), _epoch(args.until))
-        if args.command == "ad-hoc":
-            result = run_ad_hoc(lake, args.sql, args.limit, args.consumer, window, source)
         else:
-            result = run_named_query(lake, args.name, window, args.consumer,
-                                     dict(_param(text) for text in args.param), source)
+            window = Window(_epoch(args.since), _epoch(args.until))
+            if args.command == "ad-hoc":
+                result = run_ad_hoc(selection, args.sql, args.limit, args.consumer, window, source)
+            else:
+                result = run_named_query(selection, args.name, window, args.consumer,
+                                         dict(_param(text) for text in args.param), source)
     except Stopped as stopped:
-        print(json.dumps(stopped.as_output(), ensure_ascii=False))
-        return 1
+        result = stopped.as_output()
+        status = 1
+    else:
+        status = 0
+    if lake is not None:
+        result["lake"] = str(lake)
     print(json.dumps(result, ensure_ascii=False, default=str))
-    return 0
+    return status
 
 
 if __name__ == "__main__":

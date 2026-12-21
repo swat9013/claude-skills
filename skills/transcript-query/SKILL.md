@@ -6,7 +6,7 @@ description: 実行環境の transcript を読み取り専用で問い、出力�
 
 # transcript-query
 
-選んだ入力元の transcript 全体 (lake) を DuckDB で直接読み、成果物 (`contract` と `rows` を持つ JSON) を `/tmp/<consumer>/` に書いて、path と件数 meta だけを返す。本体は読む段階で path から Read する。この skill を呼ぶ手順を書くときは `${CLAUDE_SKILL_DIR}/references/caller-contract.md` を読む。
+選んだ入力元の transcript 全体 (lake) を DuckDB で直接読み、成果物 (`contract` と `rows` を持つ JSON) を `/tmp/<consumer>/` に書く。返る項目は[返り値の読み方](#返り値の読み方)に従い、本体は成果物の path から Read する。この skill を呼ぶ手順を書くときは `${CLAUDE_SKILL_DIR}/references/caller-contract.md` を読む。
 
 `uv` が前提で、初回の起動で `uv` が `duckdb` (約 49 MB) を取得する。network が要る。`uv` が無いか取得に失敗したら、その理由をそのまま呼び出し元へ返して止まる。
 
@@ -15,6 +15,8 @@ stdout は 1 個の JSON で、exit 0 は答えた、exit 1 は止まった。`s
 ## 入力元
 
 ほかのセッションの記録を問うときは、コマンドの `--help` にある入力元・既定の置き場・提供する問いを確認する。`--source <入力元>` と `--lake <dir>` はサブコマンドの前に置く。
+
+`--lake` を渡せばその場所だけを探索する。省いた場合、Claude Code は設定ディレクトリ配下の `projects/` を探索する。設定ディレクトリには `CLAUDE_CONFIG_DIR` の値をそのままパスとして使い、変数が未設定か空なら `~/.claude` を使う。`--lake` の指定にかかわらず、利用者の `settings.json`・skill・plugin はこの設定ディレクトリから読み取る。利用者の MCP 設定はホーム直下の `~/.claude.json` から読む。
 
 ## 現在のセッションでの読み取りの照合
 
@@ -79,6 +81,7 @@ ${CLAUDE_SKILL_DIR}/scripts/transcript_query.py ad-hoc --limit <行数の上限>
 
 ## 返り値の読み方
 
+- named query・ad-hoc の問い・`current-reads` は、探索先の決定後に `lake` でその絶対 path を返す。成功・該当 0 件・停止のいずれも同じ欄を使う。成果物の出力先は `path` に載る。`read-mode` と `redact-reply` は lake を探索しない
 - `degradation` の `broken_lines`・`ts_missing_records`・`undecodable_files`・`unreadable_files`・`unreadable_dirs`・`unrecognized_nested_files` は観測の劣化の件数で、0 でない値があれば、その成果物の 0 件を「使われていない」の証拠に使わず、件数を添えて呼び出し元へ返す。`files_read`・`records`・`workflow_journal_files` は劣化ではない
 - 劣化の件数は窓で絞らない。named query では成果物の母集団全体の値で、`unrecognized_nested_files` は母集団を問わない。ad-hoc では SQL の絞り込みに連動しない
 - `undecodable_files` は読めない行を含む file の数で、その file の行の番号は読めない行の分だけずれる
@@ -87,7 +90,7 @@ ${CLAUDE_SKILL_DIR}/scripts/transcript_query.py ad-hoc --limit <行数の上限>
 - `meta` は行に載らない値で、持つ問いの返り値にだけある。成果物にも同じ値が載り、読み方は成果物の `contract` が持つ
 - `snapshot_not_checked` があれば ad-hoc の問いは形式を照合しておらず、`missing_paths` の key も無い。値は照合を止めた種類で、その問いの 0 件は形式の変化と区別できないので、値を添えて呼び出し元へ返す
 - `stopped` があれば答えは無い
-  - `schema_mismatch`・`lake_missing`・`lake_empty`・`config_unreadable` は答えなしで止まり、返り値をそのまま呼び出し元へ返す。`schema_mismatch` を 0 件へ読み替えない。`config_unreadable` の `next_action` は読めない利用者の設定 file を名指す案内で、直すのは利用者なので、file を書き換えずに返す
+  - `schema_mismatch`・`lake_missing`・`lake_unreadable`・`lake_empty`・`config_unreadable` は答えなしで止まり、返り値をそのまま呼び出し元へ返す。`schema_mismatch` を 0 件へ読み替えない。`config_unreadable` の `next_action` は `invocations` または `permissions` が読めない利用者の設定 file やディレクトリを示す。修正は利用者が行う
   - `permission`・`syntax`・`memory`・`query_failed`・`bad_argument`・`output_rejected` は渡した値の失敗で、`next_action` に従って SQL や引数を直して呼び直す。`next_action` が保守者への報告なら、`error_type` ごと呼び出し元へ返す
   - `runtime_unidentified` は現在の実行環境を識別できなかった。 `cause` の `missing_marker` は実行環境の印が無い場合、`conflicting_markers` は複数の印が競合した場合。返された理由を使い、読み取りの証拠として扱わない
   - `incomplete_reads` は照合に必要な読み取りの証拠が不足している。`cause` の `unreadable_session_dirs` は対象セッションの証拠が残りうるディレクトリを読めなかったことを示す。未読や 0 件へ読み替えず、止まった理由を使う

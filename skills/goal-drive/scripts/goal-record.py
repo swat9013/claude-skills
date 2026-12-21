@@ -44,29 +44,35 @@ dashboard の人の応えから扱いが決まらなければ問い直しの行
 goal を進めるセッション (`driver`):
 
 - `driver create <db> --issue-repo <置き場> --cl-repo <置き場> --tracker <gh|glab|other>`: 記録を作る (状態は 合意前)。同じ引数で呼び直せば、書けた分を飛ばして残りを書く。違う label の file か、違う meta の記録が既にあれば exit 1
-- `driver contract <db> --file <JSON>`: goal 契約の案 (`result`・`acceptance`・`invariants`・`out_of_scope` の 4 欄) を書く。合意前の間だけ。`acceptance` は空白だけでない文の
-  重ならない (前後の空白を除いて比べる) list にし、そうでなければ書かずに exit 1
+- `driver contract <db> --file <JSON> [--plan-file <JSON>]`: goal 契約の案 (`result`・`acceptance`・`invariants`・`out_of_scope` の 4 欄) を書く。合意前の間だけ。`acceptance` は空白だけでない文の
+  重ならない (前後の空白を除いて比べる) list にし、そうでなければ書かずに exit 1。予定の JSON は案と同じ行に保存する
+- `driver contract <db> --withdraw-draft`: 合意前の案を合意の対象から外す。送信済みの古い案への合意も当てない。案が無ければ追記しない
 - `driver state <db> <状態> [--words-file <file> | --from-dm dashboard:<行の番号>] [--reason <文>]`: goal の状態を進める。人が決める遷移 (合意・受け入れ・
   差し戻し・取り下げ) は `--words-file` に人の言葉を逐語で渡し、差し戻しは `--reason` も渡す。遷移は TRANSITIONS の表に従う。
-  人の言葉を渡したのに今の状態がその遷移の元の状態に無ければ、状態を変えず、当てなかったことと理由を起きたことに書いて exit 1。
+  人の言葉を渡したのに今の状態が遷移の元の状態に無いか、合意する案が無ければ、状態を変えず、当てなかったことと理由を起きたことに書いて exit 1。
   取り下げの言葉が direct message で届いたときは `--words-file` に代えて `--from-dm` を渡す (`session-reply` と同じ。状態の行に
   `from_direct_message` を持つ)。取り下げでない遷移に `--from-dm` を渡すと exit 1 (合意・受け入れ・差し戻しは dashboard の操作で送る)。
   進行中から受け入れ待ちへは、受け入れ条件ごとの今の判定 (`driver show` の `conditions`) がすべて `満たした` で、どの条件も今の判定を
-  決めた証拠が goal が最後に進行中へ入った状態の行 (合意か差し戻し) より後に書かれたときだけ進め、そうでなければ状態を変えず、
+  決めた証拠が最後に進行中へ入ったか対象作業を変更した後に書かれ、起票・登録予定の全件照合が済んだときだけ進める。そうでなければ、
   進めない条件と今の判定を stderr に挙げて exit 1。今の判定が `満たす道が無い` の条件は、その条件を `condition` に持つ取り消されて
   いない問いに、問い 1 つへの人の答え (`answers`) があるときだけ `満たした` と同じに数える (一括の答えと答えの当てはめは数えない)。
   goal が引く issue がすべて片付いたかと、その後に確かめた証拠かは、script は確かめず呼ぶ側が保証する
 - `driver apply-command <db> dashboard:<行の番号>`: dashboard が書いた Command Message (合意・受け入れ・差し戻し) を読み、書かれた後に
-  goal の状態も goal 契約の案も証拠も書き換わっていなければ、本文を人の言葉 (差し戻しなら理由も) として状態を進め、書き換わっていれば
+  goal の状態、goal 契約の案、対象作業、証拠の版が一致すれば、本文を人の言葉 (差し戻しなら理由も) として状態を進め、書き換わっていれば
   当てなかったことと理由を起きたことに書く。どちらの行も header の `command_ref` にその行を持ち、書いた後に acknowledgement を書く
   (起動し直したときに `command_ref` を持つ行があれば、acknowledgement だけを書く)。stdout に、当てたか
   `applied`・今の状態 `state`・当てなかった理由 `reason` を JSON で出す。Command Message でない行と、acknowledgement の付いた行は exit 1
-- `driver issue <db> <add|remove> <置き場>#<N> --reason <文>`: goal が引く issue を足し引きする。理由が空白だけなら書かずに exit 1
+- `driver issue <add|remove> --db <db> --ref <置き場>#<N> --reason <文>`: goal が引く issue を足し引きする。理由が空白だけなら書かずに exit 1
+- `driver issue-plan <db> --file <JSON>`: 合意後の予定を保存し、予定の id を出す。受け入れ待ち中なら進行中に戻る。差し戻しへの予定は `--send-back <状態の行の id>` を添える
+- `driver issue-plan <db> --bind <予定の id> <項目番号> --ref <置き場>#<N>`: 起票済みの参照を予定の項目 (1 から) に結び付ける。照合前は `--replace-ref <旧参照>` で結び付けを訂正できる
+- `driver issue-plan <db> --complete <予定の id>`: 予定の全項目の参照と登録の結果を照合し、完了を記録する
 - `driver question <db> --file <JSON>`: 判断待ちに問いを、worklist の口から dashboard に宛てた request の行として積み (`question`・`options`・`recommendation`・`raised_by`)、番号 `Q<n>` を出す。
   `options` は `{"label": <選択肢>, "description": <その選択肢の説明>}` の配列 (どちらも空白だけでない文。label は重ねない)、`recommendation` は選択肢の label の 1 つと逐語で同じ文か
   null。形に反すれば積まずに exit 1。
   CL の説明文の人が判断する件から積む問いは、任意の鍵 `item` に `{"cl": <CL の tracker の page の URL>, "number": <件の番号 (1 から)>}` を
   持つ。同じ `item` の問いが既にあれば、答えの有無によらず積まずに exit 1 (同じ件を重ねて積まない)。取り消した問いは数えない。
+  件への答えの反映後に merge を問うときは `merge` に `{"cl": <CL の tracker の page の URL>, "head": <40 桁の小文字 SHA>}` を
+  渡す。同じ `merge` の問いがあれば、問いの文や答え・取り消しの有無によらず、積まずにその番号を出す。
   同じ中身 (JSON) の問いが取り消されずにあれば、積まずにその問いの番号を出す (書けたかが分からないまま呼び直しても問いを重ねない)。
   満たす道が無い受け入れ条件の扱い (未達のまま進むか) を問う問いは、任意の鍵 `condition` にその条件の文を持つ。最新の goal 契約の
   `acceptance` の要素と逐語で一致しなければ積まずに exit 1
@@ -318,9 +324,10 @@ assert all((src, dst) in TRANSITIONS for src, dst, _ in COMMANDS.values()), "Com
 DECISION_WAITS = {"合意前": "合意", "受け入れ待ち": "受け入れ"}
 assert all(COMMANDS[word][0] == src for src, word in DECISION_WAITS.items()), "待ちの種類は、その状態から送れる言葉"
 # 記録の版に数える行: 人が合意か受け入れを決める材料 (状態・goal 契約の案・証拠)
-BASIS_KINDS = ("state", "contract", "evidence")
+WORK_KINDS = ("issue", "issue_plan", "issue_plan_ref")
+BASIS_KINDS = ("state", "contract", "contract_withdrawn", "evidence", *WORK_KINDS)
 # 版が変わったことを人に示す句 (拒否の理由と、当てなかった理由が使う)
-CHANGED = "、goal の状態・契約の案・証拠のどれかが書き換わった"
+CHANGED = "、goal の状態・契約の案・対象の作業・証拠のどれかが書き換わった"
 ISSUE_REF_RE = re.compile(r"[^\s#]+#[0-9]+")
 QUESTION_ID_RE = re.compile(r"Q([0-9]+)")
 # 問いの行の header に置く鍵 (本文は問いの文。問いの番号 qid と、任意の item も header に置く)
@@ -339,7 +346,7 @@ BULK_UNDECIDED = "一括の答えから、問い {} の選択肢が 1 つに決�
 
 class RecordError(Exception):
     """記録の規則に反する操作か、読めない記録。message が理由。logbook の CLI の拒否 (exit 1) も同じ型で受け、`code` に CLI の
-    error の名前 (`key_conflict` など。CLI の拒否でなければ None) を持つ。"""
+    error の名前 (`key_conflict` など) を持つ。遷移の拒否を呼び出し元で扱う場合も code を付ける。"""
 
     def __init__(self, message: str = "", code: str | None = None):
         super().__init__(message)
@@ -619,8 +626,9 @@ def _question_defs(conn: Record) -> list[dict]:
         first = ms[0]
         q = {"id": first["id"], "at": first["at"], "kind": "question", "qid": qid, "question": first["body"],
              **{k: first["header"].get(k) for k in QUESTION_HEADER_KEYS}, "rows": [m["id"] for m in ms]}
-        if "item" in first["header"]:
-            q["item"] = first["header"]["item"]
+        for key in ("item", "merge"):
+            if key in first["header"]:
+                q[key] = first["header"][key]
         q[QUESTION_CONDITION] = first["header"].get(QUESTION_CONDITION)
         out.append(q)
     return out
@@ -634,7 +642,18 @@ def _is_command(m: dict) -> bool:
 
 
 def current_state(conn: Record) -> str:
-    return rows(conn, "state")[-1]["state"]
+    return _state_of(rows(conn))
+
+
+def _changes_work(row: dict) -> bool:
+    return row["kind"] in WORK_KINDS and (row["kind"] != "issue_plan" or bool(row["issue_plan"]))
+
+
+def _state_of(read: list[dict]) -> str:
+    last = next(r for r in reversed(read) if r["kind"] == "state" or _changes_work(r))
+    # 作業を記録する一行で前の待ちを失効させる。途中で止まっても待ちに戻らない。
+    state = next(r["state"] for r in reversed(read) if r["kind"] == "state")
+    return "進行中" if state == "受け入れ待ち" and _changes_work(last) else state
 
 
 def _require_keys(body: object, keys: tuple[str, ...], what: str) -> dict:
@@ -643,7 +662,7 @@ def _require_keys(body: object, keys: tuple[str, ...], what: str) -> dict:
     return {k: body[k] for k in keys}
 
 
-def set_contract(conn: Record, contract: object) -> None:
+def set_contract(conn: Record, contract: object, plan: list[dict] | None = None) -> None:
     """goal 契約の案を書く。受け入れ条件 (acceptance) が、空白だけでない文の重ならない (前後の空白を除いて比べる) list でなければ
     書かずに RecordError (証拠と問いは条件を文の逐語で指すので、文でない要素・重なる文があると条件を 1 つに決められない)。"""
     body = _require_keys(contract, CONTRACT_KEYS, "goal 契約")
@@ -654,13 +673,29 @@ def set_contract(conn: Record, contract: object) -> None:
     state = current_state(conn)
     if state != "合意前":
         raise RecordError(f"goal 契約は合意前の間だけ書ける (今の状態: {state})。欄を変えるなら取り下げて新しい goal にする")
+    if plan is not None:
+        _check_outside_refs(plan, rows(conn))
+        body["issue_plan"] = plan
     _record(conn, "contract", body)
+
+
+def withdraw_contract(conn: Record) -> None:
+    """合意前の案を合意の対象から外す。既に案が無ければ追記しない。"""
+    if current_state(conn) != "合意前":
+        raise RecordError("goal 契約の案を引っ込められるのは合意前だけ")
+    if _current_contract(rows(conn)) is not None:
+        _record(conn, "contract_withdrawn", {})
+
+
+def _current_contract(read: list[dict]) -> dict | None:
+    last = next((r for r in reversed(read) if r["kind"] in ("contract", "contract_withdrawn")), None)
+    return last if last is not None and last["kind"] == "contract" else None
 
 
 def _acceptance_of(read: list[dict]) -> list[str] | None:
     """読んだ行のうち最新の goal 契約の受け入れ条件。契約が無ければ None。"""
-    contracts = [r for r in read if r["kind"] == "contract"]
-    return contracts[-1]["acceptance"] if contracts else None
+    contract = _current_contract(read)
+    return contract["acceptance"] if contract is not None else None
 
 
 def _acceptance_condition(read: list[dict], condition: object, what: str) -> str:
@@ -701,7 +736,185 @@ def change_issue(conn: Record, op: str, ref: str, reason: str) -> int:
     """goal が引く issue を足し引きした行を書く。理由が空白だけなら書かずに RecordError。"""
     if not reason.strip():
         raise RecordError("issue を足し引きする理由が空。分かった事実と、事実が分かった issue か CL の ID を書く")
+    read = rows(conn)
+    if _state_of(read) not in ("進行中", "受け入れ待ち"):
+        raise RecordError("issue の登録は合意後の進行中か受け入れ待ちに変える")
+    if op == "add" and any(e["ref"] is not None and issue_key(e["ref"]) == issue_key(ref)
+                           for p in _issue_plans(read) for e in p["entries"] if e["op"] == "outside"):
+        raise RecordError(f"{ref} は goal の外で追う参照")
     return append(conn, "issue", {"op": op, "ref": ref, "reason": reason})
+
+
+def issue_key(ref: str) -> str:
+    repo, _, number = ref.rpartition("#")
+    return f"{repo}#{number.lstrip('0') or '0'}"
+
+
+def _latest_issue_changes(read: list[dict]) -> dict[str, dict]:
+    return {issue_key(r["ref"]): r for r in read if r["kind"] == "issue"}
+
+
+def _plan_entries(value: object) -> list[dict]:
+    """起票・登録の予定。参照の無い項目は、理由に起票する作業を書く。"""
+    if not isinstance(value, list):
+        raise RecordError("issue 登録予定は JSON の list にする")
+    entries = []
+    for item in value:
+        entry = _require_keys(item, ("op", "reason"), "issue 登録予定")
+        ref = item.get("ref")
+        if (entry["op"] not in ("add", "remove", "outside")
+                or not isinstance(entry["reason"], str) or not entry["reason"].strip()
+                or (ref is None and entry["op"] == "remove")
+                or (ref is not None and (not isinstance(ref, str) or not ISSUE_REF_RE.fullmatch(ref)))):
+            raise RecordError(f"issue 登録予定の操作・理由・参照が不正: {item}")
+        entries.append({**entry, "ref": ref})
+    refs = [issue_key(e["ref"]) for e in entries if e["ref"] is not None]
+    if len(set(refs)) != len(refs):
+        raise RecordError("同じ issue を複数の予定に使えない")
+    return entries
+
+
+def _issue_plans(read: list[dict]) -> list[dict]:
+    """合意された案と合意後の予定を、起票済みの参照と照合の結果と一緒に復元する。"""
+    states = [r for r in read if r["kind"] == "state"]
+    contract = _current_contract(read)
+    sources = [r for r in read if r["kind"] == "issue_plan"]
+    if contract and contract.get("issue_plan") and any(r.get("transition") == "合意" for r in states):
+        sources.insert(0, contract)
+    bound = {}
+    for r in read:
+        if r["kind"] == "issue_plan_ref":
+            bound[r["plan"], r["item"]] = r["ref"]
+            if "swap_with" in r:
+                bound[r["plan"], r["swap_with"]] = r["previous_ref"]
+    completed = {r["plan"] for r in read if r["kind"] == "issue_plan_done"}
+    return [
+        {"id": r["id"], "complete": not r["issue_plan"] or r["id"] in completed,
+         **({"send_back": r["send_back"]} if "send_back" in r else {}),
+         "entries": [{**entry, "ref": bound.get((r["id"], n), entry["ref"])}
+                     for n, entry in enumerate(r["issue_plan"], 1)]}
+        for r in sources
+    ]
+
+
+def _check_outside_refs(entries: list[dict], read: list[dict]) -> None:
+    latest = _latest_issue_changes(read)
+    inside = {ref for ref, r in latest.items() if r["op"] == "add"}
+    inside.update(issue_key(e["ref"]) for e in entries if e["op"] == "add" and e["ref"] is not None)
+    for e in entries:
+        if e["op"] == "outside" and e["ref"] is not None and issue_key(e["ref"]) in inside:
+            raise RecordError(f"{e['ref']} は goal 内の作業を持つ。外で追う確認には独立した issue が要る")
+
+
+def _pending_send_back(read: list[dict]) -> dict | None:
+    state = next(r for r in reversed(read) if r["kind"] == "state")
+    if state.get("transition") != "差し戻し":
+        return None
+    if any(r["kind"] == "issue_plan" and r.get("send_back") == state["id"] for r in read):
+        return None
+    return state
+
+
+def change_issue_plan(conn: Record, plan_file: str | None, bind: list[int] | None,
+                      ref: str | None, complete: int | None, *,
+                      replace_ref: str | None = None, send_back: int | None = None,
+                      swap_with: int | None = None) -> int:
+    if (bind is None) != (ref is None):
+        raise RecordError("--bind と --ref は一緒に使う")
+    if replace_ref is not None and bind is None:
+        raise RecordError("--replace-ref は --bind と一緒に使う")
+    if swap_with is not None and replace_ref is None:
+        raise RecordError("--swap-with は --replace-ref と一緒に使う")
+    if send_back is not None and plan_file is None:
+        raise RecordError("--send-back は --file と一緒に使う")
+    read = rows(conn)
+    if _state_of(read) not in ("進行中", "受け入れ待ち"):
+        raise RecordError("issue 登録予定は合意後の進行中か受け入れ待ちに扱う")
+    plans = _issue_plans(read)
+    entries = [e for p in plans for e in p["entries"] if not p["complete"] or e["op"] == "outside"]
+    if plan_file is not None:
+        new = _plan_entries(_read_json(plan_file))
+        if not new and send_back is None:
+            raise RecordError("issue 登録予定が空")
+        if send_back is not None:
+            existing = next((r for r in read if r["kind"] == "issue_plan" and r.get("send_back") == send_back), None)
+            if existing and existing["issue_plan"] == new:
+                return existing["id"]
+            pending = _pending_send_back(read)
+            if pending is None or pending["id"] != send_back:
+                raise RecordError("その差し戻しは予定の保存を待っていない")
+        else:
+            existing = next((p for p in read if p["kind"] == "issue_plan" and p["issue_plan"] == new
+                             and any(q["id"] == p["id"] and not q["complete"] for q in plans)), None)
+            if existing:
+                return existing["id"]
+        _check_outside_refs(entries + new, read)
+        body = {"issue_plan": new}
+        if send_back is not None:
+            body["send_back"] = send_back
+        key = f"issue-plan-send-back:{send_back}" if send_back is not None else None
+        return _record(conn, "issue_plan", body, key=key)
+
+    plan_id = bind[0] if bind else complete
+    plan = next((p for p in plans if p["id"] == plan_id), None)
+    if plan is None:
+        raise RecordError(f"issue 登録予定 {plan_id} が無い")
+    if bind:
+        item = bind[1]
+        if not 1 <= item <= len(plan["entries"]):
+            raise RecordError("予定にその項目番号が無い")
+        entry = plan["entries"][item - 1]
+        target = issue_key(ref)
+        previous = issue_key(replace_ref) if replace_ref is not None else None
+        current = issue_key(entry["ref"]) if entry["ref"] is not None else None
+        if swap_with is not None and (swap_with == item or not 1 <= swap_with <= len(plan["entries"])):
+            raise RecordError("--swap-with には同じ予定内の別の項目番号を指定する")
+        other = plan["entries"][swap_with - 1] if swap_with is not None else None
+        other_ref = issue_key(other["ref"]) if other and other["ref"] is not None else None
+        if current == target and (other is None or other_ref == previous):
+            return plan["id"]
+        if plan["complete"]:
+            raise RecordError("照合済みの予定の参照は変えられない")
+        if current != previous:
+            raise RecordError("予定の参照は既に決まっている" if previous is None else
+                              "--replace-ref が現在の結び付けと一致しない")
+        if other is not None and other_ref != target:
+            raise RecordError("--ref が交換相手の現在の参照と一致しない")
+        replacements = {item: ref}
+        if other is not None:
+            replacements[swap_with] = entry["ref"]
+        latest = _latest_issue_changes(read)
+        proposed = []
+        for n, old_entry in enumerate(plan["entries"], 1):
+            if n not in replacements:
+                proposed.append(old_entry)
+                continue
+            old_ref = old_entry["ref"]
+            change = latest.get(issue_key(old_ref)) if old_ref is not None else None
+            binding_id = next((r["id"] for r in reversed(read) if r["kind"] == "issue_plan_ref"
+                               and r["plan"] == plan_id and n in (r["item"], r.get("swap_with"))), plan_id)
+            if change and change["id"] > binding_id and change["op"] == old_entry["op"]:
+                raise RecordError("旧参照への登録を取り消してから結び付けを訂正する")
+            proposed.append({**old_entry, "ref": replacements[n]})
+        retained = [e for p in plans if p["id"] != plan_id for e in p["entries"]
+                    if not p["complete"] or e["op"] == "outside"]
+        _check_outside_refs(retained + proposed, read)
+        _plan_entries(proposed)
+        body = {"plan": plan_id, "item": item, "ref": ref}
+        if other is not None:
+            body.update(swap_with=swap_with, previous_ref=entry["ref"])
+        return _record(conn, "issue_plan_ref", body)
+    if plan["complete"]:
+        return plan["id"]
+    latest = _latest_issue_changes(read)
+    _plan_entries(plan["entries"])
+    _check_outside_refs(entries, read)
+    for item, entry in enumerate(plan["entries"], 1):
+        change = latest.get(issue_key(entry["ref"])) if entry["ref"] is not None else None
+        if entry["ref"] is None or (entry["op"] != "outside" and
+                (change is None or any(change[k] != entry[k] for k in ("op", "reason")))):
+            raise RecordError(f"issue 登録予定 {plan_id} の {item} 件目が未反映: {entry['reason']}")
+    return _record(conn, "issue_plan_done", {"plan": plan_id})
 
 
 def acceptance_status(read: list[dict], questions: list[dict]) -> list[dict]:
@@ -711,9 +924,12 @@ def acceptance_status(read: list[dict], questions: list[dict]) -> list[dict]:
     None (未確認)。`evidence` はその条件の証拠を確かめた時刻の新しい順に。`proceed_unmet` は、今の判定が満たす道が無いで、
     その条件を condition に持つ取り消されていない問いに、問い 1 つへの人の答え (問いの今の行に応えた dashboard の答え・知らせ・
     session で受けた答え) があるか (受け入れ待ちへ進む判定で、満たしたと同じに数える)。一括の答えと答えの当てはめは人の答えに数えない。
-    `unchecked_since` は、今の判定を決めた証拠 (`evidence` の先頭) が、goal が最後に進行中へ入った状態の行より前に書かれていれば、
-    その状態の行の遷移 (合意か差し戻し)。証拠が無い・進行中へ入った状態の行が無い・証拠が後に書かれたなら None。"""
+    `unchecked_since` は、今の判定を決めた証拠が、最後に進行中へ入った遷移か、それ以降の対象作業の変更より前なら、その理由。
+    証拠が無い・進行中へ入った状態の行が無い・証拠が後に書かれたなら None。"""
     entered = next((r for r in reversed(read) if r["kind"] == "state" and r["state"] == "進行中"), None)
+    work = next((r for r in reversed(read) if _changes_work(r)), None)
+    if entered is not None and work is not None and work["id"] > entered["id"]:
+        entered = {**work, "transition": "対象作業の変更"}
     by_condition: dict[str, list[dict]] = {}
     for r in read:
         if r["kind"] == "evidence":
@@ -755,10 +971,14 @@ def set_state(conn: Record, new: str, words: HumanWords | None, reason: str | No
     if source and new != "取り下げ":
         raise RecordError("direct message から写せる goal の状態の言葉は取り下げだけ (合意・受け入れ・差し戻しは dashboard の操作で送る)")
     old = current_state(conn)
-    if (old, new) in TRANSITIONS or not (text and text.strip()):
+    transition = TRANSITIONS.get((old, new))
+    missing_draft = transition == ("合意", True) and _current_contract(rows(conn)) is None
+    if not (text and text.strip()) or (transition and not missing_draft):
         _set_state(conn, new, text, reason, source)
         return
-    refused = f"人の言葉を当てなかった: {old} から {new} へは進めない (今の状態は、言葉の指す遷移の元の状態に無い)"
+    why = ("goal 契約の案が無いまま合意にできない" if missing_draft else
+           f"{old} から {new} へは進めない (今の状態は、言葉の指す遷移の元の状態に無い)")
+    refused = f"人の言葉を当てなかった: {why}"
     _record(conn, "event", {"text": refused})
     raise RecordError(refused)
 
@@ -776,10 +996,17 @@ def _set_state(conn: Record, new: str, words: str | None, reason: str | None, so
         raise RecordError(f"{name} には人の言葉 (--words-file) が要る")
     if name == "差し戻し" and not reason:
         raise RecordError("差し戻しには理由 (--reason) が要る")
-    if name == "合意" and not rows(conn, "contract"):
+    if name == "合意" and _current_contract(rows(conn)) is None:
         raise RecordError("goal 契約の案が無いまま合意にできない")
-    if (old, new) == ("進行中", "受け入れ待ち") and (unmet := _unmet_conditions(conn)):
-        raise RecordError(f"受け入れ条件の今の判定がすべて「{MET}」で、最後に進行中へ入った後に確かめたものでないので、受け入れ待ちへ進めない: {'、'.join(unmet)}")
+    if new in ("受け入れ待ち", "受け入れ済み"):
+        read = rows(conn)
+        if returned := _pending_send_back(read):
+            raise RecordError(f"差し戻し {returned['id']} に対応する issue 登録予定が無い", code="unmet_acceptance")
+        if pending := [str(p["id"]) for p in _issue_plans(read) if not p["complete"]]:
+            raise RecordError(f"issue 登録予定の照合が済んでいない: {', '.join(pending)}", code="unmet_acceptance")
+        if unmet := _unmet_conditions(conn):
+            raise RecordError(f"受け入れ条件の今の判定または確かめた時点が条件を満たさないので、{new}へ進めない: {'、'.join(unmet)}",
+                              code="unmet_acceptance")
     body: dict = {"state": new, "transition": name, **source}
     if words:
         body["words"] = words
@@ -836,7 +1063,7 @@ def command(conn: Record, word: str, seen: int, text: str | None = None) -> int:
     state = current_state(conn)
     if state != src:
         raise RecordError(f"今の状態 ({state}) では {word} を送れない")
-    if word == "合意" and not rows(conn, "contract"):
+    if word == "合意" and _current_contract(rows(conn)) is None:
         raise RecordError("goal 契約の案が無いまま合意を送れない")
     if basis(conn) != seen:
         raise RecordError(f"画面に出した後に{CHANGED}。読み直してから送る")
@@ -868,12 +1095,19 @@ def apply_command(conn: Record, mid: int) -> dict:
     _, dst, _ = COMMANDS[word]
     done = [r for r in rows(conn) if r.get("command_ref") == ref]
     if not done:
+        reason = None
         if m["header"]["basis"] != basis(conn):
             reason = f"送った後に{CHANGED}"
+        else:
+            try:
+                _set_state(conn, dst, m["body"], m["body"] if word == "差し戻し" else None, {"command_ref": ref})
+            except RecordError as e:
+                if e.code != "unmet_acceptance":
+                    raise
+                reason = str(e)
+        if reason is not None:
             _record(conn, "event", {"text": f"{ref} の {word} の Command Message を当てなかった: {reason}",
                                     "command_ref": ref, "reason": reason})
-        else:
-            _set_state(conn, dst, m["body"], m["body"] if word == "差し戻し" else None, {"command_ref": ref})
         done = [r for r in rows(conn) if r.get("command_ref") == ref]
     _ack(conn, "driver", [("dashboard", mid)])
     applied = done[0]["kind"] == "state"
@@ -889,6 +1123,10 @@ def _item(item: object) -> dict:
     return {k: item[k] for k in ITEM_KEYS}
 
 
+def _reusable_merge_question(defs: list[dict], canceled: set[str], merge: dict) -> str | None:
+    return next((q["qid"] for q in defs if q.get("merge") == merge and q["qid"] not in canceled), None)
+
+
 def add_question(conn: Record, question: object) -> str:
     """問いを、worklist の口から dashboard に宛てた依頼の行として積む (選択肢は {label, description}、推奨は選択肢の label か null)。item のある問いは、同じ item の問いが答えの有無によらず既にあれば RecordError (同じ件を重ねて積まない)。
     condition のある問いは、condition が最新の goal 契約の受け入れ条件のどれとも逐語で一致しなければ RecordError。
@@ -900,10 +1138,20 @@ def add_question(conn: Record, question: object) -> str:
     extra = {}
     if "item" in question:
         extra["item"] = _item(question["item"])
+    merge = None
+    if "merge" in question:
+        merge = question["merge"]
+        if not (isinstance(merge, dict) and set(merge) == {"cl", "head"}
+                and isinstance(merge["cl"], str) and CL_URL_RE.fullmatch(merge["cl"])
+                and isinstance(merge["head"], str) and re.fullmatch(r"[0-9a-f]{40}", merge["head"])):
+            raise RecordError('問いの merge は {"cl": <CL の http(s) の URL>, "head": <40 桁の小文字 SHA>} にする')
+        extra["merge"] = merge
     if QUESTION_CONDITION in question:
         extra[QUESTION_CONDITION] = _acceptance_condition(rows(conn), question[QUESTION_CONDITION], "問いの条件 (condition)")
     canceled = canceled_questions(conn)
     defs = _question_defs(conn)
+    if merge is not None and (qid := _reusable_merge_question(defs, canceled, merge)) is not None:
+        return qid
     for q in defs:
         if "item" in extra and q.get("item") == extra["item"] and q["qid"] not in canceled:
             raise RecordError(f"CL {extra['item']['cl']} の件 {extra['item']['number']} の問いは既にある ({q['qid']})")
@@ -921,6 +1169,10 @@ def add_question(conn: Record, question: object) -> str:
             header={"qid": qid, QUESTION_DIGEST: digest, **extra})
     except RecordError as e:
         if e.code == "key_conflict":
+            if merge is not None:
+                existing = _reusable_merge_question(_question_defs(conn), canceled_questions(conn), merge)
+                if existing is not None:
+                    return existing
             raise RecordError(f"問いの番号 {qid} が、並べて積んだ別の問いと重なった。呼び直す") from e
         raise
     return qid
@@ -1778,12 +2030,9 @@ def summarize(conn: Record) -> dict:
     driver_acks = _acknowledged(conn, "driver")
     dialog_acks = _acknowledged(conn, "dialog")
     answered = _replied(conn)
-    issues: dict[str, bool] = {}
-    for r in rows(conn, "issue"):
-        issues[r["ref"]] = r["op"] == "add"
     read = rows(conn)
+    issues = _latest_issue_changes(read)
     states = [r for r in read if r["kind"] == "state"]
-    contracts = [r for r in read if r["kind"] == "contract"]
     row_qid = _row_qid(conn)
     questions = _questions(conn)
     return {
@@ -1791,13 +2040,15 @@ def summarize(conn: Record) -> dict:
         "issue_repo": meta["issue_repo"],
         "cl_repo": meta["cl_repo"],
         "tracker": meta["tracker"],
-        "state": states[-1]["state"],
+        "state": _state_of(read),
         "state_history": states,
         "session_id": session_id(conn),
         "session_ids": session_ids(conn),
-        "contract": contracts[-1] if contracts else None,
-        "issues": [ref for ref, on in issues.items() if on],
+        "contract": _current_contract(read),
+        "issues": [r["ref"] for r in issues.values() if r["op"] == "add"],
         "issue_changes": rows(conn, "issue"),
+        "issue_plans": _issue_plans(read),
+        "pending_send_back": _pending_send_back(read),
         "questions": questions,
         "requests": [
             {**_row(m), "acknowledged": ("driver", m["id"]) in dialog_acks, "replied": ("driver", m["id"]) in answered}
@@ -1891,7 +2142,7 @@ def close(conn: Record) -> str:
 def _read_json(path: str) -> object:
     try:
         return json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as e:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
         raise RecordError(f"JSON の file を読めない ({path}: {e})") from e
 
 
@@ -1940,7 +2191,13 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     c.add_argument("--issue-repo", required=True)
     c.add_argument("--cl-repo", required=True)
     c.add_argument("--tracker", required=True, choices=TRACKERS)
-    for name in ("contract", "question", "evidence"):
+    s = d.add_parser("contract")
+    s.add_argument("db", type=Path)
+    proposal = s.add_mutually_exclusive_group(required=True)
+    proposal.add_argument("--file")
+    proposal.add_argument("--withdraw-draft", action="store_true", help="合意前の案を合意の対象から外す")
+    s.add_argument("--plan-file", help="契約の案と一緒に記録する issue 登録予定の JSON")
+    for name in ("question", "evidence"):
         s = d.add_parser(name)
         s.add_argument("db", type=Path)
         s.add_argument("--file", required=True)
@@ -1952,10 +2209,20 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     words.add_argument("--from-dm", type=_row_ref("dashboard"))
     s.add_argument("--reason")
     s = d.add_parser("issue")
-    s.add_argument("db", type=Path)
     s.add_argument("op", choices=("add", "remove"))
-    s.add_argument("ref", type=_issue_ref)
+    s.add_argument("--db", type=Path, required=True)
+    s.add_argument("--ref", type=_issue_ref, required=True)
     s.add_argument("--reason", required=True)
+    s = d.add_parser("issue-plan")
+    s.add_argument("db", type=Path)
+    plan = s.add_mutually_exclusive_group(required=True)
+    plan.add_argument("--file")
+    plan.add_argument("--bind", type=int, nargs=2, metavar=("PLAN", "ITEM"))
+    plan.add_argument("--complete", type=int, metavar="PLAN")
+    s.add_argument("--ref", type=_issue_ref)
+    s.add_argument("--replace-ref", type=_issue_ref, metavar="OLD_REF")
+    s.add_argument("--send-back", type=int, metavar="STATE_ID")
+    s.add_argument("--swap-with", type=int, metavar="ITEM")
     s = d.add_parser("request")
     s.add_argument("db", type=Path)
     s.add_argument("--to", required=True)
@@ -2091,11 +2358,20 @@ def run(a: argparse.Namespace) -> int:
             print(notice(conn, a.request, a.question, _read_text(a.file)))
         return 0
     if a.cmd == "contract":
-        set_contract(conn, _read_json(a.file))
+        if a.withdraw_draft:
+            if a.plan_file:
+                raise RecordError("--plan-file は契約の案を公開するときに使う")
+            withdraw_contract(conn)
+        else:
+            plan = _plan_entries(_read_json(a.plan_file)) if a.plan_file else None
+            set_contract(conn, _read_json(a.file), plan)
     elif a.cmd == "state":
         set_state(conn, a.state, _human_words_arg(a), a.reason)
     elif a.cmd == "issue":
         change_issue(conn, a.op, a.ref, a.reason)
+    elif a.cmd == "issue-plan":
+        print(change_issue_plan(conn, a.file, a.bind, a.ref, a.complete,
+                                replace_ref=a.replace_ref, send_back=a.send_back, swap_with=a.swap_with))
     elif a.cmd == "question":
         print(add_question(conn, _read_json(a.file)))
     elif a.cmd == "request":

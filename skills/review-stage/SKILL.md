@@ -72,7 +72,7 @@ args はどれも省略でき、順序は問わない。空白で区切るので
 
 ### 進行役の報告
 
-進行役の報告の形は [references/runner.md](references/runner.md)「進行役の報告」が持つ。以降の手順が進行役の報告の `dir`・`diff`・`commit_messages`・`spec`・`claim_sources` と呼ぶのは、`paths:` 行の同じ名前の path。
+進行役の報告の形は [references/runner.md](references/runner.md)「進行役の報告」が持つ。以降の手順が進行役の報告の `dir`・`diff`・`commit_messages`・`spec`・`dependency_evidence`・`claim_sources` と呼ぶのは、`paths:` 行の同じ名前の path。
 
 呼び出し元は、`観点:` 行の観点のうち、欠陥探しと、`prompts:` 行に path がある観点の担い手を起動する。`prompts:` 行に path が無い観点は起動しない。
 

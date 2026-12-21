@@ -2,7 +2,7 @@
 
 進行役と、進行役が報告を返さなかったときに代行する呼び出し元が Read する。SKILL.md は読まなくてよい。「範囲」から「入力をそろえる」までを進め、進行役は「進行役の報告」を返して終える (担い手は起動しない)。本書の `${CLAUDE_SKILL_DIR}` は、本書を置いた `references/` の親ディレクトリの絶対 path と読み替える。
 
-応答のたびに context 全体を読み直すので、撃ち直しも失敗も無い巡は次の 4 つの message で終える。各 message の呼び出しの結果は、その応答の結果として受け取る (出力を変数に入れて後の応答で表示し直さない・途中で切らない)。本書のコマンドは、どれも対象 repo の作業ツリーを cwd にして起動する。
+応答のたびに context 全体を読み直すので、依存先の照会・撃ち直し・失敗が無い巡は次の 4 つの message で終える。各 message の呼び出しの結果は、その応答の結果として受け取る (出力を変数に入れて後の応答で表示し直さない・途中で切らない)。本書のコマンドは、どれも対象 repo の作業ツリーを cwd にして起動する。
 
 1. 起動の prompt のとおり、「範囲」の `start` の起動と file の Read を並べる。代行する呼び出し元は、SKILL.md「進行の置き場」の prompt が並べる file のうち本書のほかの Read と、`start` を並べる
 2. 次のうち要るものだけを、1 つの message にすべて並べて取る (置き場の正本の Read と `diff` の Read も同じ message に並べる)。どれも要らなければ、この message を飛ばす
@@ -10,7 +10,7 @@
    - `start` の `diff_text` が null なら、`diff` の file。`diff_reads` の `offset` と `limit` の組ごとに 1 つの Read にする (組ごとなら 1 回で読み切れる)
    - `numstat_text` が null なら、`numstat` の file
    - 3 で決める値が上の file で決まらない巡は、その規則が求める入力 (remote の host・適用範囲が空の行の設計 doc など)
-3. 「Spec 源」の issue の取得と、その後ろに「入力をそろえる」の `prompts`。段階・重要領域・当たる設計 doc・issue の置き場は、この message を書く前に決める
+3. 「Spec 源」の issue を取得し、Spec を走らせる巡では「依存先の証拠」をそろえる。続けて「入力をそろえる」の `prompts`。段階・重要領域・当たる設計 doc・issue の置き場は、取得前に決める
 4. 「進行役の報告」
 
 ## 範囲
@@ -75,13 +75,23 @@ Spec の入力は issue の body だけにする。title / labels / comments は
 
 **取得**は、ref ごとに 1 つの Bash で行い、結果を `prompts` の option で渡す。`prompts` は tracker を読まない。
 
-- gh / glab: `issue_commands` の雛形の `<N>` と `<置き場>` を埋め、出力を `dir` の下の ref ごとに別の file へ redirect する。file は `--issue-result '<ref>=<file>'` で渡す (`<ref>` は `#N` か `<置き場>#N`)。issue か pull request かの見分けと本文の切り出しは script が行う
+- gh / glab: `issue_commands` の雛形の `<N>` と `<置き場>` を埋め、標準出力だけを `dir` の下の ref ごとに別の file へ redirect する。終了コードが 0 のときだけ file を `--issue-result '<ref>=<file>'` で渡す (`<ref>` は `#N` か `<置き場>#N`)。Spec 源の採否と本文の切り出しは script が行う
 - ほかの tracker: CLI 規約にある issue を読むコマンドで取得し、body だけを `dir` の file に置いて `--issue-file '<ref>=<file>'` で渡す。応答が pull request を示せば `--issue-excluded '<ref>=pull request を指す番号'`、merge request を示せば `--issue-excluded '<ref>=merge request を指す番号'` で渡す
 - 取得できなかった ref: `--issue-missing '<ref>=<理由>'` で渡す。理由は取得コマンドのエラーの 1 行目で、空なら `exit <終了コード>` にする (空の理由は `prompts` が拒む)
 
-取得コマンドがエラーで終わった ref は、取り直さずに `--issue-missing` に替えて `prompts` を撃ち直す。ほかの tracker の応答が pull request か merge request を示した ref も、`--issue-excluded` に替えて撃ち直す。エラーが無いのに `prompts` の `refetch` に載った ref は、1 回だけ取り直して同じ `prompts` を撃ち直す。重なれば 1 回の撃ち直しにまとめる。取り直しても `refetch` に残った ref は、script が欠落として注記しているので、そのまま進む。
+`prompts` の `refetch` に載った ref は、1 回だけ取り直す。取り直しの成否も「取得」の渡し方に従い、複数の ref があれば 1 回の `prompts` にまとめる。取り直しても `refetch` に残った ref は、script が欠落として注記しているので、そのまま進む。
 
 本文が 1 件も無い巡は、script が Spec の prompt を作らず、理由を `notes` に返す。
+
+### 依存先の証拠
+
+Spec を走らせる巡では、取得が成功した Spec 源の応答を file から読む。gh / glab は [fetch-result-keys.md](../../issue-tracker-operations/references/fetch-result-keys.md) の「番号が指すものの種類」「番号」「本文」の行を読み、対象の番号と一致する issue の本文だけを読む。他の tracker では `--issue-file` に渡す本文を読む。Spec 源として正式に採るかは「入力をそろえる」の `prompts` が判定する。取得結果を取り直した ref は、前の取得結果から作った証拠を引き継がず、新しく取得した本文から証拠を作り直す。title・コメント・参考リンクから条件を足さず、依存先の本文に書かれた参照はたどらない。
+
+各条件の依存先が URL で指定されていれば、その URL の置き場と種別を使う。番号での参照は placement.md の「置き場をまたぐ参照の書き方」で解決する。tracker は「Spec 源」の規約・host・remote の順で決めて、置き場を明示してこの巡に照会する。種別が不明な GitHub の番号は Issues API を照会し、取得が成功した応答の `pull_request` の有無で見分ける。PR なら PR の情報を取る。GitLab は issue と MR を `#` と `!` で見分け、MR の `state`・`target_branch`・`merged_at` は Merge Requests API で確認する。古い clone の履歴や close の事実だけで merge の有無を判定しない。
+
+依存先の各照会は標準出力だけを `dir` 内の照会ごとに別の file に保存し、標準エラーは実行結果に残す。終了コードが 0 のときだけ取得 file を読み、失敗時は標準エラーと終了コードを未確認の理由に使う。GitHub の種別照会は `gh api --hostname <依存先 host> repos/<依存先 owner>/<依存先 repo>/issues/<N> > <dir 内の種別取得 file>`、PR の照会は `gh pr view <N> -R <依存先 host>/<依存先 owner>/<依存先 repo> --json state,baseRefName,mergedAt > <dir 内の PR 取得 file>` で行う。
+
+各依存先について、条件の原文と出典、置き場・種別・番号、照会時点、tracker が返した状態、条件の照合に必要な merge 先の branch・merge 日時を、この巡の `dir` 内に Spec 源ごとに別の file で記録する (例 `dependency-evidence-1.md`)。merge 済みと merge せず close を区別できる状態を残し、指定 branch と実際の merge 先を照合できるようにする。本文に依存条件があるが参照先を一意に特定できないときや、取得に失敗したとき、条件の判定に必要な値がないときは、該当する条件を理由付きで「未確認」と記す。依存条件がある Spec 源ごとに `--dependency-evidence '<ref>=<file>'` を 1 回渡す。ref は `--issue-result` / `--issue-file` と同じ表記にする。`prompts` は採用した本文の ref に対応する証拠だけを 1 つの file にまとめ、path を `dependency_evidence` に返す。
 
 ## 入力をそろえる
 
@@ -90,6 +100,7 @@ Spec の入力は issue の body だけにする。title / labels / comments は
 ```bash
 ${CLAUDE_SKILL_DIR}/scripts/prepare-inputs.py prompts --dir <dir> --stage <docs|軽量|標準> \
   [--issue-result '<ref>=<取得結果の file>' | --issue-file '<ref>=<本文の file>' | --issue-missing '<ref>=<理由>' | --issue-excluded '<ref>=<理由>'] ... \
+  [--dependency-evidence '<ref>=<file>'] ... \
   [--design-doc '<置き場の path> | <索引の file の repo root からの path (索引が空なら空欄)>' ... --design-place '<置き場の path>' ... | --design-skip '<理由>'] \
   [--critical-areas <重要領域の名前>]
 ```
@@ -112,7 +123,7 @@ mode: <`start` の `mode`>
 再レビューの巡: <`start` の `rereview_round`。初回は なし>
 段階: <段階名> — <判定理由 1 行 (重要領域に触れたら末尾に `(重要領域: <名前>)`) / args 指定 / args 指定 (重要領域: <名前>) / 前巡から引き継ぎ>
 reviewed: <`start` の `reviewed`>
-paths: dir=<path> diff=<path> commit_messages=<path> spec=<path か なし> claim_sources=<path か なし>
+paths: dir=<path> diff=<path> commit_messages=<path> spec=<path か なし> dependency_evidence=<path か なし> claim_sources=<path か なし>
 design-doc: <`prompts` の `--design-doc` に渡した行。行ごとに `design-doc:` を繰り返す。無ければ なし>
 観点: <`prompts` の `perspectives_line` (script が失敗した巡は、「段階」の表でこの巡に走らせる観点)。`増分なし:` の巡は なし>
 次巡: <`prompts` の `next_round_line` (script が失敗した巡は、同じ表の次巡の観点)。`増分なし:` の巡は なし>

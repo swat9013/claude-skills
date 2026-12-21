@@ -27,6 +27,7 @@ from pathlib import Path
 
 from named_queries import _invocation_denominators as denominators
 from named_query import REINVOCATION_NOTICE_READING, NamedQuery, QueryRun, SkillCall, Stopped, reinvocation_notice_unverified
+from sources import claude
 
 # 総 invocation がこれ未満なら、個別の 0 件を「使われていない」と読める母数が無い
 SUFFICIENT_THRESHOLD = 30
@@ -571,7 +572,7 @@ def _rule_candidates(run: QueryRun, rule_units: list[dict]) -> list[dict]:
 def _build(run: QueryRun) -> list[dict]:
     changed_at = _body_changed_at(run.params["body_changed_at"])
     repo_root = Path(run.params["repo_root"]).expanduser().absolute()
-    config_dir = Path.home() / ".claude"
+    config_dir = claude.config_dir()
     plugins = denominators.enumerate_installed_plugins(config_dir)
     skills = denominators.enumerate_skills(config_dir, repo_root)
     # manifest が読めない plugin は Claude Code が読み込まないので分母から外し、path は meta に出す

@@ -8,6 +8,10 @@ transcript の観測を呼ぶ手順を書くときの約束。呼び出し元が
 
 agent id が無い担当の完了済み報告は、同じ invoke の本文に従って `redact-reply` に原本を標準入力で渡す。`--consumer` を指定し、返った `path` の成果物を使う。観測の問いと違い lake は使わない。
 
+named query・ad-hoc・`current-reads` は決定した探索先の絶対 path を `lake` で返す。該当 0 件や停止でも同じ欄を確認する。`path` は成果物の出力先。探索先が無いか開けない場合、または探索先のディレクトリが変わった場合は `lake_missing` または `lake_unreadable` で停止し、`next_action` に案内を返す。`read-mode` と `redact-reply` は `lake` を返さない。Claude Code の利用者設定の選択と `--lake` の優先順位は[本文の「入力元」](../SKILL.md#入力元)に従う。
+
+`invocations` の分母に使う利用者の設定 file や設定ディレクトリ配下の `skills/` を読めない場合は `config_unreadable` で停止する。`permissions` でも利用者の `settings.json` や `plugins/installed_plugins.json` にアクセスできなければ同じ理由で停止する。`next_action` に読めない場所が入る。
+
 現在のセッションで読む file を照合する手順では、[本文](../SKILL.md#現在のセッションでの読み取りの照合) の `read-mode` を読む前に使い、`current-reads` で照合する。入力元の選択と、証拠として扱う読み方は観測の呼び出し口が持つ。照合する file が決まっていれば絶対 path を `--path` で渡す。`runtime_unidentified` の `cause` が示す印の欠落・競合と、`incomplete_reads` が示す証拠不足は、理由を添えて未確認とする。対象セッションのディレクトリを読めない場合は `cause` の `unreadable_session_dirs` と件数 `unreadable_dirs` を返す。
 
 手順からは `swat-skills:transcript-query` ([本文](../SKILL.md)) を開き、問いの名前と引数を渡す。本文の起動の形と「返り値の読み方」に従う。

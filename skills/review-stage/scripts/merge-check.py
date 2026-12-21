@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.11"
-# dependencies = []
+# dependencies = ["markdown-it-py>=4,<5"]
 # ///
 """merge 判定 (references/merge-check.md) の項目に当たるかを判定し、JSON で stdout へ出す。
 
@@ -12,7 +12,7 @@ tracker を読み書きせず、merge もしない。項目 3 の人の答えの
 
 サブコマンド:
 
-- `command --tracker gh|glab --number <N> --repo <CL の repo>`: check が読む CL の file を作る取得コマンドを 1 行で出す
+- `command --tracker gh|glab --number <N> --repo <CL の repo> --output <file>`: 標準出力だけを指定の file に保存する取得コマンドを 1 行で出す。標準エラーと終了コードは呼び出し元に返る
 - `check --cl <file> --remote <remote> --purpose delegated|ready|auto-merge [--recorded-head <SHA>]
   [--explicit-request] [--pending-output <file>]... [--human-label <label>] [--recheck-exit <N>]`:
   CL の file (gh の `pr view --json` の形か glab の `mr view --comments --output json` の形。glab のコメントは `Notes` と `Discussions` の両方を読み、note の `id` で重ねを除く) と、これから投稿する
@@ -32,6 +32,11 @@ tracker を読み書きせず、merge もしない。項目 3 の人の答えの
 `--purpose` ごとに当てる項目と出すもの:
 
 - `delegated` (人の依頼で代行する merge): 項目 1〜6。`verdict` と判定の行は出さない (項目 3 の人の答えの確かめと項目 11 は merge する側が持つ)
+  `--recorded-head` を渡し `--explicit-request` を付けないときは、件への答えを受けた CL のレビュー照合用に
+  `posted_review` も出す。現在の target の SHA (`target_sha`) と head との分岐点 (`merge_base`)、その分岐点からの
+  全差分の巡 (`full_round`)、投稿の印と範囲がフェンス外にあるコメントの番号と範囲 (`rounds`) を載せる。
+  `unreviewed` は、分岐点から端点の一致でつないだ巡で最も先まで確認できた時点より後の CL 自身の commit。
+  説明文、投稿前の出力、停止した巡、現在の履歴に載らない巡は照合に使わない。
 - `ready` (ready にするときの判定): 宣言の `auto-merge を入れるか` が `観測だけ` か `入れる` のときだけ、項目 2〜5・7・8・10 を当て、
   `verdict` (`pass` / `人へ返す`)・`hits` (当たった項目の名前)・`line` (レビュー出力に書き足す判定の行) を出す。
   宣言が無いか `入れない` なら項目を当てず、`verdict` と `line` を null で出す
@@ -101,8 +106,8 @@ path の並びの外の fence の中の行は例示として読まない。path 
   全差分の巡が無ければ判定しない (null)
 - 項目 5 (target との分岐点がずれている): 全差分の巡が無い。`reviewed:` の SHA が commit に解決しない巡は、どの項目の範囲にも数えず `unresolved_rounds` に出し、
   項目 5 に当たるときはその根拠にも足す
-- 項目 6 (依頼の後に増えた差分): 控えた head から今の head までの CL 自身の commit に、target を取り込む merge commit でないものがある。
-  無ければ控えを今の head へ更新する
+- 項目 6 (依頼の後に増えた差分): 今の head が控えた head を含まないか、その間に target の取り込み以外の CL 自身の commit がある。
+  どちらにも当たらなければ控えを今の head へ更新する
 - 項目 7 (保護 path に触れる): CL 自身の変更の path が、宣言の `保護 path に足す path` の path か、宣言を持つ file
   (`docs/agents/issue-tracker.md`。宣言では外せない) に当たる
 - 項目 8 (repo の外へ出る変更を含む): CL 自身の変更の path が、宣言の `repo の外へ出る変更の path` の path に当たる
@@ -131,10 +136,13 @@ import argparse
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from markdown_it import MarkdownIt
 
 SKILL_MD = Path(__file__).resolve().parent.parent / "SKILL.md"
 MARKER_PARAGRAPH = "**観点が走った巡の印**"
@@ -148,7 +156,7 @@ BULLET = re.compile(r"^(?:[-*+]|\d+\.)\s+")
 LEAD_MARKS = re.compile(r"^[\s#>*+-]*")
 # 行頭の印を除いた後、前後の強調の印 (*・_) を許して見出しの文言だけか、その後に : か ： が続く行
 RECORD_LINE = re.compile(r"[*_]*\s*" + re.escape(RECORD_HEADING) + r"\s*[*_]*\s*(?:[:：]|$)")
-FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+COMMONMARK = MarkdownIt("commonmark", {"maxNesting": 100}).disable("inline")
 HEADING = re.compile(r"^(#{1,6})\s+(\S.*)$")
 
 DECLARATION_FILE = "docs/agents/issue-tracker.md"  # 宣言を持つ file。宣言では保護 path から外せない
@@ -213,7 +221,7 @@ class Marker:
     reviewed_sep: str
 
     def is_round(self, text: str) -> bool:
-        lines = text.splitlines()
+        lines = [line for _, line in _unfenced(text.splitlines())]
         stage_ok = any(
             any(line.startswith(f"{self.stage_prefix}{s}{self.stage_sep}") for s in self.stages)
             and not line.rstrip().endswith(self.stop_suffix)
@@ -223,11 +231,12 @@ class Marker:
 
     def reviewed(self, text: str) -> tuple[str, str] | None:
         pat = re.compile(
-            rf"^{re.escape(self.reviewed_prefix)}([0-9a-f]{{7,40}}){re.escape(self.reviewed_sep)}([0-9a-f]{{7,40}})\s*$",
-            re.MULTILINE,
+            rf"{re.escape(self.reviewed_prefix)}([0-9a-f]{{7,40}}){re.escape(self.reviewed_sep)}([0-9a-f]{{7,40}})\s*",
         )
-        m = pat.search(text)
-        return (m.group(1), m.group(2)) if m else None
+        for _, line in _unfenced(text.splitlines()):
+            if m := pat.fullmatch(line):
+                return m.group(1), m.group(2)
+        return None
 
 
 def _code_blocks(text: str) -> list[tuple[int, list[str]]]:
@@ -460,26 +469,12 @@ class Result:
 
 
 def _unfenced(lines: list[str]) -> list[tuple[int, str]]:
-    """fence の行と fence の中の行を除いた (行番号, 行) の list。箇条の中で深く字下げした fence も開き、
-    閉じるのは開いた fence の字下げから 3 字までの記号だけにする (CommonMark で、深い字下げの記号は外の fence を閉じない)。"""
-    kept, fence, depth = [], None, 0  # 開いている fence の記号の並び (```` や ~~~~ を含む) と、その字下げ
-    for i, line in enumerate(lines):
-        indent = len(line) - len(line.lstrip(" "))
-        f = FENCE.match(line.lstrip())
-        if f:
-            mark = f.group(1)
-            if fence is None:
-                if mark[0] == "`" and "`" in f.group(2):
-                    kept.append((i, line))
-                    continue  # info string に backtick を含む行は fence を開かない (CommonMark)
-                fence, depth = mark, indent
-                continue
-            if mark[0] == fence[0] and len(mark) >= len(fence) and not f.group(2).strip() and indent <= depth + 3:
-                fence = None
-            continue
-        if fence is None:
-            kept.append((i, line))
-    return kept
+    """CommonMark の fence の範囲を除いた (行番号, 行) の list。"""
+    hidden = set()
+    for token in COMMONMARK.parse("\n".join(lines)):
+        if token.type == "fence" and token.map is not None:
+            hidden.update(range(*token.map))
+    return [(i, line) for i, line in enumerate(lines) if i not in hidden]
 
 
 def _headings(text: str) -> list[tuple[int, int, str]]:
@@ -644,8 +639,48 @@ def _no_round(rounds: list[Round]) -> list[str]:
     return []
 
 
+def posted_review(rs: Rounds) -> dict:
+    """答えを反映した CL の、現在の target と head に対する投稿済みのレビュー範囲。"""
+    target_sha = _git_out("rev-parse", rs.target)
+    base = _git_out("merge-base", target_sha, rs.head)
+    full = None
+    rounds = []
+    by_start: dict[str, set[str]] = {}
+    for r in rs.rounds:
+        if not r.source.startswith("comment ") or not r.reviewed:
+            continue
+        if any(line.startswith("再レビュー: 停止") for _, line in _unfenced(r.text.splitlines())):
+            continue
+        left, right = r.reviewed
+        if not (_is_ancestor(left, right) and _is_ancestor(right, rs.head)):
+            continue
+        if left == base:
+            full = r.source
+        rounds.append({"source": r.source, "reviewed": f"{left}..{right}"})
+        if left != right:
+            by_start.setdefault(left, set()).add(right)
+
+    # Git の端点どうしの差分には、範囲内で追加して元に戻した変更は現れない。
+    reached = {base}
+    remaining = [base]
+    while remaining:
+        next_ends = by_start.get(remaining.pop(), set()) - reached
+        reached.update(next_ends)
+        remaining.extend(next_ends)
+    if rs.head in reached:
+        missing = []
+    else:
+        missing = min(
+            ([s for s in _rev_list(f"{end}..{rs.head}", f"^{target_sha}") if not _is_target_merge(s, target_sha)]
+             for end in sorted(reached - by_start.keys())),
+            key=len,
+        )
+    return {"target_sha": target_sha, "merge_base": base, "full_round": full,
+            "rounds": rounds, "unreviewed": [_commit_ref(s) for s in missing]}
+
+
 def check(cl: Cl, remote: str, recorded_head: str | None, pending: list[str], marker: Marker,
-          *, recorded_passes: bool) -> dict:
+          *, recorded_passes: bool, include_posted_review: bool = False) -> dict:
     rs = read_rounds(cl, remote, pending, marker)
     target, head, texts, rounds, full, checked, unresolved = (
         rs.target, rs.head, rs.texts, rs.rounds, rs.full, rs.checked, rs.unresolved)
@@ -700,11 +735,16 @@ def check(cl: Cl, remote: str, recorded_head: str | None, pending: list[str], ma
         recorded = _commit(recorded_head)
         if recorded is None:
             raise Fatal(f"控えた head {recorded_head} が cwd の repo に無い")
-        grown = _rev_list(f"{recorded}..{head}", f"^{target}")
-        own = [s for s in grown if not _is_target_merge(s, target)]
-        res.add(6, bool(own), [_commit_ref(s) for s in own], recorded_head=recorded if own else head)
+        if not _is_ancestor(recorded, head):
+            evidence = [{"head": head, "reason": "今の head に控えた head が含まれない"}]
+        else:
+            grown = _rev_list(f"{recorded}..{head}", f"^{target}")
+            evidence = [_commit_ref(s) for s in grown if not _is_target_merge(s, target)]
+        res.add(6, bool(evidence), evidence, recorded_head=recorded if evidence else head)
 
     out["items"] = res.items
+    if include_posted_review:
+        out["posted_review"] = posted_review(rs)
     return out
 
 
@@ -897,7 +937,8 @@ def evaluate(cl_path: str, remote: str, purpose: str, recorded_head: str | None,
         if explicit_request and recorded_head is None:
             raise Fatal("--explicit-request には --recorded-head (依頼の時点で控えた head の SHA) が要る")
         return {"purpose": purpose, **check(read_cl(cl_path), remote, recorded_head, pending, read_marker(SKILL_MD),
-                                            recorded_passes=explicit_request)}
+                                            recorded_passes=explicit_request,
+                                            include_posted_review=recorded_head is not None and not explicit_request)}
     if explicit_request:
         raise Fatal("--explicit-request は --purpose delegated にだけ付ける")
     default = default_branch(remote)
@@ -972,10 +1013,13 @@ def evaluate(cl_path: str, remote: str, purpose: str, recorded_head: str | None,
 # --- CLI ------------------------------------------------------------------------
 
 
-def fetch_command(tracker: str, number: str, repo: str) -> str:
+def fetch_command(tracker: str, number: str, repo: str, output: str) -> str:
+    args = [tracker, "pr" if tracker == "gh" else "mr", "view", number, "-R", repo]
     if tracker == "gh":
-        return f"gh pr view {number} -R {repo} --json isDraft,headRefOid,baseRefName,body,comments,labels"
-    return f"glab mr view {number} -R {repo} --comments --output json"
+        args += ["--json", "isDraft,headRefOid,baseRefName,body,comments,labels"]
+    else:
+        args += ["--comments", "--output", "json"]
+    return f"{shlex.join(args)} > {shlex.quote(output)}"
 
 
 class _Parser(argparse.ArgumentParser):
@@ -991,6 +1035,7 @@ def main(argv: list[str]) -> int:
     c.add_argument("--tracker", required=True, choices=("gh", "glab"))
     c.add_argument("--number", required=True)
     c.add_argument("--repo", required=True)
+    c.add_argument("--output", required=True, help="取得コマンドの標準出力を保存する file")
     k = sub.add_parser("check")
     k.add_argument("--cl", required=True, help="取得コマンドの出力をそのまま保存した file")
     k.add_argument("--remote", required=True)
@@ -1008,7 +1053,7 @@ def main(argv: list[str]) -> int:
     li.add_argument("--human-label", default=DEFAULT_HUMAN_LABEL, help="ready-for-human の役の label の綴り")
     args = ap.parse_args(argv)
     if args.cmd == "command":
-        print(fetch_command(args.tracker, args.number, args.repo))
+        print(fetch_command(args.tracker, args.number, args.repo, args.output))
         return 0
     try:
         if args.cmd == "lint":

@@ -98,7 +98,7 @@ DERIVED_VIEW_SEMANTICS = {
         "4,999 件が収載済みの unit を「未収載」として上位に出さないため。"
         "未収載の判定は **section の config だけ**を見る (project section なら project + "
         "project_local + worktree なら親 clone の project_local_main_clone。global 層は "
-        "`~/.claude/settings.json` 1 本で、`<config dir>/settings.local.json` は "
+        "`<config dir>/settings.json` 1 本で、`<config dir>/settings.local.json` は "
         "Claude Code が読まない層なので分母に入れない)。"
         "`uncovered_event_count > 0` は「どこにも収載されていない」ではないので、"
         "global 層の被覆は units から除かず `global_config_matches` "
