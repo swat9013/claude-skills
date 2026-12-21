@@ -5,12 +5,12 @@
 # ///
 """goal の記録 (goal 1 つにつき 1 つの logbook の file) を、logbook の CLI (`logbook`) を通して読み書きする。
 
-goal を進めるセッション・対話用のセッション・dashboard (goal-dashboard.py が module として読む) が同じこの script を通す。
+goal を進めるセッションと対話用のセッションがこの script を通す。worklist handler は同じ記録へ logbook worklist で書く。
 `logbook` は host に入れる道具で、この script は subcommand ごとに 1 回 `logbook version` で有無と契約の版 (CONTRACT) を確かめ、
 無いか版が違えば導入の案内を stderr に出して exit 1 で止まる。読み書きはどれも CLI の process を起動して行い、file を直に開かない。
 goal の記録は worklist の logbook (`logbook worklist create`) で、出し手は `driver` (goal を進めるセッション) と `dialog` (対話用のセッション)、
 worklist handler は `dashboard` (dashboard)、label は goal の識別子 (file 名から拡張子を除いたもの)。書き込み先は書き手ごとに分かれ、
-subcommand の群 (`driver` / `dialog`) が書き手を決める。dashboard の書き込みは goal-dashboard.py が module の関数で行う。
+subcommand の群 (`driver` / `dialog`) が書き手を決める。既存記録と同じ worklist handler 名 dashboard を使う。
 goal の状態の行 (形の版などの meta・契約・状態・issue・証拠・起きたこと・session の id・決まらなかった答えの当てはめ) は、`driver` の記録の行
 (`logbook record`) で、種類を header の `kind` に、欄を header に持つ (本文は種類の名前)。`driver` の最初の記録の行は `kind` が `meta` で、
 形の版 `version`・issue の置き場・CL の置き場・tracker を持つ。
@@ -47,11 +47,13 @@ goal を進めるセッション (`driver`):
 - `driver contract <db> --file <JSON> [--plan-file <JSON>]`: goal 契約の案 (`result`・`acceptance`・`invariants`・`out_of_scope` の 4 欄) を書く。合意前の間だけ。`acceptance` は空白だけでない文の
   重ならない (前後の空白を除いて比べる) list にし、そうでなければ書かずに exit 1。予定の JSON は案と同じ行に保存する
 - `driver contract <db> --withdraw-draft`: 合意前の案を合意の対象から外す。送信済みの古い案への合意も当てない。案が無ければ追記しない
-- `driver state <db> <状態> [--words-file <file> | --from-dm dashboard:<行の番号>] [--reason <文>]`: goal の状態を進める。人が決める遷移 (合意・受け入れ・
+- `driver state <db> <状態> [--words-file <file> | --from-answer <ref> | --from-dm dashboard:<行の番号>] [--seen <版>] [--reason <文>]`: goal の状態を進める。人が決める遷移 (合意・受け入れ・
   差し戻し・取り下げ) は `--words-file` に人の言葉を逐語で渡し、差し戻しは `--reason` も渡す。遷移は TRANSITIONS の表に従う。
+  合意・受け入れ・差し戻しには `--seen` に提示した版が要る。問いへの答えを採るときは `--from-answer` に答えの ref を渡す。
+  問いの版と今の版が一致したときに、提示版 `seen_basis`・答えの ref `answer_ref`・本文を同じ状態の行に記録する。
   人の言葉を渡したのに今の状態が遷移の元の状態に無いか、合意する案が無ければ、状態を変えず、当てなかったことと理由を起きたことに書いて exit 1。
   取り下げの言葉が direct message で届いたときは `--words-file` に代えて `--from-dm` を渡す (`session-reply` と同じ。状態の行に
-  `from_direct_message` を持つ)。取り下げでない遷移に `--from-dm` を渡すと exit 1 (合意・受け入れ・差し戻しは dashboard の操作で送る)。
+  `from_direct_message` を持つ)。取り下げでない遷移に `--from-dm` を渡すと exit 1 (合意・受け入れ・差し戻しは提示した版と人の言葉を driver state に渡す)。
   進行中から受け入れ待ちへは、受け入れ条件ごとの今の判定 (`driver show` の `conditions`) がすべて `満たした` で、どの条件も今の判定を
   決めた証拠が最後に進行中へ入ったか対象作業を変更した後に書かれ、起票・登録予定の全件照合が済んだときだけ進める。そうでなければ、
   進めない条件と今の判定を stderr に挙げて exit 1。今の判定が `満たす道が無い` の条件は、その条件を `condition` に持つ取り消されて
@@ -68,7 +70,7 @@ goal を進めるセッション (`driver`):
 - `driver issue-plan <db> --complete <予定の id>`: 予定の全項目の参照と登録の結果を照合し、完了を記録する
 - `driver question <db> --file <JSON>`: 判断待ちに問いを、worklist の口から dashboard に宛てた request の行として積み (`question`・`options`・`recommendation`・`raised_by`)、番号 `Q<n>` を出す。
   `options` は `{"label": <選択肢>, "description": <その選択肢の説明>}` の配列 (どちらも空白だけでない文。label は重ねない)、`recommendation` は選択肢の label の 1 つと逐語で同じ文か
-  null。形に反すれば積まずに exit 1。
+  null。形に反すれば積まずに exit 1。合意・受け入れの判断を問うときは `decision_basis` に提示した版を記録する。
   CL の説明文の人が判断する件から積む問いは、任意の鍵 `item` に `{"cl": <CL の tracker の page の URL>, "number": <件の番号 (1 から)>}` を
   持つ。同じ `item` の問いが既にあれば、答えの有無によらず積まずに exit 1 (同じ件を重ねて積まない)。取り消した問いは数えない。
   件への答えの反映後に merge を問うときは `merge` に `{"cl": <CL の tracker の page の URL>, "head": <40 桁の小文字 SHA>}` を
@@ -332,6 +334,7 @@ ISSUE_REF_RE = re.compile(r"[^\s#]+#[0-9]+")
 QUESTION_ID_RE = re.compile(r"Q([0-9]+)")
 # 問いの行の header に置く鍵 (本文は問いの文。問いの番号 qid と、任意の item も header に置く)
 QUESTION_HEADER_KEYS = ("options", "recommendation", "raised_by")
+DECISION_BASIS = "decision_basis"
 # この script の出力での、システムの読みの種類: 一括の答えの行を問い 1 つに当てた答えの当てはめ / 問い 1 つへの答えから決まらず書いた問い直しの行 (人の文への返事)
 READING_BULK = "bulk"
 READING_REPLY = "reply"
@@ -626,7 +629,7 @@ def _question_defs(conn: Record) -> list[dict]:
         first = ms[0]
         q = {"id": first["id"], "at": first["at"], "kind": "question", "qid": qid, "question": first["body"],
              **{k: first["header"].get(k) for k in QUESTION_HEADER_KEYS}, "rows": [m["id"] for m in ms]}
-        for key in ("item", "merge"):
+        for key in ("item", "merge", DECISION_BASIS):
             if key in first["header"]:
                 q[key] = first["header"][key]
         q[QUESTION_CONDITION] = first["header"].get(QUESTION_CONDITION)
@@ -963,17 +966,45 @@ def _unmet_conditions(conn: Record) -> list[str]:
     return out
 
 
-def set_state(conn: Record, new: str, words: HumanWords | None, reason: str | None) -> None:
-    """goal の状態を進める。人の言葉を渡したのに今の状態がその遷移の元の状態に無ければ、当てなかったことを起きたことに書いて RecordError。
+def _decision_answer(conn: Record, ref: str, seen: int) -> str:
+    """今の問いに応えた人の答えを、その問いで提示した版を照合して逐語で読む。"""
+    for q in _questions(conn):
+        for answer in q["answers"]:
+            if answer["ref"] != ref:
+                continue
+            if q["canceled"] or q.get(DECISION_BASIS) != seen:
+                raise RecordError(f"{ref} が答えた問い {q['qid']} は取り消されたか、提示した版 {seen} と一致する版を持たない")
+            return answer["text"]
+    raise RecordError(f"{ref} は今の問いに応えた人の答えではない")
 
-    direct message から写せる言葉は取り下げだけ (合意・受け入れ・差し戻しは、版の照合を通る dashboard の操作で送る)。"""
+
+def set_state(conn: Record, new: str, words: HumanWords | None, reason: str | None, *,
+              seen: int | None = None, answer_ref: str | None = None) -> None:
+    """goal の状態を進める。合意・受け入れ・差し戻しは提示した版を照合して言葉を当てる。"""
     text, source = _human_words(conn, words, "state") if words is not None else (None, {})
     if source and new != "取り下げ":
-        raise RecordError("direct message から写せる goal の状態の言葉は取り下げだけ (合意・受け入れ・差し戻しは dashboard の操作で送る)")
-    old = current_state(conn)
+        raise RecordError("direct message から写せる goal の状態の言葉は取り下げだけ (合意・受け入れ・差し戻しは提示した版と人の言葉を driver state に渡す)")
+    read = rows(conn)
+    old = _state_of(read)
     transition = TRANSITIONS.get((old, new))
-    missing_draft = transition == ("合意", True) and _current_contract(rows(conn)) is None
+    decision = transition is not None and transition[1] and new != "取り下げ"
+    if answer_ref is not None:
+        if any(r.get("answer_ref") == answer_ref for r in read if r["kind"] == "state"):
+            raise RecordError(f"{answer_ref} は状態の行に採用済み")
+        if not decision or seen is None:
+            raise RecordError("--from-answer は合意・受け入れ・差し戻しで --seen とともに渡す")
+        text = _decision_answer(conn, answer_ref, seen)
+        source["answer_ref"] = answer_ref
+    if seen is not None:
+        if seen != basis_of(read):
+            refused = f"人の言葉を当てなかった: 提示した版 {seen} の後に{CHANGED}"
+            _record(conn, "event", {"text": refused})
+            raise RecordError(refused)
+        source["seen_basis"] = seen
+    missing_draft = transition == ("合意", True) and _current_contract(read) is None
     if not (text and text.strip()) or (transition and not missing_draft):
+        if decision and text and text.strip() and seen is None:
+            raise RecordError(f"{transition[0]} には人に提示した版 (--seen) が要る")
         _set_state(conn, new, text, reason, source)
         return
     why = ("goal 契約の案が無いまま合意にできない" if missing_draft else
@@ -984,7 +1015,7 @@ def set_state(conn: Record, new: str, words: HumanWords | None, reason: str | No
 
 
 def _set_state(conn: Record, new: str, words: str | None, reason: str | None, source: dict) -> None:
-    """source は状態の行に足す、言葉の元 (Command Message の `command_ref` か direct message の `from_direct_message`。無ければ空)。"""
+    """source は状態の行に足す提示版と、言葉の元の ref。"""
     words = words if words and words.strip() else None
     reason = reason if reason and reason.strip() else None
     old = current_state(conn)
@@ -1146,6 +1177,13 @@ def add_question(conn: Record, question: object) -> str:
                 and isinstance(merge["head"], str) and re.fullmatch(r"[0-9a-f]{40}", merge["head"])):
             raise RecordError('問いの merge は {"cl": <CL の http(s) の URL>, "head": <40 桁の小文字 SHA>} にする')
         extra["merge"] = merge
+    if DECISION_BASIS in question:
+        presented = question[DECISION_BASIS]
+        if type(presented) is not int or presented < 0:
+            raise RecordError("問いの decision_basis は提示した版 (0 以上の整数) にする")
+        if presented != basis(conn):
+            raise RecordError(f"問いを積まなかった: 提示した版 {presented} の後に{CHANGED}")
+        extra[DECISION_BASIS] = presented
     if QUESTION_CONDITION in question:
         extra[QUESTION_CONDITION] = _acceptance_condition(rows(conn), question[QUESTION_CONDITION], "問いの条件 (condition)")
     canceled = canceled_questions(conn)
@@ -1310,9 +1348,13 @@ def session_answer(conn: Record, qids: list[str], words: HumanWords) -> int:
         raise RecordError("答えが空")
     targets = [_current_row(conn, qid) for qid in numbers]
     header = {"via": "session", **source}
+    # 同じ問いの版と逐語の本文で呼び直しても、同じ答えの行を返す。
+    content = json.dumps([targets, header, text], ensure_ascii=False)
+    key = f"session-answer:{hashlib.sha256(content.encode('utf-8')).hexdigest()}"
     if len(numbers) == 1:
-        return _post(conn, "driver", "driver", "notice", text, header, targets[0])
-    return _post(conn, "driver", "driver", "notice", text, {**header, "qids": numbers})
+        _not_canceled(conn, numbers[0], "問い")
+        return _post(conn, "driver", "driver", "notice", text, header, targets[0], key=key)
+    return _post(conn, "driver", "driver", "notice", text, {**header, "qids": numbers}, key=key)
 
 
 def _answer_rows(conn: Record) -> list[tuple[dict, list[str], bool, int | None]]:
@@ -2245,13 +2287,15 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         s = d.add_parser(name)
         s.add_argument("db", type=Path)
         s.add_argument("--file", required=True)
-    s = d.add_parser("state")
+    s = d.add_parser("state", description="合意・受け入れ・差し戻しには --seen と人の明示の言葉が必要")
     s.add_argument("db", type=Path)
     s.add_argument("state", choices=STATES)
     words = s.add_mutually_exclusive_group()
-    words.add_argument("--words-file")
+    words.add_argument("--words-file", help="会話で受けた人の言葉の逐語")
+    words.add_argument("--from-answer", type=_row_ref("dashboard|driver|dialog"), help="版を持つ問いに応えた人の答えの ref")
     words.add_argument("--from-dm", type=_row_ref("dashboard"))
     s.add_argument("--reason")
+    s.add_argument("--seen", type=int, help="人に提示した記録の版 (driver show の basis)")
     s = d.add_parser("issue")
     s.add_argument("op", choices=("add", "remove"))
     s.add_argument("--db", type=Path, required=True)
@@ -2414,7 +2458,8 @@ def run(a: argparse.Namespace) -> int:
             plan = _plan_entries(_read_json(a.plan_file)) if a.plan_file else None
             set_contract(conn, _read_json(a.file), plan)
     elif a.cmd == "state":
-        set_state(conn, a.state, _human_words_arg(a), a.reason)
+        set_state(conn, a.state, _human_words_arg(a), a.reason, seen=a.seen,
+                  answer_ref=_ref_of(a.from_answer) if a.from_answer else None)
     elif a.cmd == "issue":
         change_issue(conn, a.op, a.ref, a.reason)
     elif a.cmd == "issue-plan":

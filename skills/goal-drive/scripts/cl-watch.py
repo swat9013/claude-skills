@@ -53,7 +53,7 @@ def _load(name: str, path: Path):
 cl_state = _load("swat_cl_state", HERE / "cl-state.py")
 session_pid = _load("swat_session_pid", HERE / "session-pid.py")
 
-# dashboard が tracker を引き直す間隔 (goal-dashboard.py の TRACKER_MS) と同じ秒
+# open の CL の状態を tracker から引く間隔 (秒)
 INTERVAL = 60.0
 # 取得コマンド 1 本を待つ上限の秒 (戻らない tracker で見張りが黙って止まらないため)
 FETCH_TIMEOUT = 30.0

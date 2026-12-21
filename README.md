@@ -119,7 +119,7 @@ worktree 環境や並列セッションの起動など、作業の進め方そ�
 | `backlog-triage` | コマンド | 番号指定の 1 件以上、または backlog の open issue を triage に通し、AFK 境界の内側は反映して、外側の判定を人と決める。 |
 | `issue-triage` | 自動 | 収集済みの情報で 1 件以上の issue を AFK 境界に照らし、issue ごとに判定か追加情報要求を返す。 |
 | `ready-for-agent-review` | コマンド / 自動 | issue 本文と triage コメントを対象 repo の規範と照らし、規範違反の指定・本文の要素の未閉鎖・規範同士の衝突を反証済みの修正提案として issue ごとに返す (issue を N 件まとめて受け、tracker へは書き込まない). |
-| `goal-drive` | コマンド | 人と合意した goal 契約に向けて複数の issue を実装役へ割り当て、判断待ちを goal の記録と dashboard で人に答えてもらい、受け入れ条件ごとの証拠をそろえて人の受け入れまで進める。 |
+| `goal-drive` | コマンド | 人と合意した goal 契約に向けて複数の issue を実装役へ割り当て、判断待ちを goal の記録と worklist で人に答えてもらい、受け入れ条件ごとの証拠をそろえて人の受け入れまで進める。 |
 
 ### third
 
