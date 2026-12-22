@@ -17,11 +17,12 @@ subcommand:
   policy revise --id --direction --effect --scope    範囲・方向・効果を見直した版で置き換える (見直した日 revised_on を持つ)
   policy retire --id                      取り下げる (取り下げた日 retired_on を持つ)。policy list は有効な方針だけ返す
                                           revise・retire は、その方針の採用の policy_change (人が方針判断に答えた記録) を解く
-  adopt --id --policy --failure-key --opportunity-key
+  adopt --id --policy --failure-key --opportunity-key [--judgment-axis]
                                           採用の日と、30 日の窓の現象別の集計結果 (baseline) を記録する
-  adoptions list                          採用した改善の観測条件 (id・policy・failure_key・opportunity_key・判定)
+  adoptions list                          採用した改善の観測条件と判定。判断軸の採用は judgment_axis: true を返す
   evaluate                                採用した改善ごとの判定 (未判定 / 効いた / 再発) を求めて adoptions.json に保存する。
-                                          next: 再改善 は、新しい再発 1 回につき 1 回だけ返す
+                                          判断軸は next_work_ids に再診断が未完了の作業をすべて返す
+  diagnosed --id --work                   判断軸の作業 1 件の再診断を完了し、初回だけ再改善の回数に足す
   mark-policy-change --id                 再診断が原因を方針の側と判断した採用を記録する (next を出さず、weekly が方針判断として出す)
   weekly                                  今日を含む 7 日の集計と、今週に現れた現象の recurring と evaluate と方針判断
 
@@ -38,13 +39,19 @@ invariant:
    採用の前から続く作業でも採用後の日付の記録は数える)。作業 id を消さない記録に写さない。adopt は 30 日の窓の現象別の作業数 (baseline) を保存する
 7. evaluate は、日付が adopted_on より後の記録で opportunity-key が出た作業ごとに、同じ作業に failure-key が出たかで判定する
    (機会が 0 なら 未判定、あって失敗が 0 なら 効いた、あれば 再発)。作業の集合と判定は adoptions.json に保存し、daily の消去で下げない
+   判断軸の機会は、同じ作業に opportunity-key の success か failure-key の failure がある場合に累積する。両方あれば再発を優先する
+   判断軸の累積には assessed_opportunity_work_ids を使う。旧版が機会だけで更新する opportunity_work_ids は判定に使わない。
+   saw_opportunity は採用後に機会を観測したかを表す。未判定の機会の作業 ID は累積に残さない
 8. next: 再改善 は、新しい再発 1 回につき 1 回だけ返す。返した時点の最新の再発の日付を next_issued_for に記録し、
-   それより後の日付の再発が出たときだけ次を返す。方針の変更が要ると記録した採用と、取り下げた方針の採用には返さない。
-   weekly の評価は next を返す計算だけを行い、next_issued_for は進めない (日次の再診断を奪わない)
-9. 再発した採用は同じ id で採用し直せる (再改善)。採用し直すと adopted_on が今日になり、集合・再発の日付・next_issued_for が空に戻る
+   それより後の日付の再発が出たときだけ次を返す。判断軸では、diagnosed で作業ごとに再診断を完了するまで返す。
+   方針の変更が要ると記録した採用と、取り下げた方針の採用には返さない。
+   weekly の評価は日付による通知を進めず、判断軸の再診断も完了しない
+9. 再発した採用は同じ id で採用し直せる (再改善)。採用の種類を引き継ぎ、adopted_on と評価の集計を新しくする。
+   判断軸の再採用は、未完了の作業と再改善の回数を引き継ぎ、完了済みの作業をリセットする
 10. policy revise・policy retire は、その方針に紐づく採用の policy_change を解く (人が方針判断に答えた記録)。
     weekly の policy_decisions は、有効な方針の採用で policy_change が立つものだけを出す
-11. recurring は、採用済みの failure-key の現象から、日付が採用の日以前の記録を除いて数える
+11. recurring は、採用済みの failure-key の現象から、日付が採用の日以前の記録を除いて数える。
+    判断軸の opportunity-key の opportunity と、そのキーを判断軸に採用した日より後の success は recurring から除く
 """
 
 from __future__ import annotations
@@ -160,8 +167,15 @@ def _window(store: Path, today: date) -> list[Observation]:
 
 
 def _prune(store: Path, today: date) -> None:
-    for path in (store / "daily").glob("*.json"):
-        if date.fromisoformat(path.stem) < _window_start(today, RETENTION_DAYS):
+    cutoff = _window_start(today, RETENTION_DAYS)
+    expired = [
+        path for path in (store / "daily").glob("*.json")
+        if date.fromisoformat(path.stem) < cutoff
+    ]
+    if expired:
+        # 旧版で記録した機会も、日次を消す前に採用に引き継ぐ。
+        _remember_expiring_opportunities(store, today)
+        for path in expired:
             path.unlink()
 
 
@@ -173,14 +187,23 @@ def _adoptions(store: Path) -> list[dict]:
     return _read(store / "adoptions.json", {"adoptions": []})["adoptions"]
 
 
-def _after_adoption(store: Path, observations: list[Observation]) -> list[Observation]:
-    """採用済みの failure-key の失敗から、観測した日が採用の日以前の記録を除く。"""
+def _recurring_observations(adoptions: list[dict], observations: list[Observation]) -> list[Observation]:
+    """深掘りの対象になる観測を選ぶ。"""
     adopted_on: dict[str, str] = {}
-    for adoption in _adoptions(store):
+    axis_since: dict[str, str] = {}
+    for adoption in adoptions:
         key = adoption["failure_key"]
         adopted_on[key] = max(adopted_on.get(key, ""), adoption["adopted_on"])
+        if adoption.get("judgment_axis"):
+            key = adoption["opportunity_key"]
+            since = adoption.get("axis_key_since", adoption["adopted_on"])
+            axis_since[key] = min(axis_since.get(key, since), since)
     return [
-        o for o in observations if not (o[2] == "failure" and o[0].isoformat() <= adopted_on.get(o[1], ""))
+        (day, key, kind, works)
+        for day, key, kind, works in observations
+        if not (key in axis_since and kind == "opportunity")
+        and not (kind == "success" and key in axis_since and day.isoformat() > axis_since[key])
+        and not (kind == "failure" and day.isoformat() <= adopted_on.get(key, ""))
     ]
 
 
@@ -202,6 +225,7 @@ def cmd_record(store: Path, args: argparse.Namespace) -> dict:
         grouped.setdefault((e["key"], e["kind"]), set()).add(e["work"])
     recorded = [{"key": k, "kind": kind, "works": sorted(ws)} for (k, kind), ws in sorted(grouped.items())]
     _write(store / "daily" / f"{day.isoformat()}.json", {"date": day.isoformat(), "entries": recorded})
+    _remember_opportunities(store, [(day, key, kind, works) for (key, kind), works in grouped.items()])
     return {
         "date": day.isoformat(),
         "recorded": [{"key": e["key"], "kind": e["kind"], "works": len(e["works"])} for e in recorded],
@@ -209,7 +233,33 @@ def cmd_record(store: Path, args: argparse.Namespace) -> dict:
 
 
 def cmd_recurring(store: Path, args: argparse.Namespace) -> dict:
-    return {"recurring": _recurring(_bundled(_after_adoption(store, _window(store, args.today))))}
+    observations = _recurring_observations(_adoptions(store), _window(store, args.today))
+    return {"recurring": _recurring(_bundled(observations))}
+
+
+def _remember_opportunities(store: Path, observations: list[Observation]) -> None:
+    """日次の保存期限とは別に、採用後に機会があったことを記録する。"""
+    latest_by_key: dict[str, str] = {}
+    for day, key, kind, _ in observations:
+        if kind == "opportunity":
+            latest_by_key[key] = max(latest_by_key.get(key, ""), day.isoformat())
+    if not latest_by_key:
+        return
+    adoptions = _adoptions(store)
+    newly_observed = [
+        a for a in adoptions
+        if not a.get("saw_opportunity")
+        and latest_by_key.get(a["opportunity_key"], "") > a["adopted_on"]
+    ]
+    for adoption in newly_observed:
+        adoption["saw_opportunity"] = True
+    if newly_observed:
+        _write(store / "adoptions.json", {"adoptions": adoptions})
+
+
+def _remember_expiring_opportunities(store: Path, today: date) -> None:
+    cutoff = _window_start(today, RETENTION_DAYS)
+    _remember_opportunities(store, _observations(store, date.min, cutoff - timedelta(days=1)))
 
 
 def _policy_by_id(policies: list[dict], policy_id: str) -> dict:
@@ -255,32 +305,45 @@ def _clear_policy_change(store: Path, policy_id: str) -> None:
 
 
 def _refreshed(adoption: dict, observations: list[Observation]) -> dict:
-    """採用の後 (観測した日が adopted_on より後) の記録で、機会と同じ作業での失敗を保存済みの集合に足して判定し直す (判定は下がらない)。"""
+    """採用日の翌日以降の記録で評価し、判定できた機会を保存済みの集合に足す。"""
     after = [o for o in observations if o[0].isoformat() > adoption["adopted_on"]]
-    opportunities = set(adoption["opportunity_work_ids"])
-    for _, key, kind, works in after:
-        if (key, kind) == (adoption["opportunity_key"], "opportunity"):
-            opportunities |= works
+    opportunity_key = adoption["opportunity_key"]
+    works_by_kind = _bundled(after)
+    judgment_axis = adoption.get("judgment_axis")
+    saved_key = "assessed_opportunity_work_ids" if judgment_axis else "opportunity_work_ids"
+    saved_opportunities = set(adoption.get(saved_key, []))
+    opportunities = saved_opportunities | works_by_kind.get((opportunity_key, "opportunity"), set())
     recurred = set(adoption["recurred_work_ids"])
+    saw_opportunity = bool(
+        adoption.get("saw_opportunity") or opportunities or recurred or adoption["opportunity_work_ids"]
+    )
     last_recurred_on = adoption["last_recurred_on"]
+    first_failure_by_work: dict[str, str] = {}
     for day, key, kind, works in after:
         hit = works & opportunities
         if (key, kind) == (adoption["failure_key"], "failure") and hit:
             recurred |= hit
             last_recurred_on = max(last_recurred_on or "", day.isoformat())
-    if not opportunities:
-        verdict = UNDECIDED
-    elif recurred:
+            for work in hit:
+                first_failure_by_work.setdefault(work, day.isoformat())
+    if judgment_axis:
+        supported = works_by_kind.get((opportunity_key, "success"), set())
+        opportunities = saved_opportunities | (opportunities & supported) | recurred
+        adoption = {**adoption, **_axis_diagnosis_state(adoption, first_failure_by_work), "opportunity_work_ids": []}
+    if recurred:
         verdict = RECURRED
-    else:
+    elif opportunities:
         verdict = EFFECTIVE
+    else:
+        verdict = UNDECIDED
     return {
         **adoption,
-        "opportunity_work_ids": sorted(opportunities),
+        saved_key: sorted(opportunities),
         "recurred_work_ids": sorted(recurred),
         "last_recurred_on": last_recurred_on,
         "verdict": verdict,
         "opportunity_works": len(opportunities),
+        "saw_opportunity": saw_opportunity,
         "failure_works": len(recurred),
     }
 
@@ -289,24 +352,44 @@ def _active_policy_ids(store: Path) -> set[str]:
     return {p["id"] for p in _read(store / "policies.json", {"policies": []})["policies"] if "retired_on" not in p}
 
 
-def _is_new_recurrence(adoption: dict, active_policies: set[str]) -> bool:
-    """再診断に回す再発か: 方針の変更待ちでも取り下げた方針の採用でもなく、next を出した再発より新しい。"""
-    if adoption["verdict"] != RECURRED or adoption["policy_change"] or adoption["policy"] not in active_policies:
-        return False
-    issued = adoption["next_issued_for"]
-    return issued is None or adoption["last_recurred_on"] > issued
+def _axis_diagnosis_state(adoption: dict, first_failure_by_work: dict[str, str]) -> dict:
+    """日付で通知する旧版が通知した再発を引き継ぐ。"""
+    diagnosed = set(adoption.get("diagnosed_work_ids", []))
+    count = adoption["reimprovements"]
+    issued_for = adoption["next_issued_for"]
+    if issued_for and issued_for != adoption.get("next_synced_for"):
+        # 観測が消えていても、最新の再発が発行日以前なら全件が通知の範囲に入る。
+        # 週次で発行後の再発が加わった場合は、日付を特定できない作業も再診断に残す。
+        inherited = {
+            work for work in adoption["recurred_work_ids"]
+            if first_failure_by_work.get(work, adoption["last_recurred_on"]) <= issued_for
+        }
+        if inherited - diagnosed:
+            count += 1  # 旧版は日付につき再改善を 1 件返す。
+        diagnosed.update(inherited)
+    return {
+        "diagnosed_work_ids": sorted(diagnosed),
+        "reimprovements": count,
+        "next_synced_for": issued_for,
+    }
 
 
-def _evaluation(adoption: dict, next_step: str | None) -> dict:
+def _pending_diagnoses(adoption: dict) -> set[str]:
+    recurred = set(adoption["recurred_work_ids"]) | set(adoption.get("pending_diagnosis_work_ids", []))
+    return recurred - set(adoption["diagnosed_work_ids"])
+
+
+def _evaluation(adoption: dict) -> dict:
     return {
         "id": adoption["id"],
         "policy": adoption["policy"],
         "verdict": adoption["verdict"],
         "failure_works": adoption["failure_works"],
         "opportunity_works": adoption["opportunity_works"],
+        "saw_opportunity": adoption["saw_opportunity"],
         "reimprovements": adoption["reimprovements"],
         "policy_change": adoption["policy_change"],
-        "next": next_step,
+        "next": None,
     }
 
 
@@ -317,6 +400,7 @@ def cmd_adopt(store: Path, args: argparse.Namespace) -> dict:
     adoptions = _adoptions(store)
     window = _window(store, args.today)
     works = _bundled(window)
+    previous = next((a for a in adoptions if a["id"] == args.id), None)
     adoption = {
         "id": args.id,
         "policy": args.policy,
@@ -333,18 +417,28 @@ def cmd_adopt(store: Path, args: argparse.Namespace) -> dict:
         "next_issued_for": None,
         "verdict": UNDECIDED,
         "opportunity_works": 0,
+        "saw_opportunity": False,
         "failure_works": 0,
         "reimprovements": 0,
         "policy_change": False,
     }
-    previous = next((a for a in adoptions if a["id"] == args.id), None)
+    is_axis = previous.get("judgment_axis") if previous is not None else args.judgment_axis
+    if is_axis:
+        adoption["judgment_axis"] = True
+        adoption["assessed_opportunity_work_ids"] = []
     if previous is None:
         adoptions.append(adoption)
     else:
-        current = _refreshed(previous, window)["verdict"]
-        if current != RECURRED:
-            raise StoreError(f"採用 {args.id} の判定は {current}。採用し直せるのは再発したものだけ")
-        adoption["reimprovements"] = previous["reimprovements"] + 1
+        current = _refreshed(previous, window)
+        if current["verdict"] != RECURRED:
+            raise StoreError(f"採用 {args.id} の判定は {current['verdict']}。採用し直せるのは再発したものだけ")
+        adoption["reimprovements"] = current["reimprovements"]
+        if is_axis:
+            adoption["pending_diagnosis_work_ids"] = sorted(_pending_diagnoses(current))
+            if current["opportunity_key"] == args.opportunity_key:
+                adoption["axis_key_since"] = current.get("axis_key_since", current["adopted_on"])
+        else:
+            adoption["reimprovements"] += 1
         adoptions[adoptions.index(previous)] = adoption
     _write(path, {"adoptions": adoptions})
     return {"adoption": adoption}
@@ -352,19 +446,35 @@ def cmd_adopt(store: Path, args: argparse.Namespace) -> dict:
 
 def cmd_adoptions(store: Path, args: argparse.Namespace) -> dict:
     keys = ("id", "policy", "failure_key", "opportunity_key", "verdict", "adopted_on")
-    return {"adoptions": [{k: a[k] for k in keys} for a in _adoptions(store)]}
+    listed = []
+    for adoption in _adoptions(store):
+        item = {key: adoption[key] for key in keys}
+        if adoption.get("judgment_axis"):
+            item["judgment_axis"] = True
+        listed.append(item)
+    return {"adoptions": listed}
 
 
 def _evaluate(store: Path, args: argparse.Namespace, issue_next: bool) -> dict:
+    _remember_expiring_opportunities(store, args.today)
     window = _window(store, args.today)
     active = _active_policy_ids(store)
     adoptions = [_refreshed(a, window) for a in _adoptions(store)]
     evaluations = []
     for adoption in adoptions:
-        new_recurrence = _is_new_recurrence(adoption, active)
-        if new_recurrence and issue_next:
-            adoption["next_issued_for"] = adoption["last_recurred_on"]
-        evaluations.append(_evaluation(adoption, REIMPROVE if new_recurrence else None))
+        evaluation = _evaluation(adoption)
+        if not adoption["policy_change"] and adoption["policy"] in active:
+            if adoption.get("judgment_axis"):
+                pending = _pending_diagnoses(adoption)
+                if pending:
+                    evaluation.update(next=REIMPROVE, next_work_ids=sorted(pending))
+            elif adoption["verdict"] == RECURRED and (
+                adoption["next_issued_for"] is None or adoption["last_recurred_on"] > adoption["next_issued_for"]
+            ):
+                evaluation["next"] = REIMPROVE
+                if issue_next:
+                    adoption["next_issued_for"] = adoption["last_recurred_on"]
+        evaluations.append(evaluation)
     if adoptions:
         _write(store / "adoptions.json", {"adoptions": adoptions})
     return {"today": args.today.isoformat(), "evaluations": evaluations}
@@ -372,6 +482,28 @@ def _evaluate(store: Path, args: argparse.Namespace, issue_next: bool) -> dict:
 
 def cmd_evaluate(store: Path, args: argparse.Namespace) -> dict:
     return _evaluate(store, args, issue_next=True)
+
+
+def cmd_diagnosed(store: Path, args: argparse.Namespace) -> dict:
+    adoptions = _adoptions(store)
+    target = next((a for a in adoptions if a["id"] == args.id and a.get("judgment_axis")), None)
+    if target is None:
+        raise StoreError(f"判断軸の採用 {args.id} が無い")
+    updated = _refreshed(target, _window(store, args.today))
+    diagnosed = set(updated["diagnosed_work_ids"])
+    if args.work not in diagnosed:
+        if args.work not in _pending_diagnoses(updated):
+            raise StoreError(f"採用 {args.id} に作業 {args.work} の再発が無い")
+        diagnosed.add(args.work)
+        updated["diagnosed_work_ids"] = sorted(diagnosed)
+        updated["pending_diagnosis_work_ids"] = sorted(set(updated.get("pending_diagnosis_work_ids", [])) - diagnosed)
+        updated["reimprovements"] += 1
+        # 旧版の日付は、現在の採用の再発がすべて済んだところまで進める。
+        if set(updated["recurred_work_ids"]) <= diagnosed and updated["last_recurred_on"]:
+            updated["next_issued_for"] = updated["next_synced_for"] = updated["last_recurred_on"]
+        adoptions[adoptions.index(target)] = updated
+        _write(store / "adoptions.json", {"adoptions": adoptions})
+    return {"id": args.id, "work": args.work, "reimprovements": updated["reimprovements"]}
 
 
 def cmd_mark_policy_change(store: Path, args: argparse.Namespace) -> dict:
@@ -387,7 +519,8 @@ def cmd_mark_policy_change(store: Path, args: argparse.Namespace) -> dict:
 def cmd_weekly(store: Path, args: argparse.Namespace) -> dict:
     since = _window_start(args.today, WEEK_DAYS)
     week = _observations(store, since, args.today)
-    week_phenomena = _bundled(_after_adoption(store, week))
+    adoptions = _adoptions(store)
+    week_phenomena = _bundled(_recurring_observations(adoptions, week))
     evaluations = _evaluate(store, args, issue_next=False)["evaluations"]
     active = _active_policy_ids(store)
     return {
@@ -398,7 +531,7 @@ def cmd_weekly(store: Path, args: argparse.Namespace) -> dict:
         "recurring": _recurring(
             {
                 k: ws
-                for k, ws in _bundled(_after_adoption(store, _window(store, args.today))).items()
+                for k, ws in _bundled(_recurring_observations(adoptions, _window(store, args.today))).items()
                 if k in week_phenomena
             }
         ),
@@ -447,6 +580,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     adopt.add_argument("--policy", required=True)
     adopt.add_argument("--failure-key", required=True)
     adopt.add_argument("--opportunity-key", required=True)
+    adopt.add_argument("--judgment-axis", action="store_true")
     adopt.set_defaults(run=cmd_adopt)
 
     adoptions = sub.add_parser("adoptions")
@@ -454,6 +588,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     adoptions.set_defaults(run=cmd_adoptions)
 
     sub.add_parser("evaluate").set_defaults(run=cmd_evaluate)
+
+    diagnosed = sub.add_parser("diagnosed")
+    diagnosed.add_argument("--id", required=True)
+    diagnosed.add_argument("--work", required=True)
+    diagnosed.set_defaults(run=cmd_diagnosed)
 
     mark = sub.add_parser("mark-policy-change")
     mark.add_argument("--id", required=True)
