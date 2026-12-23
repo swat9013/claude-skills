@@ -5,12 +5,15 @@
 # ///
 """設計 doc の読みやすさの基準のうち、形で決まるもの (番号の有無・見直し条件の有無) を判定する。
 
-基準の正本は同じ skill の references/artifacts.md「読みやすさの基準」の基準 3・基準 5。本 script は、
+基準の正本は同じ skill の references/common-form.md「読みやすさの基準」の基準 3・基準 5。本 script は、
 様式 (同 file) が位置と欄の名前を決めた箇所だけを見る。どの行が規則かを読んで決める箇所
 (system.md の規則・目的の優先順位と保証・記述規約が宣言した形) は見ない。
 
 置き場の直下の .md をすべて読む (decision/・observations/ などの下の dir は読まない)。主題は、見出しの本文
 (次の見出しまで) に `- 目的:`・`- 完了条件:`・`- 制約:` の欄のどれかを持つ見出しで、file を問わない。
+
+UI の設計 doc の節と箇条の名前は、`ui-design` の references/artifacts.md が決めたもの。UI の file 名と節の名前の両方が一致した箇所だけを見るので、
+ほかの種類の設計 doc には当たらない。
 
 検査する invariant (1・2 の違反は exit 1、3 を欠けば exit 2):
 
@@ -19,9 +22,13 @@
    (`**成功保証**` も同じ) は `(UC<n>-<m>)`。番号の後ろの英小文字 1 字 (枝番) は許す。子の箇条の記号は
    `-`・`*`・`+`・`1.`・`1)` のどれでもよい。行頭の欄の番号の後ろに番号の参照 (`(K1)`・`(UC1-M2)`・
    `(3)`・`G1` など。語の順は問わない) と「を引く」を両方含む箇条 (ほかの規則の番号を引く行) は数えない。
-   README.md の `## 設計規則と検査` の節の表は、見出しの行と区切りの行を除くどの行も、1 列目を `(<n>)` にする
+   README.md の `## 設計規則と検査` の節の表は、見出しの行と区切りの行を除くどの行も、1 列目を `(<n>)` にする。
+   screens.md の `## 情報の構造` の節の、名前が `括り方`・`label の語彙`・`折りたたみ` (`折りたたみの深さ` も同じ) の
+   箇条は、行頭に `(S<n>)` を振る (枝番も許す)
 2. **基準 5: 主題と節が見直し条件を持つ** — 主題、README.md の `## 目的` と `## 設計規則と検査`、system.md のすべての `## ` の節、
-   usecases.md の `## UC<n>` で始まる節と `## 共通の保証`・`## 共通の Extension` (`Extensions` も同じ) の節は、
+   usecases.md の `## UC<n>` で始まる節と `## 共通の保証`・`## 共通の Extension` (`Extensions` も同じ) の節、
+   README.md の `## 画面遷移`、screens.md の `## 情報の構造` と `## 画面一覧`、components.md の `## component 一覧`、
+   tokens.md の `## 選定と理由` は、
    `見直し条件` の欄か見出しの行 (`見直し条件:`・`- 見直し条件:`・`### 見直し条件 (…)` など、語の直後がコロンか括弧か行末) を
    本文に持つ (主題は、下位の見出しの下も本文に数える。ただし主題の欄を持つ下位の見出しとその下位の見出しは、
    その下位の主題の本文なので数えない)。置かない理由を書いた行もこれに当たる
@@ -60,6 +67,17 @@ REFERENCE = re.compile(r"[(（](?:[A-Z]+\d+(?:-[A-Z]*\d+)?[a-z]?|\d+)[)）]|\b[A
 CITES = "を引く"
 COMMON_SECTION = re.compile(r"^共通の\s*(?:保証|Extensions?)$")
 RULE_TABLE_SECTION = "設計規則と検査"
+STRUCTURE_SECTION = "情報の構造"
+# 様式が見直し条件を置くと決めた、見出しの文が固定の節
+REVIEWED_SECTIONS = {
+    "README.md": ("目的", RULE_TABLE_SECTION, "画面遷移"),
+    "screens.md": (STRUCTURE_SECTION, "画面一覧"),
+    "components.md": ("component 一覧",),
+    "tokens.md": ("選定と理由",),
+}
+STRUCTURE_RULE = re.compile(
+    rf"^{CHILD_MARK}(?P<number>\(S\d+[a-z]?\)\s*)?(?:\*\*)?(?:括り方|label の語彙|折りたたみ(?:の深さ)?)(?:\*\*)?\s*[:：]"
+)
 TABLE_ROW = re.compile(r"^\s*\|")
 TABLE_SEPARATOR = re.compile(r"^\s*\|(?:\s*:?-+:?\s*\|)+\s*$")
 RULE_NUMBER_CELL = re.compile(r"^\s*\|\s*\(\d+\)\s*\|")
@@ -179,6 +197,15 @@ def unnumbered_rule_rows(path: Path, body: Lines) -> list[str]:
     ]
 
 
+def unnumbered_structure_rules(path: Path, body: Lines) -> list[str]:
+    """情報の構造の規則の箇条のうち、行頭に (S<n>) の番号を振っていない行を返す (基準 3)。"""
+    return [
+        f"{path}:{lineno}: [基準 3] 情報の構造の規則の行頭に (S<n>) の番号が無い: {line.strip()}"
+        for lineno, line in body
+        if (match := STRUCTURE_RULE.match(line)) and not match["number"]
+    ]
+
+
 def has_review(body: Lines) -> bool:
     return any(REVIEW_LINE.match(line) for _, line in body)
 
@@ -193,11 +220,9 @@ def is_usecase(name: str, title: str) -> bool:
 
 def needs_review(name: str, title: str) -> bool:
     """様式が見直し条件を置くと決めた節か。"""
-    if name == "README.md":
-        return title in ("目的", RULE_TABLE_SECTION)
     if name == "usecases.md":
         return is_usecase(name, title) or COMMON_SECTION.match(title) is not None
-    return name == "system.md"
+    return name == "system.md" or title in REVIEWED_SECTIONS.get(name, ())
 
 
 def file_violations(path: Path) -> list[str]:
@@ -210,6 +235,8 @@ def file_violations(path: Path) -> list[str]:
             violations += unnumbered_children(path, body, ("成功保証",))
         if path.name == "README.md" and title == RULE_TABLE_SECTION:
             violations += unnumbered_rule_rows(path, body)
+        if path.name == "screens.md" and title == STRUCTURE_SECTION:
+            violations += unnumbered_structure_rules(path, body)
     for title, lineno, body, own in subjects(lines):
         if not has_review(own):
             violations.append(missing_review(path, "主題", title, lineno))

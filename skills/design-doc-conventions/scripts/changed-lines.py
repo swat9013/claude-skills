@@ -5,7 +5,7 @@
 # ///
 """書き始める前の版と今の版を比べ、file ごとに変えた行 (書いた行と直した行) の範囲を返す。
 
-設計 doc の検証で、書いた経緯を知らない読み手に返させる範囲 (同じ skill の references/verification.md 段 4 の
+設計 doc の検証で、書いた経緯を知らない読み手に返させる範囲 (同じ skill の references/reader-check.md の
 changed) を、同じ 2 つの版から実行のたびに同じ範囲に決めるための script。版は git で比べる。
 
 2 つの subcommand を持つ:

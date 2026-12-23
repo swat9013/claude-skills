@@ -152,7 +152,7 @@ ${CLAUDE_SKILL_DIR}/scripts/render-output.py halted --stage <進行役の報告�
 
 落とし候補が 0 件なら 1 体も立てない。どちらの場合も、その巡で走らせた観点の節ごとに `${CLAUDE_SKILL_DIR}/scripts/render-output.py refute-count --candidates <その節の落とし候補の件数> --findings <その節の今巡の指摘の件数>` の行を注記へ置く。
 
-反証者は `refuter` の役に頼む (Agent tool の例は `subagent_type: swat-skills:refuter`)。[references/refute.md](references/refute.md) を Read し、その雛形で候補ごとの入力 file を進行役の報告の `dir` に書く。起動の prompt には、その file の path 1 行だけを書く。adversarial verification の指摘には、進行役の報告の `claim_sources` の file の path をそのまま渡す。本文が届いたかは、手順 2 の「全観点の待ち合わせと停止」と同じに確かめる。
+反証者は `refuter` の役に頼む (Agent tool の例は `subagent_type: swat-skills:refuter`)。reviewer に渡した `model` の値は引き継がない。[references/refute.md](references/refute.md) を Read し、その雛形で候補ごとの入力 file を進行役の報告の `dir` に書く。起動の prompt には、その file の path 1 行だけを書く。adversarial verification の指摘には、進行役の報告の `claim_sources` の file の path をそのまま渡す。本文が届いたかは、手順 2 の「全観点の待ち合わせと停止」と同じに確かめる。
 
 この役を起動できないときは [references/launch-failures.md](references/launch-failures.md) の「反証者の名前が解決しない」に、反証者が `入力を読めず: <path>` と返したときは「反証者が入力を読めない」に、報告を返さずに止まったときは「reviewer・攻撃役・反証者が報告を返さずに止まった」に従う。
 
@@ -161,6 +161,11 @@ ${CLAUDE_SKILL_DIR}/scripts/render-output.py halted --stage <進行役の報告�
 反証者が `refuted: false` の説明で、実行すれば決まるコマンドを挙げた落とし候補と、攻撃役が Evidence に「〜を実行すれば決まる」と書いた指摘は、呼び出し元がその実行を行って判定する。行うのは既存の test / gate / script を作業ツリーを変えずに走らせる範囲だけで、file を書き換える probe や退避を伴う確認は行わない。破れが出なかった指摘は Dismissed へ落とし、`反証:` に実行したコマンドと結果を書く。それ以外 (破れが出た指摘と、この範囲で実行できない指摘) は、まだ区分していなければ手順 3 で区分し、区分済み (落とし候補) なら Act on に載せる。実行で破れが出た指摘は、落とし候補には区分しない。
 
 実行で判定する攻撃役の指摘には、反証者を立てず、`反証対象:` にも数えない。反証 skip の巡でも、この判定は行う。
+
+**設計か要件が変わる Act on の印**: docs 段階を除く初回の巡では、症状の上限まで当てて残った Act on ごとに、直すと次のどちらかが変わるかを決める。変わる行の末尾に `設計・要件の変更: <何がどう変わるか 1 行>` を付ける。重要領域に触れる差分でも同じに決める。既にある設計・要件に合わせる修正には付けない。命名・テスト・文言の修正に付けるのは、次のどちらかが変わるときだけにする。
+
+- 設計: 設計 doc の保証・設計規則・境界、module の分け方、外から見える interface・データの形
+- 要件: 発端の issue の受け入れ条件、約束した振る舞い
 
 ## 5. 観点ごとに併記する
 
@@ -184,7 +189,7 @@ reviewed: <レビューする範囲。呼び出し元が書くときは進行役
 ```markdown
 段階: <docs | 軽量 | 標準> — <判定理由 1 行 (重要領域に触れたら末尾に `(重要領域: <名前>)`) / args 指定 / args 指定 (重要領域: <名前>) / 前巡から引き継ぎ>
 reviewed: <base SHA>..<head SHA>
-再レビュー: <要 — 次巡は再レビューの <N> 巡目: <走らせる観点> | 停止 — reviewer 未起動 | 停止 — その他: 入力を読めず | 不要 — Act on なし | 不要 — docs 段階 | 不要 — 再レビュー済み>
+再レビュー: <要 — 次巡は再レビューの <N> 巡目: <走らせる観点> | 停止 — reviewer 未起動 | 停止 — その他: 入力を読めず | 不要 — Act on なし | 不要 — 設計・要件の変更なし | 不要 — docs 段階 | 不要 — 再レビュー済み>
 
 ## 欠陥探し
 
@@ -195,7 +200,7 @@ reviewed: <base SHA>..<head SHA>
 - <前巡の Finding> — 未解消
 
 ### Act on
-- `<file:line>` — <Finding> / impact scenario: <シナリオ> / Suggestion: <あれば>
+- `<file:line>` — <Finding> / impact scenario: <シナリオ> / Suggestion: <あれば> / 設計・要件の変更: <初回の巡で、手順 4 の印を付ける行だけ。何がどう変わるか>
 - `[前巡持ち越し]` `<file:line>` — <Finding>   <!-- 再レビューの巡 (`mode` が `再レビュー`) だけ -->
 
 ### Consider
@@ -226,12 +231,13 @@ reviewed: <base SHA>..<head SHA>
 ```
 
 - `再レビュー:` は、呼び出し元が Act on を直した後に、この出力を `prev=` に渡して本 skill を呼び直すかを示す。値は次の script の出力の行をそのまま使う
-  - `${CLAUDE_SKILL_DIR}/scripts/render-output.py rereview --mode <mode> --stage <段階名 (docs / 軽量 / 標準)> --act-on <全観点の Act on の件数。前巡の側へ寄せた後の、出力に並べる件数 (`[前巡持ち越し]` を含む)> [--next <進行役の報告の次巡: 行>] [--unreadable <`入力を読めず:` を返した観点 (principle / spec / design / adversarial)>]... [--reviewer-unstarted] [--rereview-round <進行役の報告の `再レビューの巡:` 行の番号>] [--increment <あり | なし>]`
+  - `${CLAUDE_SKILL_DIR}/scripts/render-output.py rereview --mode <mode> --stage <段階名 (docs / 軽量 / 標準)> --act-on <全観点の Act on の件数。前巡の側へ寄せた後の、出力に並べる件数 (`[前巡持ち越し]` を含む)> [--design-changes <`設計・要件の変更:` を付けた Act on の件数>] [--next <進行役の報告の次巡: 行>] [--unreadable <`入力を読めず:` を返した観点 (principle / spec / design / adversarial)>]... [--reviewer-unstarted] [--rereview-round <進行役の報告の `再レビューの巡:` 行の番号>] [--increment <あり | なし>]`
   - 必須の独立レビューを確保できなかった観点があれば、未実施の理由と残作業を注記し、レビュー済み扱いと ready 化を保留する。再レビューの判定は別に行う。原則・Spec・設計の `reviewer 未起動:` の注記がある場合だけ `--reviewer-unstarted` を渡す
-  - 再レビューの巡は `--rereview-round` と `--increment` も渡す。`--increment` は、`増分なし:` の巡が `なし`、それ以外が `あり`
+  - `--design-changes` は docs 段階を除く初回の巡にだけ、0 件でも渡す
+  - `--rereview-round` と `--increment` は再レビューの巡にだけ渡す。`--increment` は、`増分なし:` の巡が `なし`、それ以外が `あり`
   - `要` は次の巡が何巡目の再レビューかを載せ、次の巡はそれを `prev=` の出力から読む
   - 再レビューの巡は、Act on が 0 件か、増分が無いか、再レビューの巡が上限 (script が持つ) に達していれば `不要 — 再レビュー済み` を返す
-  - `不要 — 再レビュー済み` の巡の後に Act on を直したら、その修正はレビューを通っていないことを、呼び出し元が人の読める形で残す
+  - `不要 — 再レビュー済み` か `不要 — 設計・要件の変更なし` の巡の後に、Act on の修正か、人に判断を求めた指摘の推奨案を commit したら、後のレビューに通したかを見る。通さなかった commit は、呼び出し元が記録する。最後の巡の出力の末尾に「レビュー後に修正 (未レビュー)」の行と commit の一覧を置く
   - 上限に達した巡で出た、手順 3 の 3 基準を満たし規範から直し方が決まる指摘は、Consider に集約せず Act on に置く。ただし手順 3 で人の権限か手作業が要るとした指摘 (`[承認済みの文面]` の規約違反を含む) は Consider のまま
 - `停止` で始まる `再レビュー:` 行の理由は `未 commit` / `reviewer 未起動` / `その他: <自由文>` の 3 つに閉じる。呼び出し元はこの理由で、commit して呼び直すか、user へ報告して止まるかを分ける
 - `[前巡持ち越し]` は手順 3 で `未解消` と判定した前巡 Act on。前巡の Consider / Noted / Dismissed は今巡の同じ見出しへ引き継ぐ

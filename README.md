@@ -55,6 +55,7 @@ Claude Code 自身の設定 (CLAUDE.md / permission / skill / MCP) を実際の�
 | `agent-routing` | 自動 | 工程ごとの委譲の要否・担当・提供元・model・effort・起動方法を決める共通手順。 |
 | `claude-config-reference` | 自動 | Claude Code の Computational harness (settings / permission / hook script) の仕様・レビュー観点と、仕様を一次情報で確かめるときの情報源の順を持つ参照知識。 |
 | `dev-env-best-practices` | 自動 | 開発環境構築時に言語/FW 別のベストプラクティス reference と構築観点を引き出す。 |
+| `design-doc-conventions` | 自動 | 設計ドキュメント (設計 doc) の種類によらない様式 (判断基準・設計規則の表・番号・見直し条件・用語集・根拠と記録の置き場)、書いた経緯を知らない読み手に読ませる検証の手順、図の描画と検査の script を持つ。 |
 | `issue-tracker-operations` | 自動 | issue tracker への操作 (本文の書き換え・状態の label の付け替え・close / reopen・親子の関係の記録・依存先の記録) の手順と、issue 置き場・CL 置き場の解決順と、issue 本文の要素と、tracker ごとの issue の取得結果の鍵の正本と、起票しないとした欠陥 (軽微な不適合) を CL の説明文に残す形と集め方。 |
 | `logbook` | 自動 | agent どうしの依頼・知らせ・返答を、届いたかを確かめられる行として受け渡す呼び出し口。 |
 | `opinion-material` | 自動 | 別の AI に相談する資料に含める判断材料、確かさの印、外へ出さない情報を決める。 |

@@ -12,16 +12,16 @@ Fable を使えるのは、資料だけを渡して一度の回答で終える�
 
 ## 要求性能と参考対応表
 
-| 段階 | 必要な判断と役 | Claude の参考例 |
-|---|---|---|
-| 定型 | 既知の形式からの抽出・分類、機械で照合できる転記 | Haiku |
-| 照合 | 複数の資料から根拠を選ぶ調査 (web-research)、反証 (refuter)、監査 (transcript-auditor)、レビュー入力の準備 | Sonnet / medium |
-| 実行 | 確定した条件に沿う実装・テスト・修正 (implementer)、goal の対話・振り返り、複数工程にまたがる CL の進行 (cl-author・cl-babysitter) | 実装は Sonnet / high、進行・対話・振り返りは Opus / medium |
-| 判断 | 変更の計画、欠陥探し、設計・規範の判定 (reviewer・adversarial-verifier・harness-component-reviewer・harness-structure-reviewer)、曖昧な前提を疑う設計相談 | Opus / high、単発の設計相談に限り Fable も可 |
+| 段階 | 必要な判断と役 | Claude の参考例 | GPT の参考例 |
+|---|---|---|---|
+| 定型 | 既知の形式からの抽出・分類、機械で照合できる転記 | Haiku | GPT-6.2 Sol |
+| 照合 | 複数の資料から根拠を選ぶ調査 (web-research)、反証 (refuter)、監査 (transcript-auditor)、レビュー入力の準備 | Sonnet / medium | GPT-6.2 Sol / medium |
+| 実行 | 確定した条件に沿う実装・テスト・修正 (implementer)、goal の対話・振り返り、複数工程にまたがる CL の進行 (cl-author・cl-babysitter) | 実装は Sonnet / high、進行・対話・振り返りは Opus / medium | 実装は GPT-6.3 Astra / high、進行・対話・振り返りは参考例なし |
+| 判断 | 変更の計画、欠陥探し、設計・規範の判定 (reviewer・adversarial-verifier・harness-component-reviewer・harness-structure-reviewer)、曖昧な前提を疑う設計相談 | Opus / high、単発の設計相談に限り Fable も可 | GPT-6.3 Astra / high |
 
 役名のない工程も判断の内容で当てはめる。複数の判断を含めば最も高い要求を使う。表は要求性能の目安として使う。起動指定や提供元間の等価性の根拠には使わない。実際の組み合わせが要求を満たすかを起動前に確かめる。auto という指定だけでは判定できない。agent-delegate を使う場合は利用枠の確認・起動・交代に使える。特定の CLI は要らない。
 
-設計相談では Astra も「判断」の参考例に含む。
+表に effort がある工程は、その値を目安にする。無い工程は medium を既定にする。high は、検証か手戻りの費用が高い工程で選ぶ。xhigh・max は、評価で差が見えた工程だけで選ぶ。選ぶモデルに、並列や無人の長い実行などで使う effort の固有の条件があるときは、工程の目安よりその条件を優先する。
 
 ## 担当が替わっても守る条件
 

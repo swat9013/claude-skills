@@ -11,11 +11,12 @@
 - `build <行の組の file> [--deps <read-issues.py deps の出力の file>]`: CL 計画を導いて stdout へ出す。行の組の file は
   `{"repo": <issue 置き場>, "default_branch": <名前>, "rows": [{"name", "branch", "issues": [<N か参照>], "deps": [<行の名前>],
   "base": <依存先が複数あるときに target にする行の名前>, "files": [<触る見込みの file>]}]}` (issues・deps・base・files は省ける。
-  ほかの鍵 (担当範囲・後続の前提など) は出力の行へそのまま通す)。1 issue を複数の行に割るときは、割った全部の行の issues に書く。
+  ほかの鍵 (担当範囲・後続の前提など) は出力の行へそのまま通す)。issue でない元の依頼 (最終報告か人の依頼) も持つ行には
+  `"own_request": true` を書く (issue の無い行では省ける)。1 issue を複数の行に割るときは、割った全部の行の issues に書く。
   導くもの:
   - 行の依存先: 行の `deps` と、まとめた issue それぞれの明示の依存先が載る行を合わせる (同じ行の issue 同士は除く)
   - 対象の外の依存先: closed は依存にしない / 読めないものはその issue と、その issue に依存する issue を外し、issue が
-    全部外れた行と、その行を依存先にする行と、外した行にだけ載っていた issue を、変化が無くなるまで外す / open は依存に
+    全部外れた行 (`own_request` の行は残す) と、その行を依存先にする行と、外した行にだけ載っていた issue を、変化が無くなるまで外す / open は依存に
     せず `unresolved` に載せる (既定ブランチから積む)
   - 行どうしの依存の循環: あれば `cycles` に、組と、1 issue = 1 CL に戻す行 (issue を 2 件以上まとめた行) を出す
   - 名前の検査: `cl-` で始まり、ASCII の英数字とハイフンだけで、64 字以内
@@ -23,6 +24,8 @@
     branch、複数なら `base` の行の branch で、残りの依存先の branch を `merge_in` に出す
   - issue 参照: 1 行だけに載る issue は `Closes <issue 置き場>#<N>`、複数の行に割った issue は全行に `Refs <issue 置き場>#<N>`
     (割った行の数は、行を外す前の入力で数える)
+  - 元の依頼の印: issue の無い行に `own_request: true` を付ける。後から issue を足しても残し、launch-input.py が元の依頼の
+    原文も求める目印にする。印の無い計画の記録は、issue の無い行だけが元の依頼を持つと読む
   - 名前 (大文字小文字を区別しない) か branch が重なる行があれば、ほかを導かずに `errors` に出す
 - `retarget <計画の file> --remove <行の名前>... [--done <行の名前>...]`: 外す行の branch を target にしている残る行の
   新しい target を出す。依存先 (計画の file の `deps` は呼び出し元が直した後の値) のうち外す行でも `--done` (CL が merged か
@@ -33,7 +36,7 @@
 
 計画の file は build の出力 (呼び出し元が target を付け替えたら `target` を直したもの)。
 exit code: 0 = 導けた・違反なし / 1 = 計画の誤り (`errors` か `cycles` か `choose` か `violations` を出す) / 2 = 入力の誤り
-(file が読めない・鍵を欠く・状態の分からない依存先がある・--deps が無いか足りない・issue の参照の形が違う)。
+(file が読めない・鍵を欠く・状態の分からない依存先がある・--deps が無いか足りない・issue の参照の形が違う・`own_request` が真偽値でない)。
 
 invariant:
 
@@ -47,6 +50,7 @@ invariant:
 8. 名前か branch が重なる行があれば exit 1
 9. issue のある行の組で --deps が無いか、deps の出力に無い issue があれば exit 2 (依存先なしの計画を黙って出さない)
 10. issue 参照は `N`・`#N` を含めて `<issue 置き場>#<N>` にそろえ、置き場の無い `Closes #N` を出さない
+11. `own_request` が真偽値でない行があれば exit 2
 """
 
 from __future__ import annotations
@@ -142,7 +146,7 @@ def _exclude(rows: list[dict], issue_deps: dict, states: dict, in_plan: set[str]
             if r["name"] in removed:
                 continue
             gone_rows = [d for d in r["deps"] if d in removed]
-            if r["issues"] and all(i in excluded for i in r["issues"]):
+            if r["issues"] and not r.get("own_request") and all(i in excluded for i in r["issues"]):
                 removed[r["name"]] = "issue が全部外れた"
                 changed = True
             elif gone_rows:
@@ -219,6 +223,12 @@ def build(spec: dict, dep_info: dict) -> tuple[dict, int]:
         }
         for r in spec["rows"]
     ]
+    for r in rows:
+        if not isinstance(r.get("own_request", False), bool):
+            raise InputError(f"{r['name']}: own_request が真偽値でない")
+        if not r["issues"]:
+            r["own_request"] = True
+
     def dup_key(k: str, v):  # 名前は大文字小文字を畳んで比べる (一時 file の名前の頭に付くので、大文字小文字を区別しない file system で重なる)
         return v.casefold() if k == "name" and isinstance(v, str) else v
 

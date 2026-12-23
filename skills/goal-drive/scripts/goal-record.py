@@ -90,6 +90,12 @@ goal を進めるセッション (`driver`):
   (dashboard の対応待ちに戻る)。元の行が依頼の今の行に応えた dashboard の人の応えでなければ exit 1。同じ元の問い直しの行が既にあれば、
   同じ返事なら書かずにその行の番号を出し (goal が終わった後でも)、違う返事なら exit 1。新しい行を書くときに goal が受け入れ済みか
   取り下げなら exit 1
+- `driver human-report <db> <dashboard|driver>:<行の番号>`: issue を指す人に宛てた依頼への人の応えを、その issue の再判定へ渡す作業結果の報告として
+  受領する。応えた依頼の版 (今の行) と応える行の参照を未処理の報告として保存し、保存できた後に同じ操作で応える行に acknowledgement を書く。
+  保存できなければ acknowledgement を書かない。途中で止まっても、同じ引数で呼び直せば残りだけを書く (報告は重ならない)。stdout に
+  `driver show` の `human_reports` と同じ形の 1 件を出す。依頼の今の行に応えた人の応えでないか、依頼が issue を指さなければ exit 1
+- `driver human-report-handled <db> <dashboard|driver>:<行の番号> --file <file>`: 受領した報告を処理済みにする。file は処理済みと確かめた証拠の文
+  (空は exit 1)。裁定と反映が tracker に揃ったかは、script は確かめず呼ぶ側が保証する。処理済みなら書かずに成功にする。受領していない応えは exit 1
 - `driver evidence <db> --file <JSON>`: 受け入れ条件の証拠 (`condition`・`target`・`checked_at`・`fact`・`judgment`) を書く。`judgment` は
   `満たした`・`まだ満たしていない`・`満たす道が無い` のどれか。`condition` は最新の goal 契約の `acceptance` の要素と逐語で一致する文、
   `checked_at` は時差を持つ ISO 8601 の時刻にする。どれかに反するか、goal 契約が無ければ書かずに exit 1
@@ -175,7 +181,10 @@ goal を進めるセッション (`driver`):
   持つ当てはめは応えた問いの行の番号を `on` に持つ)・問いの行より後の人の答えの行と問い直しの行を書かれた順に並べた `thread` (行ごとに
   `kind` (`human` か `reply`)・`from`・`ref`・`at`・`text`)・答えの無い問いか `open`) だけを出す。人に宛てた依頼 (`human_requests`) は
   依頼ごとに 1 件で、今の行 `ref`・最初の行 `first`・今の行に応える行 `response`・同じ形の `thread`・今の行が応える行の無い問い直しの行か
-  `replied` を持つ。
+  `replied` を持つ。受領した作業結果の報告 (`human_reports`) は、裁定と照合する報告の参照 `source` (`<goal の識別子>/<応える行>`)・`issue`・
+  応えた依頼の版 `request` とその文 `request_text`・応える行 `reply` とその文 `text`・未処理か `pending`・`acknowledged` を持つ。
+  対話用のセッションへの依頼 (`requests`) は、受けた対話の参照先 `dialog_session` (`source`・`session_id`・書いた時刻 `at`。
+  参照先の行が無ければ null) を持つ。
   無い問いは exit 1
 - `driver close <db>`: goal の logbook を閉じる行を書き、行の参照を出す (既に閉じていれば閉じた行の参照)。閉じた後は、どの書き手も
   記録に書けない (受け入れ済みか取り下げの後に、goal を進める手順の最後の event と依頼を書き終えてから呼ぶ)
@@ -185,7 +194,9 @@ goal を進めるセッション (`driver`):
 対話用のセッション (`dialog`):
 
 - `dialog read <db> <依頼の行の番号>`: 依頼の宛先と依頼文を出す
-- `dialog ack <db> <依頼の行の番号>`: 依頼を読んだ acknowledgement を書く。既に付いていれば書かずに exit 1 (理由に「既にある」。読み終えた依頼を 2 度扱わない)
+- `dialog ack <db> <依頼の行の番号> --source <記録元>`: 依頼を読んだ acknowledgement を書く。既に付いていれば書かずに exit 1 (理由に「既にある」。読み終えた依頼を 2 度扱わない)。
+  続けて、この対話の transcript の参照先 (記録元の種類と session の id) を対話用のセッションの記録の行に残す。`--source` は transcript-query の
+  入力元の名前 (`claude` / `codex` / `agy`) で、id はその実行環境の環境変数から読む。参照先を取れないか書けないときも exit 0 で、理由を stderr に出す
 - `dialog notice <db> --request <依頼の行の番号> [--question Q<n>] --file <知らせの file>`: 知らせを書く。人の答えを運ぶ知らせは
   `--question` に問いの番号を付け、file に人の言葉を逐語で書く。この知らせは問いの今の行に応える行になり、受けた依頼は閉じない。
   `--question` の無い知らせは、受けた依頼に応える行になり、依頼を閉じる (依頼が挙げた問いをすべて決めた後に書く)
@@ -244,6 +255,10 @@ invariant:
 16. goal が引く issue の足し引きは、空白だけでない理由を持つものだけを書く
 17. 書き直しで重ねてはならない行 (meta と初めの状態・問い・一括の答え・答えの当てはめ・問い直し) は冪等の鍵を渡して書き、同じ鍵の
     書き直しは新しい行を書かずに同じ行の番号を返す
+18. 作業結果の報告は、issue を指す人に宛てた依頼の今の行に応えた人の応えだけを、応えた依頼の版と一緒に 1 回だけ保存する。
+    acknowledgement は保存の後に書き、処理済みは保存した報告にだけ、確かめた証拠の文を添えて書く
+19. 対話の参照先は、対話用のセッションが依頼に acknowledgement を新しく付けたときにだけ、依頼 1 つに 1 行まで `dialog` の記録の行に書く。
+    goal を進めるセッションの `session_ids` には混ぜない。参照先を残せなくても、付けた acknowledgement は成功のまま返す
 """
 
 from __future__ import annotations
@@ -252,6 +267,7 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -547,9 +563,9 @@ def create(db: Path, issue_repo: str, cl_repo: str, tracker: str) -> None:
     _record(conn, "state", {"state": "合意前"}, key="create")
 
 
-def _record(conn: Record, kind: str, body: dict, key: str | None = None) -> int:
-    """goal の状態の行を、driver の記録の行 (header に kind と欄、本文は kind の名前) として書く。"""
-    args = _key(["record", conn.db, "--from", "driver"], key)
+def _record(conn: Record, kind: str, body: dict, key: str | None = None, *, writer: str = "driver") -> int:
+    """writer の記録の行 (header に kind と欄、本文は kind の名前) を書く。goal の状態の行は driver が書く。"""
+    args = _key(["record", conn.db, "--from", writer], key)
     return _pair(conn.write(*args, files={"--file": kind}, header={"kind": kind, **body})["ref"])[1]
 
 
@@ -1681,6 +1697,56 @@ def human_request_reply(conn: Record, source: tuple[str, int], text: str) -> int
     return _worklist(conn, "reask", ref, "--from", "driver", key=f"reask:{ref}", files={"--file": text}, header=extra)
 
 
+HUMAN_REPORT = "human_report"
+HUMAN_REPORT_HANDLED = "human_report_handled"
+
+
+def human_reports(conn: Record) -> list[dict]:
+    """受領した人の作業結果の報告を受領した順に。文と依頼の版の文は logbook の行から引く。
+
+    `source` は再判定の裁定に残して照合する報告の参照で、goal の識別子と応える行の ref の組。"""
+    messages = {_ref(m): m for m in _messages(conn)}
+    handled = {r["reply"] for r in rows(conn, HUMAN_REPORT_HANDLED)}
+    acks = _acknowledged(conn, "driver")
+    return [{"source": f"{conn.db.stem}/{r['reply']}", "issue": r["issue"],
+             "request": r["request"], "request_text": messages[r["request"]]["body"],
+             "reply": r["reply"], "text": messages[r["reply"]]["body"], "at": r["at"],
+             "pending": r["reply"] not in handled, "acknowledged": _pair(r["reply"]) in acks}
+            for r in rows(conn, HUMAN_REPORT)]
+
+
+def _human_report(conn: Record, ref: str) -> dict | None:
+    return next((r for r in human_reports(conn) if r["reply"] == ref), None)
+
+
+def receive_human_report(conn: Record, reply: tuple[str, int]) -> dict:
+    """人の応えの行 reply を、issue の再判定へ渡す報告として未処理で保存し、保存した後に acknowledgement を書く。
+
+    呼び直すと、保存済みなら保存せず、欠けた acknowledgement だけを書く。"""
+    ref = _ref_of(reply)
+    if _human_report(conn, ref) is None:
+        request = next((r for r in human_requests(conn) if r["kind"] == "request" and r["issue"] is not None
+                        and r["response"] is not None and r["response"]["ref"] == ref), None)
+        if request is None:
+            raise RecordError(f"{ref} は、issue を指す人に宛てた依頼の今の行に応えた人の応えでない")
+        _record(conn, HUMAN_REPORT, {"issue": request["issue"], "request": request["ref"], "reply": ref}, key=f"{HUMAN_REPORT}:{ref}")
+    if reply not in _acknowledged(conn, "driver"):
+        _ack(conn, "driver", [reply])
+    return _human_report(conn, ref)
+
+
+def handle_human_report(conn: Record, reply: tuple[str, int], evidence: str) -> None:
+    """受領した報告を、確かめた証拠の文を添えて処理済みにする。処理済みなら書かない。"""
+    if not evidence.strip():
+        raise RecordError("処理済みと確かめた証拠が空")
+    ref = _ref_of(reply)
+    report = _human_report(conn, ref)
+    if report is None:
+        raise RecordError(f"{ref} は受領した報告でない。先に driver human-report で保存する")
+    if report["pending"]:
+        _record(conn, HUMAN_REPORT_HANDLED, {"reply": ref, "text": evidence}, key=f"{HUMAN_REPORT_HANDLED}:{ref}")
+
+
 HUMAN_REQUEST_REF_RE = re.compile(r"(driver|dialog):([0-9]+)")
 
 
@@ -1888,10 +1954,37 @@ def readable_request(conn: Record, rid: int) -> dict:
     return r
 
 
-def dialog_ack(conn: Record, rid: int) -> None:
+# 記録元 (transcript-query の入力元の名前) → その実行環境が今の session の id を入れる環境変数
+DIALOG_SESSION_ENV = {"claude": "CLAUDE_CODE_SESSION_ID", "codex": "CODEX_THREAD_ID", "agy": "ANTIGRAVITY_CONVERSATION_ID"}
+DIALOG_SESSION = "dialog_session"
+
+
+def dialog_ack(conn: Record, rid: int, source: str) -> None:
+    """依頼 rid に acknowledgement を付け、新しく付いたときだけ対話の参照先を残す。
+
+    参照先を残せない失敗は stderr に出して成功のまま返す (依頼に acknowledgement を 2 度付けられないので、失敗にすると対話が始まらない)。"""
     readable_request(conn, rid)
     if _ack(conn, "dialog", [("driver", rid)]):
         raise RecordError(f"依頼 driver:{rid} の acknowledgement が既にある (読み終えた依頼)")
+    try:
+        _record_dialog_session(conn, rid, source)
+    except (RecordError, OSError) as e:
+        print(f"warning: 依頼 driver:{rid} は受け取ったが、対話の参照先を残せなかった ({e})。対話はそのまま始める", file=sys.stderr)
+
+
+def _record_dialog_session(conn: Record, rid: int, source: str) -> None:
+    if source not in DIALOG_SESSION_ENV:
+        raise RecordError(f"記録元 {source!r} の session の id の取り方が無い")
+    session = os.environ.get(DIALOG_SESSION_ENV[source], "")
+    if not SESSION_ID_RE.fullmatch(session):
+        raise RecordError(f"環境変数 {DIALOG_SESSION_ENV[source]} を session の id として読めない: {session!r}")
+    _record(conn, DIALOG_SESSION, {"request": rid, "source": source, "session_id": session}, writer="dialog")
+
+
+def _dialog_sessions(conn: Record) -> dict[int, dict]:
+    """依頼の行の番号 → 受けた対話の参照先。"""
+    return {r["header"]["request"]: {"source": r["header"]["source"], "session_id": r["header"]["session_id"], "at": r["at"]}
+            for r in conn.rows if r["writer"] == "dialog" and r["kind"] == "record" and r["header"].get("kind") == DIALOG_SESSION}
 
 
 def notice(conn: Record, rid: int, qid: str | None, text: str) -> int:
@@ -2115,6 +2208,7 @@ def summarize(conn: Record) -> dict:
     meta = rows(conn, "meta")[0]
     driver_acks = _acknowledged(conn, "driver")
     dialog_acks = _acknowledged(conn, "dialog")
+    dialog_sessions = _dialog_sessions(conn)
     answered = _replied(conn)
     read = rows(conn)
     issues = _latest_issue_changes(read)
@@ -2137,10 +2231,12 @@ def summarize(conn: Record) -> dict:
         "pending_send_back": _pending_send_back(read),
         "questions": questions,
         "requests": [
-            {**_row(m), "acknowledged": ("driver", m["id"]) in dialog_acks, "replied": ("driver", m["id"]) in answered}
+            {**_row(m), "acknowledged": ("driver", m["id"]) in dialog_acks, "replied": ("driver", m["id"]) in answered,
+             "dialog_session": dialog_sessions.get(m["id"])}
             for m in _messages(conn, writer="driver", recipient="dialog") if m["kind"] == "request"
         ],
         "human_requests": human_requests(conn),
+        "human_reports": human_reports(conn),
         "notices": [
             {**_row(m, row_qid), "acknowledged": (m["writer"], m["id"]) in driver_acks}
             for m in _messages(conn, recipient="driver")
@@ -2323,6 +2419,13 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     s.add_argument("db", type=Path)
     s.add_argument("source", type=_row_ref("dashboard"))
     s.add_argument("--reply-file", required=True)
+    s = d.add_parser("human-report")
+    s.add_argument("db", type=Path)
+    s.add_argument("reply", type=_row_ref("dashboard|driver"))
+    s = d.add_parser("human-report-handled")
+    s.add_argument("db", type=Path)
+    s.add_argument("reply", type=_row_ref("dashboard|driver"))
+    s.add_argument("--file", required=True)
     s = d.add_parser("event")
     s.add_argument("db", type=Path)
     text = s.add_mutually_exclusive_group(required=True)
@@ -2408,6 +2511,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         s = g.add_parser(name)
         s.add_argument("db", type=Path)
         s.add_argument("request", type=int)
+        if name == "ack":
+            s.add_argument("--source", required=True)
     s = g.add_parser("human-notice")
     s.add_argument("db", type=Path)
     s.add_argument("--request", type=int, required=True)
@@ -2443,7 +2548,7 @@ def run(a: argparse.Namespace) -> int:
             r = readable_request(conn, a.request)
             _print_json({"to": r.get("to"), "text": r["text"]})
         elif a.cmd == "ack":
-            dialog_ack(conn, a.request)
+            dialog_ack(conn, a.request, a.source)
         elif a.cmd == "human-notice":
             print(dialog_human_notice(conn, a.request, _read_text(a.file)))
         else:
@@ -2473,6 +2578,10 @@ def run(a: argparse.Namespace) -> int:
         print(driver_human_request(conn, _read_text(a.file), a.issue))
     elif a.cmd == "human-request-reply":
         print(human_request_reply(conn, a.source, _read_text(a.reply_file)))
+    elif a.cmd == "human-report":
+        _print_json(receive_human_report(conn, a.reply))
+    elif a.cmd == "human-report-handled":
+        handle_human_report(conn, a.reply, _read_text(a.file))
     elif a.cmd == "evidence":
         add_evidence(conn, _read_json(a.file))
     elif a.cmd == "event":

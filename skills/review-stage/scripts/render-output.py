@@ -21,7 +21,9 @@ invariant:
 2. `再レビュー:` 行の `停止` の理由は `未 commit` / `reviewer 未起動` / `その他: <自由文>` の 3 つに閉じる
    (呼び出し元はこの理由で、commit して呼び直すか止まるかを分ける)
 3. 入力の形が違えば exit 非 0 で、stderr の 1 行目に要約を出す
-4. 再レビューの巡は、Act on が 0 件か、増分が無いか、再レビューの巡の番号が上限 (REREVIEW_CAP) に達していれば
+4. docs 以外の段階の初回の巡は、Act on があり、直すと設計か要件が変わるもの (--design-changes) が 0 件なら
+   `不要 — 設計・要件の変更なし` を、1 件以上なら `要` を返す
+5. 再レビューの巡は、Act on が 0 件か、増分が無いか、再レビューの巡の番号が上限 (REREVIEW_CAP) に達していれば
    `不要 — 再レビュー済み` を返し、それ以外は次の巡の番号を載せた `要` を返す
 """
 
@@ -38,6 +40,7 @@ STOP_UNCOMMITTED = "未 commit"
 STOP_REVIEWER_UNSTARTED = "reviewer 未起動"
 STOP_OTHER = "その他"
 NOT_REQUIRED_NO_ACT_ON = "不要 — Act on なし"
+NOT_REQUIRED_NO_DESIGN_CHANGE = "不要 — 設計・要件の変更なし"
 NOT_REQUIRED_DOCS = "不要 — docs 段階"
 NOT_REQUIRED_REREVIEWED = "不要 — 再レビュー済み"
 STAGES = ("docs", "軽量", "標準")
@@ -112,8 +115,13 @@ def next_rereview_round(value: str) -> int | None:
 
 def rereview(
     mode: str, stage: str, act_on: int, next_round: str | None, unreadable: list[str], reviewer_unstarted: bool,
-    rereview_round: int | None, increment: str | None,
+    rereview_round: int | None, increment: str | None, design_changes: int | None,
 ) -> str:
+    if design_changes is not None:
+        if mode == "再レビュー":
+            raise ValueError("--design-changes は初回の巡にだけ渡す")
+        if not 0 <= design_changes <= act_on:
+            raise ValueError(f"設計か要件が変わる Act on {design_changes} 件が Act on {act_on} 件の範囲に無い")
     if mode == "再レビュー":
         if rereview_round is None or rereview_round < 1:
             raise ValueError("再レビューの巡には 1 以上の再レビューの巡の番号 (--rereview-round) が要る")
@@ -138,6 +146,10 @@ def rereview(
             value = _required(next_round, rereview_round + 1)
     elif act_on == 0:
         value = NOT_REQUIRED_NO_ACT_ON  # 直す修正が無いので増分が生まれない
+    elif design_changes is None:
+        raise ValueError("Act on がある初回の巡には、直すと設計か要件が変わる Act on の件数 (--design-changes) が要る")
+    elif design_changes == 0:
+        value = NOT_REQUIRED_NO_DESIGN_CHANGE
     else:
         value = _required(next_round, 1)
     return f"{REREVIEW_LINE}{value}\n"
@@ -183,6 +195,7 @@ def main(argv: list[str]) -> int:
     r.add_argument("--mode", required=True, choices=("初回", "再レビュー"))
     r.add_argument("--stage", required=True, choices=STAGES)
     r.add_argument("--act-on", required=True, type=int, help="全観点の Act on の件数")
+    r.add_argument("--design-changes", type=int, help="初回の巡だけ: Act on のうち、直すと設計か要件が変わるものの件数")
     r.add_argument("--next", dest="next_round", help="進行役の報告の次巡: 行")
     r.add_argument("--unreadable", action="append", default=[], choices=(*REVIEWER_PERSPECTIVES, "adversarial"),
                    help="入力を読めず: を返した観点")
@@ -214,7 +227,7 @@ def main(argv: list[str]) -> int:
         elif args.command == "rereview":
             out = rereview(
                 args.mode, args.stage, args.act_on, args.next_round, args.unreadable, args.reviewer_unstarted,
-                args.rereview_round, args.increment,
+                args.rereview_round, args.increment, args.design_changes,
             )
         else:
             out = refute_count(args.candidates, args.findings)

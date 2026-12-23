@@ -2,6 +2,8 @@
 
 設計 doc は書いた時点では仮説にすぎない。実装前に段 1〜4 で検証する。段 1・段 2 は必須、段 3 は `navigation.puml` を持つ設計で必須。段 4 は、書いた経緯を知らない読み手が設計 doc から主題と規則を引けるかを確かめる段で、必須。
 
+この file に出る `${CLAUDE_SKILL_DIR}` は、この skill の SKILL.md があるディレクトリの絶対 path と読み替える。
+
 ## 段 1: 操作シナリオ (必須)
 
 具体的な操作の並びを **2〜3 本**手書きし、成果物一式が矛盾なく表現できることを確かめる。README.md の「操作シナリオ」節に置く。
@@ -42,10 +44,10 @@ uv run ${CLAUDE_SKILL_DIR}/scripts/check-ui-design.py <置き場>/
 
 ## 段 3: 画面遷移の網羅検査 (`navigation.puml` を持つ設計で必須)
 
-未定義の 画面×操作 は、図の見た目からは「描き忘れ」と「設計判断としての未定義」が区別できない。`sud-design` と同じ script を共有して検査する:
+未定義の 画面×操作 は、図の見た目からは「描き忘れ」と「設計判断としての未定義」が区別できない。`design-doc-conventions` の script で検査する:
 
 ```bash
-uv run ${CLAUDE_SKILL_DIR}/../sud-design/scripts/check-statechart.py <置き場>/navigation.puml
+uv run ${CLAUDE_SKILL_DIR}/../design-doc-conventions/scripts/check-statechart.py <置き場>/navigation.puml
 ```
 
 検査する項目・記法・exit code の正本は script の `--help`。
@@ -54,13 +56,10 @@ uv run ${CLAUDE_SKILL_DIR}/../sud-design/scripts/check-statechart.py <置き場>
 - exit 1 の出力は違反か検査不能を名指しする。**未定義の組合せ (`[statechart uncovered]`) は、定義漏れなら遷移を足し、意図した未定義なら `' uncovered: <画面> x <操作> — <理由>` を navigation.puml に足す**。理由を書けない組合せは定義漏れの側。**自分以外へ出ていく遷移 (ラベル無しの自動遷移を含む) が無い画面 (`[statechart dead end]`) は、どの画面からも届くべきフローの終わり (完了画面など) なら `<画面> --> [*]` で final state と宣言し、それ以外は遷移を足す (トップへ戻る等)**。final state を 1 つでも置くと全画面にそこへ届くことが要求されるので、全画面が向かう終わりが無い画面遷移では行き止まりにも遷移を足す側で直す。**final state へ届かない画面 (`[statechart no termination]`) は、届く遷移を足す**。**同じ画面・同じ操作 (操作無しの自動遷移を含む) で遷移先が分かれる遷移 (`[statechart nondeterministic]`) は、guard で排他に分けるか、遷移を 1 本にする**。検査不能 (`[statechart empty]` など) なら、図を `--help` の対応記法の範囲で書き直す
 - 宣言が残骸化した場合 (遷移を後から足した・画面を改名した) も同じ script が落とすので、遷移を変えたら再実行する。残骸の宣言は消すか、改名後の名前に直す
 
-script は `sud-design` の持ち物。**複製しない** — 複製すると記法の仕様が 2 箇所へ分岐する。
-
 ## 段 4: 書いた経緯を知らない読み手に読ませる (必須)
 
-UI 設計 doc を書き終えた後と、直し終えた後に、[sud-design の verification.md](../../sud-design/references/verification.md#段-4-書いた経緯を知らない読み手に読ませる-必須) を Read し、その段 4 (書いた経緯を知らない読み手に読ませる) を手順どおりに通す。
+UI 設計 doc を書き終えた後と、直し終えた後に、[reader-check.md](../../design-doc-conventions/references/reader-check.md) を Read し、手順どおりに通す。
 
 - 雛形の target には、`<置き場>/` の .md (同じ置き場に `sud-design` の `domain.puml` があればそれも) を並べる。decision/ の file は雛形どおり並べない。`navigation.puml` も並べない — 画面遷移の形は段 3 が機械で検査し、読み手が引く主題と規則の文章を持たない
-- criteria は段 4 の雛形どおり `sud-design` の `artifacts.md` を指す。読みやすさの基準の正本はそこで、UI 設計 doc に別の基準を立てない
-
-段 4 の手順と基準は `sud-design` の持ち物。段 3 の script と同じく**複製しない** — 複製すると基準が 2 箇所へ分岐する。
+- 雛形の criteria の種類別の様式には、[artifacts.md](artifacts.md) を並べる
+- 同じ置き場に `sud-design` の成果物があるときは、[sud-design の artifacts.md](../../sud-design/references/artifacts.md) も種類別の様式に並べる
