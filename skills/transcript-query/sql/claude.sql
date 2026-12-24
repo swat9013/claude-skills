@@ -109,6 +109,7 @@ SELECT path, lake_file_kind_of(substr(path, getvariable('lake_root_length') + 2)
        doc.promptSource AS prompt_source,
        json_type(doc.origin) = 'OBJECT' AS origin_is_object,
        json_extract_string(doc.origin, '$.kind') AS origin_kind,
+       json_extract_string(doc.origin, '$.name') AS origin_name,
        coalesce(doc.attributionSkill, '') AS attribution_skill,
        doc.toolDenialKind AS denial_kind,
        doc.toolUseResult AS structured_result,
@@ -244,7 +245,7 @@ SELECT path, transcript_kind, line_seq, session_id, ts, ts_epoch, cwd, attributi
 FROM lake_record
 WHERE contains(raw_line, '"usage"') AND record_type = 'assistant' AND json_type(message_doc, '$.usage') = 'OBJECT';
 
--- user と assistant の record。prompt_source と origin_kind の NULL は key が無いことを表す。
+-- user と assistant の record。prompt_source と origin_kind と origin_name の NULL は key が無いことを表す。
 CREATE VIEW lake_port_message AS
 SELECT path, transcript_kind, lake_project_dir(path) AS project_dir, line_seq, record_uuid, session_id, ts, ts_epoch, cwd,
        git_branch, cli_version, record_type AS role,
@@ -255,7 +256,7 @@ SELECT path, transcript_kind, lake_project_dir(path) AS project_dir, line_seq, r
        END AS text_blocks,
        coalesce(json_type(message_content) = 'ARRAY'
                 AND list_contains(block_types, 'tool_result'), false) AS has_tool_result,
-       prompt_source, is_meta, is_sidechain, is_compact_summary, origin_is_object, origin_kind
+       prompt_source, is_meta, is_sidechain, is_compact_summary, origin_is_object, origin_kind, origin_name
 FROM (
     SELECT *,
            list_transform(blocks, lambda item: json_extract_string(item, '$.type')) AS block_types,

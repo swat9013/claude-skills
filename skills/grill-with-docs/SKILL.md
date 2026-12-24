@@ -8,7 +8,7 @@ description: 計画・設計を共有理解に至るまで問い詰め、決ま�
 
 Skill tool で `swat-skills:grilling` と `swat-skills:domain-modeling` を呼び、両方の手順で対話を進める。用語の提案と用語集への採否は、domain-modeling の本文と用語集の書式より「用語の見出し語は term of art から選ぶ」節 (と同節が Read させる `references/term-of-art.md`) を優先する。
 
-設問は会話に示す。複数の設問への一括の答えや複数の選択肢を選んだ答えで、どの判断が決まったか分からないときは、決まらなかった点だけを問い直す。
+設問 (共有理解の確認を含む) は、Skill tool で `swat-skills:worklist` を呼び、その手順で会話と Plannotator Inbox の両方に示し、答えを受ける。Inbox が使えなければ会話だけで進む。複数の設問への一括の答えや複数の選択肢を選んだ答えで、どの判断が決まったか分からないときは、決まらなかった点だけを問い直す。
 
 ## 設計 doc から始める
 

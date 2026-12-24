@@ -7,18 +7,20 @@
 
 入力は manifest の JSON file 1 本 (引数で path を渡す):
 
-    {"logbook": "<返答を行にした logbook の file の path>",
+    {"replies": "<返答の file を置いた dir の path>",
      "issues": [<N>, ...],
      "candidates": [{"id": "<候補の識別子>", "issue": <N>, "axis": "1" | "2" | "3",
+                     "refuter": "<起動したときに控えた反証者 (agent id か担当の識別子)>",
                      "design_division": <bool。軸 ① で設計 doc の区分を付けた候補だけ true>,
                      "ruled": <bool。軸 ③ を裁定した候補だけ true>,
                      "from_norm_disagreement": <bool。規範どうしの食い違いから軸 ③ に回した候補だけ true>,
-                     "reply": "<返答の行の番号 (refuter:<番号>)>" | null}]}
+                     "reply_error": "<返答を得られなかった理由。得られなかった候補だけ>"}],
+     "excluded": ["<返答の file はあるが、振り分けない候補の id>", ...]}
 
 `issues` は入力の issue 番号のうち、停止で返さない issue の全件 (整数) で、必須。候補の無い issue も件数 0 で出力に載る。候補の `issue` は `issues` のどれか。
-返答は logbook の行の本文を逐語で読む (host に入れた `logbook` の CLI の `logbook rows` で読む)。行の header の `candidate` は候補の `id` と一致しなければならない。
-`reply` が null の候補は、反証の結果を得られなかったものとして扱う。理由は任意の `reply_error` (文字列) に書き、
-無ければ「subagent が error を返した」と読む。
+返答は `<replies>/<候補の id>.json` (save-refuter-reply.py が書く) の `reply` を逐語で読む。
+`reply_error` を持つ候補は、反証の結果を得られなかったものとして扱い、返答の file を持たない。反証者を起動していなければ `refuter` を省ける。
+`excluded` は省ける。挙げるのは、別の候補に替えて反証を当て直した元の候補と、停止で返す issue の候補のうち、返答の file があるもの。
 省いた bool は false と読む。
 
 振り分け (disposition) は次の値のどれか:
@@ -32,7 +34,7 @@
 
 規則は上から順に当てる:
 
-1. 返答の形が崩れている (行が無い・header の `candidate` が候補と違う・`refuted` が true / false で無い・具体物の項が無いか空・
+1. `reply_error` がある、または返答の形が崩れている (`refuted` が true / false で無い・具体物の項が無いか空・
    反証の種類を返す候補 (軸 ③ と設計 doc の区分を付けた軸 ①) の `refuted: true` で反証の種類が雛形の値でない) → 未反証
 2. `refuted: false`、または具体物が「なし」(「なし」の直後が句読点・空白・括弧 (閉じ括弧を含む) で続く値を含む) → 残す
 3. 軸 ③:
@@ -53,9 +55,12 @@ invariant:
 1. 返答の形が崩れた候補は落とさず、未反証にする
 2. 具体物が「なし」の `refuted: true` は落とさない
 3. 種類は返答の値だけで決め、説明の文から推さない
-4. manifest が読めない・形が違う (必須の鍵が無い・logbook が読めないか `logbook` の CLI が無い・axis が 1 / 2 / 3 でない・bool の鍵が bool でない・issue 番号が整数でないか `issues` に無い・
-   `reply` が `refuter:<番号>` か null でない・`reply_error` が文字列か null でない) ときと、`logbook version` の contract が 1 でない
-   ときは exit 1 で何も出さない
+4. manifest が読めない・形が違う (必須の鍵が無い・axis が 1 / 2 / 3 でない・bool の鍵が bool でない・issue 番号が整数でないか `issues` に無い・
+   候補の id が文字列でないか重なる・`reply_error` が空でない文字列でない・
+   `reply_error` の無い候補に `refuter` が無い・`refuter` が空でない文字列でないか重なる・`excluded` が候補と重ならない id の配列でない) ときは
+   exit 1 で何も出さない
+5. 返答の file と候補が 1 対 1 に対応しない (返答の dir が無い・`reply_error` の無い候補の file が無い・`excluded` を含めてどの候補にも当たらない file か、`reply_error` のある候補の file がある・
+   file の `candidate` が名前と違う・file の反証者 (`agent_id` か `refuter_id`) が候補の `refuter` と違う・file を読めないか形が違う) ときは exit 1 で何も出さない
 """
 
 from __future__ import annotations
@@ -63,7 +68,6 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import subprocess
 import sys
 from pathlib import Path
 
@@ -88,18 +92,6 @@ NO_EVIDENCE = re.compile(r"なし(?:[。、.,:：\s(（」）)]|$)")
 BOOL_KEYS = ("design_division", "ruled", "from_norm_disagreement")
 
 
-REPLY_WRITER = "refuter"
-# 行の番号の形 (cli.md の (L7)): <書き手>:<書き込み先の中の番号>。番号は 1 から
-REPLY_REF = re.compile(rf"{REPLY_WRITER}:[1-9][0-9]*")
-CONTRACT = 1
-INSTALL = "契約の版 1 の logbook の CLI が要る (https://github.com/swat9013/logbook の release のうち、logbook version の contract が 1 のものを入れる)"
-
-
-def _is_reply_ref(value: object) -> bool:
-    """refuter の返答の行の番号 (`refuter:<番号>`) か。"""
-    return isinstance(value, str) and REPLY_REF.fullmatch(value) is not None
-
-
 class ManifestError(Exception):
     pass
 
@@ -122,16 +114,11 @@ def _needs_kind(c: dict) -> bool:
     return c["axis"] == "3" or (c["axis"] == "1" and c["design_division"])
 
 
-def sort_candidate(c: dict, replies_by_ref: dict[str, dict]) -> tuple[str, str]:
-    """(振り分け, 理由)。`replies_by_ref` は返答の行の番号から行への写像。"""
-    if c["reply"] is None:
-        return UNREFUTED, f"反証の結果が無い ({c.get('reply_error') or 'subagent が error を返した'})"
-    row = replies_by_ref.get(c["reply"])
-    if row is None:
-        return UNREFUTED, f"返答の行 {c['reply']} が logbook に無い"
-    if row["header"].get("candidate") != c["id"]:
-        return UNREFUTED, f"返答の行 {c['reply']} の header の candidate が候補 {c['id']} と違う"
-    reply = parse_reply(row["body"])
+def sort_candidate(c: dict, replies: dict[str, str]) -> tuple[str, str]:
+    """(振り分け, 理由)。`replies` は候補の id から返答の本文への写像。"""
+    if "reply_error" in c:
+        return UNREFUTED, f"反証の結果が無い ({c['reply_error']})"
+    reply = parse_reply(replies[c["id"]])
     refuted = reply.get("refuted", "").lower()
     if refuted not in ("true", "false"):
         return UNREFUTED, "refuted が true / false で返らなかった"
@@ -160,66 +147,82 @@ def sort_candidate(c: dict, replies_by_ref: dict[str, dict]) -> tuple[str, str]:
     return DROP, "具体物で反証された"
 
 
-def load_manifest(path: Path) -> tuple[list, list[dict], dict[str, dict]]:
+def load_manifest(path: Path) -> tuple[list, list[dict], dict[str, str]]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
         raise ManifestError(f"manifest を読めない ({path}: {e})") from e
     if not isinstance(data, dict) or not isinstance(data.get("candidates"), list):
         raise ManifestError("manifest に candidates の配列が無い")
-    if not isinstance(data.get("logbook"), str):
-        raise ManifestError("manifest に logbook の path が無い")
+    if not isinstance(data.get("replies"), str):
+        raise ManifestError("manifest に replies (返答の dir の path) が無い")
     issues = data.get("issues")
     if not isinstance(issues, list) or not all(type(n) is int for n in issues):
         raise ManifestError("manifest の issues が issue 番号 (整数) の配列でない")
     out = []
     for i, c in enumerate(data["candidates"]):
-        if not isinstance(c, dict) or not {"id", "issue", "axis", "reply"} <= c.keys():
-            raise ManifestError(f"candidates[{i}] に id / issue / axis / reply のどれかが無い")
+        if not isinstance(c, dict) or not {"id", "issue", "axis"} <= c.keys():
+            raise ManifestError(f"candidates[{i}] に id / issue / axis のどれかが無い")
+        if not isinstance(c["id"], str):
+            raise ManifestError(f"candidates[{i}] の id {c['id']!r} が文字列でない")
+        if any(c["id"] == other["id"] for other in out):
+            raise ManifestError(f"candidates[{i}] の id {c['id']!r} が重なる")
         if c["axis"] not in ("1", "2", "3"):
             raise ManifestError(f"candidates[{i}] の axis {c['axis']!r} が 1 / 2 / 3 でない")
         for flag in BOOL_KEYS:
             if not isinstance(c.get(flag, False), bool):
                 raise ManifestError(f"candidates[{i}] の {flag} {c[flag]!r} が bool でない")
-        if not (c["reply"] is None or _is_reply_ref(c["reply"])) or not isinstance(c.get("reply_error") or "", str):
-            raise ManifestError(f"candidates[{i}] の reply が {REPLY_WRITER}:<番号> か null でないか、reply_error が文字列でない")
+        if "reply_error" in c and not (isinstance(c["reply_error"], str) and c["reply_error"].strip()):
+            raise ManifestError(f"candidates[{i}] の reply_error が空でない文字列でない")
+        if "refuter" not in c and "reply_error" not in c:
+            raise ManifestError(f"candidates[{i}] に refuter が無い")
+        if "refuter" in c:
+            if not (isinstance(c["refuter"], str) and c["refuter"].strip()):
+                raise ManifestError(f"candidates[{i}] の refuter が空でない文字列でない")
+            if any(c["refuter"] == other.get("refuter") for other in out):
+                raise ManifestError(f"candidates[{i}] の refuter {c['refuter']!r} が重なる")
         if c["issue"] not in issues or type(c["issue"]) is not int:
             raise ManifestError(f"candidates[{i}] の issue {c['issue']!r} が issues に無い")
         out.append(dict.fromkeys(BOOL_KEYS, False) | c)
-    return issues, out, read_rows(Path(data["logbook"]))
+    excluded = data.get("excluded", [])
+    if not isinstance(excluded, list) or not all(isinstance(r, str) for r in excluded) or {c["id"] for c in out} & set(excluded):
+        raise ManifestError("manifest の excluded が、candidates と重ならない id の配列でない")
+    refuter_by_candidate = {c["id"]: c["refuter"] for c in out if "reply_error" not in c}
+    return issues, out, read_replies(Path(data["replies"]), refuter_by_candidate, set(excluded))
 
 
-def require_logbook() -> None:
-    """`logbook version` の contract が CONTRACT かを確かめる。CLI が無いか版が違えば、導入の案内で ManifestError。"""
-    try:
-        out = subprocess.run(["logbook", "version"], capture_output=True, text=True)
-    except FileNotFoundError as e:
-        raise ManifestError(INSTALL) from e
-    try:
-        contract = json.loads(out.stdout).get("contract") if out.returncode == 0 else None
-    except (json.JSONDecodeError, AttributeError):
-        contract = None
-    if contract != CONTRACT:
-        raise ManifestError(f"logbook の CLI の契約の版が {CONTRACT} でない (今の版: {contract})。{INSTALL}")
+def read_replies(replies_dir: Path, refuter_by_candidate: dict[str, str], excluded: set[str]) -> dict[str, str]:
+    """返答の本文を候補の id で引ける形にする。返答の file が候補と 1 対 1 に対応しないか、反証者が違えば ManifestError。"""
+    if not replies_dir.is_dir():
+        raise ManifestError(f"返答の dir が無い ({replies_dir})")
+    saved = {p.stem for p in replies_dir.glob("*.json")}
+    expected = refuter_by_candidate.keys() | excluded
+    if missing := sorted(expected - saved):
+        raise ManifestError(f"返答の無い候補がある ({', '.join(missing)})")
+    if extra := sorted(saved - expected):
+        raise ManifestError(f"返答を待つ候補に当たらない返答がある ({', '.join(extra)})")
+    replies: dict[str, str] = {}
+    for candidate, refuter in refuter_by_candidate.items():
+        path = replies_dir / f"{candidate}.json"
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+            raise ManifestError(f"返答の file を読めない ({path}: {e})") from e
+        if not isinstance(data, dict) or not isinstance(data.get("reply"), str):
+            raise ManifestError(f"返答の file に reply の文字列が無い ({path})")
+        if data.get("candidate") != candidate:
+            raise ManifestError(f"返答の file の candidate {data.get('candidate')!r} が名前と違う ({path})")
+        replied_by = data.get("agent_id") or data.get("refuter_id")
+        if replied_by != refuter:
+            raise ManifestError(f"候補 {candidate} の返答の反証者 {replied_by!r} が、起動した反証者 {refuter!r} と違う ({path})")
+        replies[candidate] = data["reply"]
+    return replies
 
 
-def read_rows(db: Path) -> dict[str, dict]:
-    """logbook の行を行の番号 (`<書き手>:<番号>`) で引ける形にする (`logbook rows`)。"""
-    require_logbook()
-    try:
-        out = subprocess.run(["logbook", "rows", str(db)], capture_output=True, text=True)
-    except FileNotFoundError as e:
-        raise ManifestError(INSTALL) from e
-    if out.returncode != 0:
-        reason = out.stderr.strip().splitlines()[-1] if out.stderr.strip() else f"exit {out.returncode}"
-        raise ManifestError(f"logbook を読めない ({db}: {reason})")
-    return {r["ref"]: r for r in json.loads(out.stdout)["rows"]}
-
-
-def sort_all(issues: list, candidates: list[dict], replies_by_ref: dict[str, dict]) -> dict:
+def sort_all(issues: list, candidates: list[dict], replies: dict[str, str]) -> dict:
     by_issue: dict[object, list[dict]] = {issue: [] for issue in issues}
     for c in candidates:
-        disposition, reason = sort_candidate(c, replies_by_ref)
+        disposition, reason = sort_candidate(c, replies)
         by_issue.setdefault(c["issue"], []).append({"id": c["id"], "disposition": disposition, "reason": reason})
     out = []
     for issue, rows in by_issue.items():
@@ -244,11 +247,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("manifest", type=Path)
     args = p.parse_args(argv)
     try:
-        issues, candidates, replies_by_ref = load_manifest(args.manifest)
+        issues, candidates, replies = load_manifest(args.manifest)
     except ManifestError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
-    print(json.dumps(sort_all(issues, candidates, replies_by_ref), ensure_ascii=False, indent=2))
+    print(json.dumps(sort_all(issues, candidates, replies), ensure_ascii=False, indent=2))
     return 0
 
 

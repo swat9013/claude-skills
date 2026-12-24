@@ -2,11 +2,11 @@
 
 SKILL.md の手順「goal 契約を合意する」で関わる issue を読むときと、手順「issue を進める」の `ready-for-agent` の項で名指しの集合を CL 計画にして提示するまでの手順。語 (`${CLAUDE_SKILL_DIR}`・「親」・「判断待ちに積む」) は SKILL.md の「references の語」に従う。
 
-本書の手順が保存する file (取得結果・行の組・計画の記録・CL の状態) は作業ツリーの外に置く — 中に置くと、未追跡の file として commit に混ざりうる。除外した issue と計画は、次の作業の最初の tool 呼び出しと同じメッセージに書く。
+本書の手順が保存する file (取得結果・行の組・CL の状態) は作業ツリーの外に、計画の記録は付属 file の置き場に置く — 中に置くと、未追跡の file として commit に混ざりうる。除外した issue と計画は、次の作業の最初の tool 呼び出しと同じメッセージに書く。
 
 ## 入力を読む
 
-issue 置き場は、goal の記録の「置き場」の欄の値にする。記録を作る前 (SKILL.md の手順「goal 契約を合意する」) は、`${CLAUDE_SKILL_DIR}/../issue-tracker-operations/references/placement.md` を Read して決める。同書の呼び出し元の指定は、起動時の依頼文 (args) による置き場の repo の名指しを指す。同書が止まるとしたときは、同書が渡すとしたものを挙げて置き場を人に問う — 記録はこの置き場で作るので、この問いは判断待ちに積まず、契約の案と同じくこのセッションで問う。
+issue 置き場は、goal の記録の「issue 置き場」の値にする。記録を作る前 (SKILL.md の手順「goal 契約を合意する」) は、`${CLAUDE_SKILL_DIR}/../issue-tracker-operations/references/placement.md` を Read して決める。同書の呼び出し元の指定は、起動時の依頼文 (args) による置き場の repo の名指しを指す。同書が止まるとしたときは、同書が渡すとしたものを挙げて置き場を人に問う — 記録はこの置き場で作るので、この問いは会話で問う。
 
 issue は [JSON 取得](../../issue-tracker-operations/references/json-fetch.md) の「issue の取得」に従って引く (gh は `--with-blocked-by` を付ける)。取得に成功したら `read <dir>/issue-<N>.json --number <N>` の stdout を別の file に保存する。取得か `read` が失敗した issue は標準エラーと終了コードを控え、今回の区分け用には空の file を渡す。その file を `${CLAUDE_SKILL_DIR}/scripts/read-issues.py classify --repo <issue 置き場> <N>=<file>...` で分ける。`target` 以外 (`closed`・`pr`・`unreadable`) は対象から外し、どれに当たるかを付けて報告へ載せる。
 
@@ -51,7 +51,7 @@ issue 1 件を複数の CL に割るときは、親が CL への分割案を作�
 - `excluded` と `removed_rows`: 報告へ載せる。`excluded` の issue は、その issue が載っていた行の担当範囲と、CL エージェントの起動の入力に置く依頼の原文から外す
 - `unresolved`: 未解決の依存として計画に載せる
 
-出力を計画の記録として file に保存し、path を応答テキストに書き、`driver event` で「経過」にも書く (会話の圧縮の後と、止まった goal を続けるときに読めるように残す)。以後の計画の修正と target の付け替えは、この記録の行を直す。行を足すときは、行の組に足して build を呼び直し、出力の足した行だけを記録へ加える。外した行も記録から消さない — CL を出した行は `merge-follow.md` の「merge に追従する」でも引く。
+出力を計画の記録として、付属 file の置き場の `cl-plan.json` に保存し、path を応答テキストと、記録の「CL の作業」に書く。以後の計画の修正と target の付け替えは、この記録の行を直す。行を足すときは、行の組に足して build を呼び直し、出力の足した行だけを記録へ加える。外した行も記録から消さない — CL を出した行は `merge-follow.md` の「merge に追従する」でも引く。
 
 ## 計画を提示する
 

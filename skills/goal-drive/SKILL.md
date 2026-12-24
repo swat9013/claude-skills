@@ -7,7 +7,7 @@ hooks:
         - type: command
           command: '"${CLAUDE_PLUGIN_ROOT}"/skills/goal-drive/scripts/session-name.py hook || exit 1'
 argument-hint: "<達したい結果 | 続ける goal の識別子>"
-description: 人と合意した goal 契約に向けて複数の issue を実装役へ割り当て、判断待ちを goal の記録と worklist で人に答えてもらい、受け入れ条件ごとの証拠をそろえて人の受け入れまで進める。herdr app (`hc` と `herdr-app`) が要る。
+description: 人と合意した goal 契約に向けて複数の issue を実装役へ割り当て、判断待ちを会話と Plannotator Inbox で人に答えてもらい、受け入れ条件ごとの証拠をそろえて人の受け入れまで進める。herdr app (`hc` と `herdr-app`) が要る。
 ---
 
 # goal-drive
@@ -24,251 +24,234 @@ merge の判断は人が持つ。実装・triage・振り返りの担当も上�
 
 - **契約は合意で固定する。** 合意した goal 契約はどの欄も書き換えない。欄を変える求め (範囲を狭める・受け入れ条件を直す) が出たら、人が今の goal を取り下げ、新しい goal を手順 2 から始める。受け入れ条件を満たす道が合意の後に無くなったと分かったときも欄を変えず、分かった時点で手順 5 の扱いを問う問いを判断待ちに積む — 受け入れの問いで初めて未達に出会うと、人は取り下げて合意し直す道を選べないまま受け入れを決めることになる
 - **人の言葉を作らない。** 合意・判断待ちへの答え・受け入れ・差し戻し・取り下げは、人が言った言葉を逐語で記録に書く。記録に無いものを、あったものとして扱わない
-- **issue と CL の状態を記録に写さない。** 例外は、CL の見張りで知った CL と知った時刻を「経過」に追記することと、代行の取り込みと merge の計測 (`references/delegated-merge.md` の「target の取り込み」) を「経過」に書くことと、人の作業結果の報告の引き渡しと処理済みの証拠 (`references/human-work.md`) に、その turn に引いた issue の状態を書くことと、取り消しの理由に、その turn に引いた状態を確かめた事実として書くことだけにする。要るたびに tracker から引く — 写しを持つと、記録と tracker のどちらが正しいかを毎回確かめることになる。CL エージェントの起動の入力と人への報告に CL の状態を書くときは、その turn に引いた状態を書く。人は tracker の上で CL を merge か close するので、前の turn までに読んだ状態は知らないうちに古くなる
+- **issue と CL の状態を記録に写さない。** 要るたびに tracker から引く。人は tracker の上で CL を merge か close するので、前の turn に読んだ状態は知らないうちに古くなる。証拠・足し引きの理由・報告の引き渡しに書く、いつ何を確かめたかの文は写しに数えない。CL エージェントの起動の入力と人への報告には、その turn に引いた状態を書く
 - **人との長い対話をこのセッションで行わない。** 深掘りと、人が対話を求めた判断待ちは別の pane のセッションで行い、このセッションが受け取るのは決定だけにする — 対話の全文がここに積もると、割り当てと中継に使える文脈が減る
 - **問いを積んでも、関係の無い作業を止めない。** 答えを待つのは、その答えに依存する作業だけにする
+- **審査が拒否した操作を、別の書き方や経路で実行しない。** 扱いは「実行の承認」に従う
 
 ## references の語
 
-このセッションが Read する `references/` の各書は、次の語をこの意味で使う (`cl-agent-common.md` は CL エージェントが読む書で、語を自分で定める)。
+このセッションが Read する `references/` の各書は、次の語をこの意味で使う (`cl-agent-common.md` は CL エージェントが読む書で、語を自分で定める)。どの書も、会話の圧縮や再開の後は読み直す。
 
 - path の頭の変数 CLAUDE_SKILL_DIR: 本書がある skill ディレクトリ (`${CLAUDE_SKILL_DIR}`)。Read で得た本文では置換されないので、この値に置き換えて path を解決する
 - 親: goal を進めるこのセッション
-- 判断待ちに積む: 手順「判断待ちに積み、人に答えてもらう」で問いを積むこと。その答えに依存しない作業は進める (「守ること」の最後の項)
+- 記録: 「goal の記録」の file。「答え待ち」などの項目の名前は `references/record-template.md` が決める
+- 付属 file の置き場: 記録と同じ dir の `<goal の識別子>/`。置くものは同書が決める
+- 手順 N: 「goal の手順」の番号
+- 判断待ちに積む: 「人に問い、答えを受ける」の手順で問いを出すこと。その答えに依存しない作業は進める
 
 ## goal の記録
 
-goal 1 つにつき database file を 1 つ、`~/.local/state/swat-skills/goals/<repo の語>/<goal の識別子>.db` に置く。`<repo の語>` は CL 置き場 (cwd の repo) の `<owner>/<repo>` の `/` を `-` に替えたもの。remote が無ければ main checkout (`git rev-parse --path-format=absolute --git-common-dir` の親ディレクトリ) の root のディレクトリ名にする。worktree でも同じ repo は同じ語になる。識別子は `<合意前の記録を作った日付>-<結果を表す短い ASCII の語>`。同じ識別子の file (拡張子を問わない) が既にあれば、末尾に `-2` から順に番号を足す (手順 4 の名前の script も、この形の識別子を読む)。path の `~` は home の絶対 path に展開して渡す。
+goal 1 つにつき Markdown の file を 1 つ、`~/.local/state/swat-skills/goal-records/<repo の語>/<goal の識別子>.md` に置く。
 
-記録の読み書きは `${CLAUDE_SKILL_DIR}/scripts/goal-record.py` だけで行う (subcommand・入出力・exit code は `--help` が正本)。このセッションが使うのは `driver` の subcommand だけにする — 記録の中の書き込み先は書き手ごとに分かれている。対話用のセッションは `dialog` の subcommand で書き、人が worklist で答えた行は、worklist handler が同じ logbook に書く。行は追記だけで、書いた行は書き換えない。人の言葉・依頼文・JSON は、作業ツリーの外の一時 file に Write で書いてから、`--file` か `--words-file` で渡す — 引数に載せると shell の quote で文が変わる。script は host に入れた `logbook` の CLI (契約の版 1) で記録を読み書きする。CLI が無いか版が合わなければ、script は導入の案内を stderr に出して exit 1 で終える。そのときは案内を人に示して止まる。ほかの理由で exit 1 で終えたら、stderr の理由を読んで操作を直す。`goal-record.py` が exit 2 で終わり、stderr が引数の形の誤り (`usage:` の行・`unrecognized arguments`・必須の引数の欠け) を示すことがある。そのときは、`${CLAUDE_SKILL_DIR}/scripts/goal-record.py --help` を読み直し、読み直した形で呼び直す。別のセッションが既定 branch の checkout を進めると、このセッションが「手元の既定 branch を進める」を通らないまま script が書き換わる。合意の後の契約の書き換えと、人の言葉の無い合意・受け入れは、script が拒む。Bash の sandbox が置き場への書き込みを拒んだら、拒まれたコマンドと出力を人に示して止まる。示すときに、置き場の書き込みを許す sandbox の設定 (`/swat-skills:setup` が提案する) を案内する — 記録に書けないと、合意も答えも残らない。
+- `<repo の語>`: CL 置き場 (cwd の repo) の `<owner>/<repo>` の `/` を `-` に替えたもの。remote が無ければ main checkout (`git rev-parse --path-format=absolute --git-common-dir` の親ディレクトリ) の root のディレクトリ名にする
+- 識別子: `<記録を作った日付 (YYYY-MM-DD)>-<結果を表す短い語 (英小文字・数字・ハイフン)>`。同じ識別子の file が既にあれば、末尾に `-2` から順に番号を足す
 
-会話と worklist handler は人に見せる記録の文 (問いの文・選択肢・推奨の文・人への依頼の文・結果・証拠・起きたこと) を markdown として描く。このセッションは、人に見せる記録の文を初めて書く前に `${CLAUDE_SKILL_DIR}/../worklist/references/body-writing.md` を Read する (会話の圧縮や再開の後は読み直す)。記録の文は、その file に従って書く。人の言葉は逐語のまま書き、code に置き直さない — 会話と worklist handler は人の言葉を素の文字で出すので、置き直した backtick がそのまま出る。script が写す本文も打ち直さない — 元の送り手が markdown の前提で書いた文面として描かれる。
+記録を作るか続ける前に `${CLAUDE_SKILL_DIR}/references/record-template.md` を Read する。節と項目の形と、項目ごとに書く時と消す時は同書が決める。
 
-記録が持つのは次の欄だけにする。欄に無い情報 (issue の状態・CL の状態・対話の経過) は書かない。
+- **書き手はこのセッションだけにする。** 対話用のセッション・CL エージェント・振り返りのセッションには書かせない
+- **記録だけを読んだ別のセッションが、続きから進められる状態を保つ。** 起動・起票・答えの引き渡し・merge のように外へ出る操作は、記録に書いてから行い、結果が出たら書き直す。人への問いだけは、message の id が要るので、出した直後に書く
+- **経過を追記しない。** 「今の状態と次の一手」は今の姿へ書き直す。扱い終えた項目を消すか残すかは、同書の項目ごとの決まりに従う
+- **合意と受け入れは script だけが書く。** 形は「合意と受け入れを書く」に従う
 
-| 欄 | 中身 | 書く subcommand |
-|---|---|---|
-| 状態 | 合意前 / 進行中 / 受け入れ待ち / 受け入れ済み / 取り下げ のどれか 1 つ | `driver create` (合意前で作る)・`driver state` |
-| 置き場 | issue 置き場と CL 置き場と、issue 置き場の tracker (`gh` / `glab` / それ以外は `other`) | `driver create` |
-| 契約 | 結果と理由・観測できる受け入れ条件・不変条件・範囲外の 4 欄 | `driver contract` (合意前の間だけ) |
-| session の id | このセッションの id (最後に書いた id を今の id として読む) | `driver session-id` |
-| 合意 / 受け入れ | 人の合意・受け入れ・差し戻し・取り下げの言葉 (逐語) と、差し戻しの理由 | `driver state` の `--from-answer` または `--words-file`、差し戻しの `--reason`。合意・受け入れ・差し戻しには提示時の `basis` を `--seen` に渡す |
-| issue | goal が引く issue の ID と、足し引きの理由。実装の中で分かった事実から足し引きするときは、理由にその事実と、事実が分かった issue か CL の ID を書く | `driver issue` |
-| 判断待ち | 問いごとに: 問い・選択肢 (label と説明)・推奨 (選択肢の label の 1 つか無し)・問いを上げた作業。番号 (`Q<n>`) は script が振る。人の答えは、答えを受けた場所 (worklist・対話用のセッション・このセッション) が書く (このセッションが書くものは session で受けた答え)。一括の答えを問い 1 つに当てた読み (答えの当てはめ) と、worklist の問い 1 つへの答えの行から答えが決まらなかったときの問い直しの行 (人の文への返事) はこのセッションが書く | `driver question`・`driver session-answer`・`driver reading` |
-| 依頼 | 対話用のセッションへの依頼文と、受けた対話の transcript の参照先 (対話用のセッションが書く) | `driver request`・`dialog ack` |
-| 人に宛てた依頼 | 人手でしか進まない作業を会話と worklist で頼む。会話の応えは同じ依頼の今の行へ書く。worklist で届いた曖昧な応えには同じ依頼を問い直す。goal が終わっていれば会話で伝える | `driver human-request`・`driver session-reply`・`driver human-request-reply` |
-| 作業結果の報告 | issue を指す人に宛てた依頼への応えのうち、再判定へ渡すもの。応えた依頼の版・応える行・未処理か処理済みか (扱いは `references/human-work.md`) | `driver human-report`・`driver human-report-handled` |
-| 人に宛てた知らせ | 対話用のセッションが書く、人がそのセッションに打つ 1 行。worklist が人に示し、人が画面で操作したときに acknowledgement を書く。応えは付かない | `dialog human-notice` |
-| 取り消し | 待つ理由の無くなった問いか人に宛てた依頼を閉じる記録。取り消す対象 1 つと、確かめた事実を書いた理由の文を持つ。人の言葉にはしない | `driver cancel` |
-| 証拠 | 受け入れ条件ごとに: 確かめた issue か CL の ID・確かめた時刻・観測した事実 (実行したコマンドと結果、見た commit を含む)。判定 (`満たした` / `まだ満たしていない` / `満たす道が無い`) も書く。条件の今の判定は、確かめた時刻の最も新しい証拠の判定 (`driver show` の `conditions`)。その証拠が goal が最後に進行中へ入った (合意か差し戻し) より前に書いたものなら、`conditions` の `unchecked_since` がその遷移を持つ | `driver evidence` |
-| 経過 | 起きたことの追記の列。手順 1 で得た自分の terminal の address、起動した対話のセッションの address と名前と依頼の行の番号、深掘りの束と待つ決定、人が指定した深掘りの上限、起動した振り返りの session の address と名前 (手順 7)、CL の見張りで知った CL と知った時刻、起動した CL エージェントと、それに渡す人の答えと、扱い終えた最終報告と、問いか依頼を人に示す前に次の判定へ照らした結果 (書く項目は手順 3 の `ready-for-agent` の項が Read する `references/` と手順 4 と、依頼なら `references/human-work.md`) もここに書く | `driver event` |
+Bash の sandbox が置き場への書き込みを拒んだら、拒まれたコマンドと出力を人に示して止まる。置き場の書き込みを許す sandbox の設定 (`/swat-skills:setup` が提案する) も案内する。
 
-記録の全体は `driver show` で読む。過去の問い 1 件は `driver show <記録の path> --question Q<n>` で引き直す。全体を読むと、1 件のために記録の全部が context に入る。
+## 人に問い、答えを受ける
 
-### goal が引く issue の登録
+人に宛てた問い・依頼・知らせを初めて出す前に `${CLAUDE_SKILL_DIR}/../worklist/SKILL.md` を Read し、その「出す」「答えを受ける」で会話と Inbox の両方に出す。この skill が足す決まりは次のとおり。
 
-足し引きや起票の前に、今回反映する全件の予定を JSON の list にする。各項目は `op` (`add` / `remove` / `outside`)、`reason` (事実と理由。起票する項目では追う作業も書く)、既存 issue なら `ref` (`<置き場>#<N>`) を持つ。`outside` は契約外の確認の追跡先。goal が引く issue や追加予定の issue に契約内の作業が残る場合はその参照を保持し、契約外の確認を独立して追える issue を選ぶ。
+**出す**
 
-合意前の予定は手順 2 で契約案と一緒に保存する。合意後に発生した予定は `driver issue-plan <記録の path> --file <JSON>` で保存する。受け入れ待ち中なら、予定を保存した時点で進行中に戻り、前の待ちへの承認は失効する。登録予定を記録できるまで起票しない。
+1. **次の判定に照らす。** 選択肢 (推奨でないものと、CL の件から読んだものを含む) と依頼の応え方ごとに、それが選ばれた後の判定 (triage・`ready-for-agent` の検査・merge 判定など) に要る情報が揃うかを照らす。揃わない選択肢は、決める中身を持つ形に書き直すか外す。推奨は残った選択肢から選び、無ければ付けない。選択肢が残らなければ、答えに書いてほしい値を挙げて文で答えてもらう
+   - 設計の決定を実装へ送る選択肢 (「実装で決める」など) を出せるのは、その決定を残しても設計 doc に適合し、合否を観測できる受け入れ条件が揃い、triage が `ready-for-agent` と判定できるときだけにする
+   - 残るのが内部の実装方法だけの issue は、問わずに triage へ進める。CL の件は、残るのが実装方法だけでも問う
+2. **goal の識別子を名前にした thread 1 つに集める。** 本文の issue と CL の ID は、該当ページへの Markdown リンクにする
+3. **出したらすぐ、記録の「答え待ち」に足す。** Inbox が使えなければ、`Q1` からの番号を振り、問いの全文を記録に書く
 
-`driver show` の `issue_plans` にある未照合 (`complete: false`) の予定を処理する。参照が無い項目は、tracker で同じ作業を追える issue や、同じ予定で起票済みの issue を探し、必要な場合だけ起票する。新しい issue の本文に goal の識別子、予定の `id`、項目の番号を記し、応答が途切れたら同じ識別子で起票済みの参照を回収する。起票や参照の回収の直後に `driver issue-plan <記録の path> --bind <予定の id> <1 から始まる項目番号> --ref '<置き場>#<N>'` で保存する。別の issue を結び付けたと分かったら、照合を完了する前に、同じコマンドの `--ref` に正しい参照を、`--replace-ref` に現在の誤った参照を渡して訂正する。予定に最初からあった参照も同じ方法で訂正する。2 項目の参照が逆なら、正しい参照を持つ相手の項目番号を `--swap-with` に添えて 1 回で交換する。誤った参照で足し引き済みなら、先に登録を元に戻す。参照を訂正した後は証拠を確かめ直す。
+待ちの仕掛けは要らない。返信は新しい turn で届く。
 
-追加は `driver issue add --db <記録の path> --ref '<置き場>#<N>' --reason '<予定の理由>'`、除外は同じ引数の `remove` で反映する。`outside` の参照は予定に記録し、goal に足さない。各予定の参照と作業を確かめ、`driver issue-plan <記録の path> --complete <予定の id>` を実行する。CLI は参照がそろい、登録と除外の最後の操作と理由が予定どおりで、契約外の参照が goal の外にあることを検査する。中断後も同じ予定と `issues`・`issue_changes` から不足分だけを再開する。未照合の予定がある間は対象の割り当てを待ち、受け入れ待ちにも進まない。関係の無い進行中の作業は続ける。
+**受ける**
 
-「経過」にだけ予定が残る記録を再開するときは、合意した案と現在の登録を照合して未反映の予定をこの形で保存する。起票の有無が分からなければ、tracker で確認してから続ける。
+1. **扱いを決める。** 問いの文と人の言葉の逐語から、どの答えかを決める。
+   - 決まらない答えは推測で決めず、確定した判断とその出典を残して、決まらない点だけを問い直す
+   - 一括の答え (「残りは推奨どおりで」など) は問いごとに当て、1 つに決まるものだけを答えとする。その問いだけへの人の答えがあれば、付いた順によらずそちらを採る
+2. **言葉を file へ写す。** `${CLAUDE_SKILL_DIR}/scripts/copy-words.py … --out <付属 file の置き場の file>` で写す。要約も打ち直しもしない
+   - Inbox の返信: `--inbox-reply <返信の message の id>`
+   - 会話の言葉: 「会話の言葉を引く」で得た成果物の file と `--ref <ref>`
+   - 答えた問い: `--inbox-question <問いの message の id>`。Inbox に出していない問いは、記録の問いの文をそのまま file に書く
+3. **渡す先と出典を記録に書いてから渡す。** 出典は `goal <識別子> の Inbox の返信 <message の id>` か `goal <識別子> の session <id> の発話 <ref>` と書く
+   - 実装が始まっていない issue (起動した行も、issue を閉じる open の CL も無い) に効く答え: `swat-skills:issue-tracker-operations` の本文の書き換えの手順で issue の本文に書き、手順 3 を当て直す
+   - CL エージェント: `${CLAUDE_SKILL_DIR}/references/cl-agents.md` の「CL エージェントとの受け渡し」の形で、答えと問いの file を渡す
+   - 問い直しを経た答え: 確定済みの判断と最後の答えを、それぞれの出典と一緒に渡す
+4. **扱い終えたことを残す。** worklist の「次の実行で答えを読む」の `処理済み:` の行を thread に送り、決まった問いを「答え待ち」から消す。会話で受けた答えなら、問いを閉じる message に、言葉の逐語と 3 の出典を載せる。Inbox が使えない goal では、消さずに「決まった」にする
 
-## 記録の行を受け取る
+**答えを待たずに閉じる**のは、次の事実を確かめたときだけにする。理由に、その事実 (外した行・CL か issue の参照と状態・変わった版) を書く。閉じたことを人の答えとして扱わない。
 
-人に宛てた問い・依頼・知らせを出す前に、`${CLAUDE_SKILL_DIR}/../worklist/SKILL.md` と、その手順が指す `logbook guide worklist` を読む。`driver question`・`driver human-request`・`dialog human-notice` が goal 自身の logbook に項目を書く。別の logbook に同じ項目を積まない。会話でも同じ内容と、goal の識別子・問いの番号または依頼の行の番号を示す。記録を開くたびに、`driver show` の `questions[].rows` / `human_requests` と `logbook worklist pending <記録の path>` で現在の行を引く。問いは `driver:<rows の末尾>`、依頼は `human_requests[].ref` が今の ref。答えの `reply_to` が今の ref と一致するかを確かめる。問い直し後は元の ref を使わない。
+- 問いを上げた計画の行を外した
+- 件の問いの CL が merged か closed で、後片付けを終えた (reopen する CL を除く)
+- 代行の問いか人に宛てた依頼の issue が closed になった。または、代行の案の根拠になった本文・コメント・状態が変わった
+- 合意か受け入れを求めた問いの版が、今の版と違う
+- 実行の承認を受ける場所が変わった
+- goal を受け入れ済みか取り下げにする
 
-判断待ちと依頼ごとに、採った答えの ref と渡す先を、処理前に「経過」に書く。再開したらその記録と渡した先を照合し、同じ答えを二度渡さない。worklist と会話が競合したら、worklist の手順の「会話にも示した問い」から、時刻を比べず先に読んだ有効な答えを採る順序だけを使う。会話で確定したら `driver session-answer` または `driver session-reply` で今の行に応え、同じ work item の待ちを閉じる。会話で答えを受けたことを理由に `logbook cancel` は呼ばない。人に宛てた依頼への応えを扱う前に、`${CLAUDE_SKILL_DIR}/references/human-work.md` を Read する (会話の圧縮か再開の後は読み直す)。依頼の応えが先に書かれていた場合も同書で扱う。先に読んだ worklist の答えがあればその ref を使い、会話の写しを追加しない。後から読んだ行や旧い ref に付いた行は、すでに採った答えを変えず acknowledgement だけを書く。答えが曖昧なら、会話では聞き返して項目を開いたままにし、worklist では同じ項目を問い直す (問いは手順 4 の `driver reading --unresolved`、依頼は `references/human-work.md` の「応えを読み分ける」)。
+確かめるのは、turn を始めるときと、CL 計画から行を外した後にする。
 
-`driver unread` で、`qid` がある行は問いへの答え、`qid` も `qids` も持たない worklist の応える行は人に宛てた依頼への応え。`text` は人の言葉の逐語。既存の記録と互換のため worklist handler の行は `table: dashboard` と出る。会話で記録した行には書いたときに acknowledgement が付く。記録を作ったら (続けるときは開いたら)、待ちを起こす。
+### 会話の言葉を引く
 
-1. **待ち**: `hc run --bg -- ${CLAUDE_SKILL_DIR}/scripts/goal-record.py driver wait <記録の path> --session-pid $PPID` で起こす。待ちは、このセッションに宛てた acknowledgement の無い行が出るまで何も出さずに待ち、出たらその行を 1 行ずつ出して終わる。終わった知らせが、turn を終えて待っている間もこのセッションを起こす。待ちの出力は読まなくてよい — 起きたら `driver unread` で読む。待ちは時間で切れないので、行が届かない間は turn が起きない。Monitor tool の見張りにすると期限で切れ、張り直しの turn が答えを待つ間にも起きる。起動した時点で既にある行でも終わるので、待ちが止まっている間に書かれた行も、起こし直すと拾う。待ちが終わって起きたら `driver unread <記録の path>` を呼び、出た行をすべて読み、扱った後に待ちを起こし直す。起こし直す直前に `driver unread` をもう一度呼び、扱っている間に届いた行が出たら、それを先に扱う — 待ちはその行でもすぐ終わるので、扱わずに起こすと、知らせで起きるだけの turn が 1 つ増える。読んだが扱い終えていない行 (手順 4 の、食い違う答えのどちらを採るかを問うている間の行など) には acknowledgement が無い。その行は `--held <table>:<id>` に並べて起こす — 並べないと、待ちはその行ですぐ終わり続ける。行を扱い終えたら、その行だけに acknowledgement を書く (人の答えなら、手順 4 のとおり問いを上げた作業へ渡し終えたとき。答えが決まらなかった行なら、手順 4 のとおり問い直しの行を書いたとき。人の応えなら、`references/human-work.md` が決めるとき。対話用のセッションへの依頼に応える知らせなら、手順 4 のとおり pane を閉じたとき)。書き方は行で分かれる: CL エージェントへ渡す答えは、手順 4 で file へ写すときに `driver relay --ack` が書く。issue の作業結果の報告は、`driver human-report` が保存の後に書く。ほかの行は `driver ack <記録の path> <table>:<id>` で書く (`<table>` と `<id>` は `driver unread` が出した行の鍵の値で、`worklist:3` の形になる)。読んでいない行に書かない
+`swat-skills:transcript-query` の本文を開き (同じ context では再利用する)、named query `human-words` を問う。条件は `session_id` に `${CLAUDE_SESSION_ID}`、`--consumer` は `goal-drive`。成果物の行から、使う言葉の `ref` を選ぶ。言葉が複数の発話にまたがれば、発話ごとに写す。
 
-**仕掛けの動かし方** (待ち・下の CL の見張り): Bash の `run_in_background` でなく、`hc run --bg -- <script> <引数>... --session-pid $PPID` で、このセッションの terminal の子の terminal に起こす — background の shell が動く間、Claude Code はこのセッションを作業中と報告し、人の言葉を待つだけでも herdr app に作業中と出る。`$PPID` は Bash tool の中ではこのセッションの claude の process の pid で、仕掛けはその process が無くなったら自ら終わる。`hc run --bg` が出す JSON の `address` (`t75` の形) を、仕掛けごとに覚えておく。仕掛けが終わると、hc が exit の知らせをこのセッションに打ち込み、turn を起こす。仕掛けの出力は tool の結果に返らないので `hc read <address>` で読み (終わった後も読める)、動いているかと exit code は `hc get <address>` の `state` (`live` か `finished`) と `exit_code` で読み、止めるときは `hc kill <address>` を呼ぶ。`--no-notify` と `--rm` は付けない — 付けると、終わった知らせが届かないか、終わった後に出力を読めない。自分で `hc kill` した仕掛けの知らせで起きたときは、その知らせに応じて何もしない
+次の言葉は行にならないか、人の言葉と確かめられない。打ち直さず、人に会話か Inbox で言い直してもらう。
 
-**版を指定した合意・受け入れ・差し戻し**: `driver show` が出す契約・対象作業・証拠を、人に提示する。会話と worklist に同じ問いを出すには、その出力の `basis` を整数の `decision_basis` に、目的 (合意または受け入れ判断) を `raised_by` に書き、`options: []` と `recommendation: null` で手順 4 の問いを積む。問いの本文に判断する材料と、明示の言葉で答えることを書く。差し戻しには理由も求める。
+- turn の途中に届いた発話と、AskUserQuestion の答えに添えた notes
+- `stopped` が返ったか、`copy-words.py` が exit 0 以外で終わった言葉
 
-- 答えを扱う前に、問いの `raised_by` が今求めている判断の目的 (合意または受け入れ判断) と一致し、問いの本文と答えの逐語から、その版への明示の合意・受け入れ・差し戻しと確かめられることを確認する。問いへの会話の答えは手順 4 の写し方で記録し、worklist の答えと同じ形で `driver state <記録の path> <遷移先> --seen <提示した basis> --from-answer <答えの ref>` に渡す。問いを積まず会話で受けた言葉は、`--from-answer` に代えて逐語を `--words-file <file>` で渡す。差し戻しには `--reason` も添える。手順 5 の追加作業が判明したら先にその手順を通す。
-- 案を差し替えた直後と再開時は、`driver show` の `basis` と `questions` を照合する。`open` が true の版付きの問いのうち `decision_basis` が今の `basis` と違うものは、`driver cancel <記録の path> --question Q<n> --reason-file <file>` で取り消す。理由には変わった版とその変更を書く。提示時と今の版が異なるか、答えた問いが提示時の版を持たなければ、今の版を示して問い直す。
-- 状態を記録してから、worklist の答えに `driver ack` を書く。再開時は、新しい問いを出す前に `driver show` の `questions` と `state_history`、`driver unread`、採った ref を書いた「経過」を読む。状態の行の `answer_ref` と一致する答えは適用済みとして、未読なら acknowledgement を書き、遷移後の手順へ進む。同じ問いの別の答えは重ねて当てない。
-- 未適用の判断は、取り消されていない該当の問いの今の行への `answers` から、会話 (`via: session`) と worklist (`via: dashboard`) の両方を照合する。`driver unread` が空でも行う。「経過」に採った ref があればそれを使い、無ければ上の競合時の順序で 1 つを選ぶ。問いの版・提示時の版・今の `basis` が一致し、`raised_by` と答えの逐語が示す目的と判断を上のとおり確かめられたら、採った ref を「経過」に記録して `driver state --seen --from-answer` に渡す。旧い版や今の行より前への未読の答えは、適用しない理由を「経過」に書いて acknowledgement を書く。判断が曖昧か、競合して採る答えを決められなければ同じ問いについて確認する。該当する答えが無いときだけ、現行版の未回答の問いを示し直すか、その問いが無ければ新しく積む。
+`hc` が打ち込んだ文 (`<hc from=…>` か `<hc>` を含む) は agent の言葉か知らせなので、人の答えにしない。
 
-**既存の記録**: 廃止した画面から届いた未処理の `kind: command` は、手順 5 で作業と証拠の版を再確認したうえで `driver apply-command` に渡す。`kind: direct_message` は旧画面からの依頼として逐語を読み、返事を `driver dm-reply` で残してから `driver ack` する。自由な文を合意・受け入れ・差し戻しとして適用しない。
+## 合意と受け入れを書く
 
+合意と受け入れは、人が見た版への明示の言葉でだけ成り立つ。版は、記録の「契約」「対象の作業」「証拠」の 3 節の中身を指す。
 
-**CL の見張り**: 見張りを置くのは、goal が進行中・受け入れ待ち・受け入れ済みのどれかにあり、goal が引く issue を閉じる CL に open のものがある間。その間は、上の「仕掛けの動かし方」のとおり `hc run --bg -- ${CLAUDE_SKILL_DIR}/scripts/cl-watch.py --tracker <gh|glab> --repo <CL 置き場> --session-pid $PPID <open の CL の番号>...` を 1 つ起こしておく。`--tracker` には turn の始めの引きに使ったのと同じ値を渡す。見張りは、merged か closed の CL を見たら番号と状態を出して終わる。同じ CL を続けて上限の回数 (`cl-watch.py` の `MAX_CONSECUTIVE_FAILURES`) 引けなかったときも終わる。見張りが終わると、待ちと同じく、終わった知らせがこのセッションを起こす (Monitor tool にしない理由も待ちと同じ)。出力 (stdout の `<番号> <状態>` の行と stderr の理由) は `hc read <address>` で、exit code は `hc get <address>` の `exit_code` で読む。
-- 起こし直すのは、「手順」の節の、turn を始めるたびに CL の状態を引く段落の終わりにする。動いている見張りに渡した番号が、その引きで open だった CL の番号と同じなら、そのまま残す — 起こし直すと間隔の待ちが始めからになり、turn が続く間は一度も引かない。違えば `hc kill <address>` で止めてから、open だった CL の番号で起こし、動いていなければ (`hc get <address>` の `state` が `finished`) 起こす。open の CL が無いときと、goal が取り下げになったときは、止めて起こさない。turn の途中で CL エージェントの最終報告から CL が出たときは、その turn のうちにこの段落の引きをもう一度通し、その終わりで見張りを合わせる — 最終報告の状態は tracker から引いた状態ではない
-- 見張りが exit 0 で終わって起きたら、上の段落を通す。CL の状態はそこで引き直したものを使う。stderr に引けなかった理由があれば、下の exit 1 の項と同じく「経過」に書いて人に伝える
-- 見張りが exit 1 で終わったら (同じ CL を続けて上限の回数引けなかった)、stderr の理由を「経過」に書き、引けなかったことを人に伝え、作業を続ける。見張りは、上の起こし直しの項のとおり turn の始めの引きの段落の終わりで起こし直す。理由が gh か glab の認証か接続なら、その理由を添えて tracker の CLI の認証か接続を直すよう人に宛てた依頼として、`${CLAUDE_SKILL_DIR}/references/human-work.md` を Read して「依頼を書く」のとおりに書く。依頼は、同じ理由で応えの無い依頼が既にあれば書き足さない。goal が受け入れ済みの間は、記録の「人に宛てた依頼」の欄のとおり、依頼に代えて、同じ内容をこのセッションの発話で人に伝える
+1. 3 節を書き終えてから `${CLAUDE_SKILL_DIR}/scripts/goal-agreement.py present <記録の path>` を呼ぶ。出た 1 行の印を、版を示す文にそのまま載せる
+2. 3 節の中身と印を会話と Inbox に示し、選択肢を 2 つだけ置いて問う。合意なら「この契約に合意する」「案を直す」、受け入れなら「goal を受け入れる」「差し戻す (理由を文で書く)」。推奨は付けない。足せる作業を示すなら、差し戻したときに起票する案として添える
+3. 答えがその問いへの合意か受け入れとしか読めないことを確かめる。短い答えや、別の対象とも読める言葉は使わず、言い直してもらう。受け入れなら、書く前に手順 5 の受け入れ待ちへ進む条件をもう一度照らす。欠けがあれば書かず、状態を進行中へ戻して手順 5 へ戻る
+4. 言葉の出典を渡して書かせる。script は、人の言葉・出典・hash を記録に足し、状態を進める
+   - Inbox の返信: `${CLAUDE_SKILL_DIR}/scripts/goal-agreement.py write <記録の path> --inbox-reply <返信の message の id>`
+   - 会話の言葉: 同じ `write` に `--session ${CLAUDE_SESSION_ID} --ref <ref>`
+5. exit 1 なら書かれていない。stderr の理由で分ける
+   - もう合意・受け入れ・差し戻し・取り下げの出典として書いてある: 適用済みの言葉。`処理済み:` の行が無ければ送るだけにする
+   - 記録の形か状態が合わない: 記録を雛形と手順に照らして直し、1 からやり直す
+   - Inbox か会話の記録を読めない: 理由を人に伝え、もう一方 (会話か Inbox) で答えてもらう
+   - 示した版と今の版が違う・版の違う問いに 1 通で答えている・印が無い: 前の問いを閉じ、1 からやり直す
+   - 合意の後に契約が変わっている: 契約を合意の時の文に戻すか、取り下げて新しい goal にするかを人に問う
+   - 人の言葉と確かめられない: 人に言い直してもらう
+
+差し戻し・取り下げ・個別の許可の言葉は、このセッションが「合意と受け入れ」の節に出典を添えて逐語で書き、状態を書き直す。差し戻しも、示した版が今の版と同じときだけ適用する。違えば、今の内容を 1 から示し直し、差し戻すかを問い直す。
+
+## 実行の承認
+
+審査 (auto mode など) が、人が承認した操作を拒否したら、次のとおり扱う。
+
+1. 拒否された操作と対象を、記録の「拒否された操作」に書く
+2. 拒否の理由が、Inbox の答えを承認と認めないことなら、「承認は会話だけで受ける」と書き足す。以降の実行の承認は、この goal では会話だけで受ける
+3. 会話で承認を問い直す。操作と対象 (CL なら URL と head の完全な SHA、外部への送信なら送信先と資料の範囲) と、会話に打つ一文の例を示す。Inbox に出す文には、会話で答えることを書く
+4. 会話での承認を受けたら、対象が変わっていないことを確かめて実行する。Inbox に付いた答えでは実行しない
+
+2 に当たったら、答え待ちの、実行の承認を求める問いと CL の件の問いを、答える場所の案内を持つ問いに置き換える。CL の件の問いには、会話で答えれば merge まで進み、Inbox で答えれば merge の承認を会話で別に求めることを書く。件の答えが揃って merge する CL のうち、Inbox で答えた件を持つものは、merge の承認を会話で CL ごとに問う。
+
+## CL の見張り
+
+見張りを置くのは、goal が進行中・受け入れ待ち・受け入れ済みのどれかにあり、計画の記録の CL に open のものがある間。その間は、`hc run --bg -- ${CLAUDE_SKILL_DIR}/scripts/cl-watch.py --tracker <gh|glab> --repo <CL 置き場> --session-pid $PPID <open の CL の番号>...` を 1 つ起こしておく。`--tracker` には turn の始めの引きに使ったのと同じ値を渡す。見張りは、merged か closed の CL を見たら番号と状態を出して終わる。同じ CL を続けて上限の回数 (`cl-watch.py` の `MAX_CONSECUTIVE_FAILURES`) 引けなかったときも終わる。Monitor tool にしない (期限で切れる)。
+- 起こし直すのは、「turn を始めるたびに」の 1 の引きの後 (同じ節の 2) にする。動いている見張りに渡した番号が、その引きで open だった CL の番号と同じなら、そのまま残す — 起こし直すと間隔の待ちが始めからになり、turn が続く間は一度も引かない。違えば止めてから、open だった CL の番号で起こし、動いていなければ起こす。open の CL が無いときと、goal が取り下げになったときは、止めて起こさない。turn の途中で CL エージェントの最終報告から CL が出たときは、その turn のうちに 1 の引きをもう一度通し、見張りを合わせる — 最終報告の状態は tracker から引いた状態ではない
+- 見張りが exit 0 で終わって起きたら、CL の状態は 1 で引き直したものを使う。stderr に引けなかった理由があれば、人に伝える
+- 見張りが exit 1 で終わったら (同じ CL を続けて上限の回数引けなかった)、引けなかったことと stderr の理由を人に伝え、作業を続ける。理由が gh か glab の認証か接続なら、その理由を添えて tracker の CLI の認証か接続を直すよう人に宛てた依頼として、`${CLAUDE_SKILL_DIR}/references/human-work.md` を Read して「依頼を書く」のとおりに書く。依頼は、同じ理由で応えの無い依頼が既にあれば書き足さない。goal が受け入れ済みの間は、依頼に代えて、同じ内容をこのセッションの発話で人に伝える
 - CL 置き場の tracker が gh でも glab でもなければ、見張りを起こさず、turn の始めの引きだけで知る
+
+### 仕掛けの動かし方
+
+Bash の `run_in_background` でなく、`hc run --bg -- <コマンド>` で、このセッションの terminal の子の terminal に起こす — background の shell が動く間、Claude Code はこのセッションを作業中と報告し、人の言葉を待つだけでも herdr app に作業中と出る。`$PPID` は Bash tool の中ではこのセッションの claude の process の pid で、`--session-pid` に渡した見張りは、その process が無くなったら自ら終わる。`hc run --bg` が出す JSON の `address` (`t75` の形) を、仕掛けごとに覚えておく。仕掛けが終わると、hc が exit の知らせをこのセッションに打ち込み、turn を起こす。仕掛けの出力は tool の結果に返らないので `hc read <address>` で読み (終わった後も読める)、動いているかと exit code は `hc get <address>` の `state` (`live` か `finished`) と `exit_code` で読み、止めるときは `hc kill <address>` を呼ぶ。`--no-notify` と `--rm` は付けない — 付けると、終わった知らせが届かないか、終わった後に出力を読めない。自分で `hc kill` した仕掛けの知らせには応じない
 
 ## 手元の既定 branch を進める
 
-対象 repo の手元の既定 branch を、CL 置き場の remote の既定 branch の先頭へ進める。進めるのは、対話用のセッションを起動する前 (手順 4 の 1) と、振り返りの session を起動する前 (手順 7 の 1) と、merged の CL が増えたのを見たとき (`references/merge-follow.md` の「merge に追従する」) にする。対話のセッションは手元の checkout から規範と設計 doc を読むので、merge のたびに手元が遅れると、深掘りと判断待ちへの答えが古い版の上で決まる。merged の CL が増えたのを見てこの節を通したときは、goal が進行中なら、下の 1〜4 の後に (進められなかったときも) 手順 5 の「merge のたびの確かめ」を行う。
+対象 repo の手元の既定 branch を、CL 置き場の remote の既定 branch の先頭へ進める。進めるのは、対話用のセッションと振り返りの session を起動する前と、merged の CL が増えたのを見たとき (`references/merge-follow.md` の「merge に追従する」) にする。対話のセッションは手元の checkout から規範と設計 doc を読むので、merge のたびに手元が遅れると、深掘りと判断待ちへの答えが古い版の上で決まる。merged の CL が増えたのを見てこの節を通したときは、goal が進行中なら、下の 1〜4 の後に (進められなかったときも) 手順 5 の「merge のたびの確かめ」を行う。
 
 1. 対象 repo で `git fetch <remote>` を呼ぶ。`<remote>` は CL 置き場を指す remote、`<既定 branch>` は `git symbolic-ref --short refs/remotes/<remote>/HEAD` の出力から `<remote>/` を除いた名前 (この ref が無ければ、`git remote set-head <remote> --auto` で作ってから引き直す)
 2. `git worktree list` で既定 branch を checkout している作業ツリーを引く。あれば `git -C <その作業ツリー> merge --ff-only <remote>/<既定 branch>` で、無ければ `git fetch <remote> <既定 branch>:<既定 branch>` で進める。どちらも fast-forward でしか進まないので、merge commit を作らない
-3. どれかのコマンドが失敗したとき、`git rev-parse <既定 branch>` と `git rev-parse <remote>/<既定 branch>` が違う commit を指すとき、または手順 4 の 2 で `--cwd` に渡す checkout が既定 branch の上にないときは、失敗したコマンドか食い違った値を「経過」に書いて人に伝え、そのまま作業を続ける。進められないのは、未 commit の変更が取り込む変更と重なる・手元の既定 branch が分岐しているか remote より先にあるときなど。これらは人の作業の途中で正常に起き、止めると関係の無い作業まで止まる
-4. 進めた先に、この skill の script (`${CLAUDE_SKILL_DIR}/scripts/`) を変える CL の merge が入っていたら、使う script の形を `--help` で読み直してから続ける。`goal-record.py` は `${CLAUDE_SKILL_DIR}/scripts/goal-record.py --help` で読む — docstring が subcommand の正本で、subcommand ごとの `--help` は usage 行しか出さない。plugin が手元の checkout から読み込まれていると、走っている goal の script もその merge で書き換わる。前に読んだ形のまま呼ぶと、引数の誤りで失敗する
+3. どれかのコマンドが失敗したとき、`git rev-parse <既定 branch>` と `git rev-parse <remote>/<既定 branch>` が違う commit を指すとき、または対話用のセッションの `--cwd` に渡す checkout が既定 branch の上にないときは、失敗したコマンドか食い違った値を人に伝え、そのまま作業を続ける。進められないのは、未 commit の変更が取り込む変更と重なる・手元の既定 branch が分岐しているか remote より先にあるときなど。これらは人の作業の途中で正常に起き、止めると関係の無い作業まで止まる
+4. 進めた先に、この skill の script (`${CLAUDE_SKILL_DIR}/scripts/`) を変える CL の merge が入っていたら、使う script の形を `--help` で読み直してから続ける。plugin が手元の checkout から読み込まれていると、走っている goal の script もその merge で書き換わる。前に読んだ形のまま呼ぶと、引数の誤りで失敗する
 
 ## 手順
 
-turn を終えるのは、人の言葉を待つとき、実装役・triage・別の pane からの知らせを待つとき、CL の見張りが人の merge か close を知らせるのを待つとき、手順 7 を終えたときだけにする。途中の報告は、次の tool 呼び出しと同じメッセージに書く。
+turn を終えるのは、人の言葉、実装役・triage・対話用のセッションからの知らせ、CL の見張りの知らせのどれかを待つときと、手順 7 を終えたときだけにする。途中の報告は、次の tool 呼び出しと同じメッセージに書く。
 
-turn を始めるたびに (何で起きても)、その turn の用件に入る前に、goal の CL の状態を 1 回引く。人が自分で merge か close した CL は、このセッションに知らせが届かないので、引かないと後片付けと手元の既定 branch の更新が次の契機まで遅れる。引く CL は、「経過」に path を書いた手順 3 の計画の記録すべての行のうち、CL を出したものすべてにする。closed の CL も reopen されうるので引き、`classify` は記録ごとに当てる。計画の記録が無ければ引かない。止まった goal を続ける turn では、手順 6 で計画を組み立て直した後に引く。引き方と区分は `${CLAUDE_SKILL_DIR}/references/merge-follow.md` (会話の圧縮や再開の後は読み直す) の「merge に追従する」の取得と `classify` に従う。区分に同節の項が当たる CL があれば、続けて同節を通す。merged か closed の CL は、手元に残りがある間だけ、項が当たるものに数える。残りとは、「経過」の起動の行の worktree の path が `git worktree list` に出るか、その branch を `git branch --list <branch>` が出すことを指す。その取得と `classify` には、この turn に引いた結果を使う。後片付けと「手元の既定 branch を進める」は、そこで行う。見張りが終わって起きた turn では、見張りに渡した番号のうち merged か closed と引いたもので、「経過」にあるその CL の最後の知った行の状態と今の状態が違うもの (行が無いものを含む) を、知った時刻 (引いた時刻) と一緒に「経過」に書く — merge から知るまでの遅れを、記録から数えるため。CL の状態を書くのは「守ること」が挙げる例外だけで、merged か closed になったことを記録の行にしない。引き終えたら、「記録の行を受け取る」の CL の見張りを起こし直すか止める。止めた後に reopen された CL も、ここで見張りに戻る。引けなかったら、失敗したコマンドと出力を「経過」に書き、その turn の CL エージェントの起動の入力と人への報告には CL の状態を書かずに、引けなかったことを書く。CL の見張りは、動いていればそのまま残し、止まっていれば、見張りに最後に渡した番号で起こす。まだ番号を渡していなければ、計画の記録の行のうち CL を出したもので、「経過」に merged か closed と知った行の無いものの番号で起こし、そうした番号が無ければ起こさない。
+### turn を始めるたびに
 
-turn を始めるたびに (CL の状態を引く段落の後。CL の状態を引かない turn でも) と、CL 計画から行を外した後に、待つ理由の無くなった問いと人に宛てた依頼を取り消す。取り消すのは次の場合だけにする。1 つずつ `driver cancel <記録の path> (--question Q<n> | --request <依頼の行の番号>) --reason-file <file>` で書く。理由の file は作業ツリーの外に Write で書き、確かめた事実 (外した行・CL の参照と状態・issue の参照と状態) を書く。worklist がその理由を人に見せる。
+何で起きても、その turn の用件より先に次を行う。
 
-- 計画の修正で外した行が上げた、答えの無い問い。問いを上げた作業が計画の行でない問い (契約の扱いを問う問いなど) は取り消さない
-- `item` の CL が merged か closed で、`references/merge-follow.md` の「merge に追従する」の後片付けを終えた、答えの無い件の問い。reopen する CL (同節の `recover`) の件の問いは取り消さない。取り消した件は、CL が reopen されたら積み直せる
-- issue が closed になったか、案を支える本文・コメント・状態が変わって操作の範囲を確認し直す、答えの無い代行の問い。
-- 「版を指定した合意・受け入れ・差し戻し」で今の版と照合した、版が違う未回答の判断の問い。
-- 指す issue が closed になった、応える行の無い人に宛てた依頼。`driver open-human-requests` の出力のうち、`ref` が `driver:` で始まり `issue` を持つ行が当たる。`ref` の `driver:` の後の番号を `--request` に渡す。issue の状態は tracker から引く
+1. **CL の状態を引く。** 計画の記録の行のうち、CL を出したものすべて (merged と closed を含む。closed の CL は reopen されうる) を、`${CLAUDE_SKILL_DIR}/references/merge-follow.md` の「merge に追従する」の取得と `classify` で引く。計画の記録が無ければ引かない
+   - 区分に同節の項が当たる CL があれば、続けて同節を通す。merged か closed の CL は、worktree の path が `git worktree list` に出るか、branch を `git branch --list <branch>` が出す間だけ、項が当たるものに数える
+   - 引けなかったら、失敗したコマンドと出力を人に伝え、その turn の起動の入力と報告には CL の状態を書かない
+2. **CL の見張りを合わせる** (「CL の見張り」)。1 で引けなかったら、動いている見張りはそのまま残し、止まっていれば、計画の記録の CL のうち、merged か closed と知ったものを除いた番号で起こす
+3. **待つ理由の無くなった問いと依頼を閉じる** (「人に問い、答えを受ける」)
+4. **対話用のセッションを確かめる。** 記録に開いている依頼があれば、`${CLAUDE_SKILL_DIR}/references/dialog-session.md` の「終わったかを確かめる」を通す
 
-issue を指さない依頼と、上の取り消し条件に当たると確かめられない問いは、人の答えを待つ。答えか応える行の付いた問いと依頼は、script が exit 1 で拒む。
+### goal の手順
 
-1. **herdr app を確かめ、goal を決める。** `printenv HC_TERMINAL_ID` で、このセッションが動く terminal の address を得る。空なら herdr app の terminal の外なので、herdr app の terminal の中で起動し直すよう案内して止まる。`hc` が見つからなければ、<https://herdr.dev> からの herdr app の導入も案内する — 対話用のセッションを別に起動できないと、対話がこのセッションに積もる。続けて `hc get <address>` を呼ぶ。失敗したら、出力を添えて案内して止まる。socket への接続の失敗なら、sandbox から `hc` と `herdr-app` を除外する設定 (`/swat-skills:setup` が提案する) を案内する。成功したら、記録を作るか開いたら address を「経過」に書く。同じときに、`herdr-app ls` の出力から自分の address の pane を引き、`herdr-app do pane.rename --pane <pane> --name 'goal <語>'` で、この pane に goal を進める役の名前を付ける (`<語>` は goal の識別子から先頭の日付を除いたもの)。出力は JSON で、`spaces[].tabs[].terminals[]` の要素が `terminal` (address) と `pane` を持つ。会話の圧縮や再開の後は呼び直して得る。`hc` と `herdr-app` のコマンドは 1 つずつ単文で呼ぶ — 複合コマンドにすると sandbox の除外に当たらず、socket に繋がらないことがある。記録を作るか開いたら (新しい goal では手順 2 の `driver create` の後)、`${CLAUDE_SKILL_DIR}/scripts/session-name.py set <goal の識別子> ${CLAUDE_SESSION_ID}` と `driver session-id <記録の path> --id ${CLAUDE_SESSION_ID}` を 1 回ずつ呼ぶ (`driver session-id` の失敗は「経過」に書いて先へ進む — worklist が出す transcript に効く)。出た名前は、この skill の hook が次の人の入力のときにこのセッションの名前にする。記録の session の id は前の id と置き換わる。worklist はその id の session の transcript を読んで人に見せるので、続けるセッションが書かないと前のセッションを出し続ける。
+1. **herdr app を確かめ、goal を決める。** `printenv HC_TERMINAL_ID` で、このセッションが動く terminal の address を得る。空なら herdr app の terminal の外なので、herdr app の terminal の中で起動し直すよう案内して止まる。`hc` が見つからなければ、<https://herdr.dev> からの herdr app の導入も案内する — 対話用のセッションを別に起動できないと、対話がこのセッションに積もる。続けて `hc get <address>` を呼ぶ。失敗したら、出力を添えて案内して止まる。socket への接続の失敗なら、sandbox から `hc` と `herdr-app` を除外する設定 (`/swat-skills:setup` が提案する) を案内する。成功したら、記録を作るか開いたときに address を記録に書く。同じときに、`herdr-app ls` の出力から自分の address の pane を引き、`herdr-app do pane.rename --pane <pane> --name 'goal <語>'` で、この pane に goal を進める役の名前を付ける (`<語>` は goal の識別子から先頭の日付を除いたもの)。出力は JSON で、`spaces[].tabs[].terminals[]` の要素が `terminal` (address) と `pane` を持つ。会話の圧縮や再開の後は呼び直して得る。`hc` と `herdr-app` のコマンドは 1 つずつ単文で呼ぶ — 複合コマンドにすると sandbox の除外に当たらず、socket に繋がらないことがある。記録を作るか開いたら、`${CLAUDE_SKILL_DIR}/scripts/session-name.py set <goal の識別子> ${CLAUDE_SESSION_ID}` を 1 回呼び、記録の「進めた session」に `${CLAUDE_SESSION_ID}` を、前の id を残して足す。出た名前は、この skill の hook が次の人の入力のときにこのセッションの名前にする。
 
-   args と同じ識別子の database file の記録があれば、その goal を続ける (手順 6 の「止まった goal を続けるとき」)。読める版と違う版の database file の記録 (script が「記録の形の版が違う」と返す) は続けず、続けられないと人に伝え、新しい goal として手順 2 から始めるかを問う。args と同じ識別子の記録が無ければ args を達したい結果として読み、手順 2 へ進む。ただし args が識別子の形 (日付で始まる ASCII の語) なのに記録が無ければ、新しく始めず、cwd の repo が合っているかを人に確かめる。args が無ければ、`${CLAUDE_SKILL_DIR}/scripts/goal-record.py driver list <記録の置き場>` で記録を引く。対象 repo の記録のうち、状態が受け入れ済みでも取り下げでもないものと、受け入れ済みで merge への追従を終えたと「経過」に書いていないものを挙げ、続けるか新しく始めるかを人に問う。版の違う database file の記録も、名前と読めない理由で挙げ、人がそれを選んだら、上の版の違う記録の扱いに従う。挙げる記録が無ければ、達したい結果を人に問う。
+   続ける goal か新しい goal かは、次で決める。
+   - args と同じ識別子の、`形の版` が `1` の記録がある: その goal を続ける。`${CLAUDE_SKILL_DIR}/references/resume.md` を Read して通す
+   - args が識別子の形 (日付で始まる ASCII の語) なのに記録が無い: 新しく始めず、cwd の repo が合っているかを人に確かめる
+   - args がほかの文: 達したい結果として読み、手順 2 へ進む
+   - args が無い: 対象 repo の置き場の記録から、終わっていないものを挙げ、続けるか新しく始めるかを人に問う。終わっていないのは、状態が受け入れ済みでも取り下げでもない goal と、「goal の終わり」に merge への追従を終えたと書いていない受け入れ済みの goal。`形の版` が `1` でない記録も、名前と読めない理由を添えて挙げる。挙げる記録が無ければ、達したい結果を問う
+   - `形の版` が `1` でない記録を、args か答えで選ばれた: 続けられないと人に伝え、新しい goal として手順 2 から始めるかを問う
 
-2. **goal 契約を合意する。** 関わる issue を tracker から読む。issue 置き場の決め方と issue の引き方は、`${CLAUDE_SKILL_DIR}/references/cl-plan.md` の「入力を読む」に従う。CL 置き場は cwd の repo とする。新しい goal では `driver create` で記録を作り、「記録の行を受け取る」の待ちを起こす。記録を作った時点から合意前で、案の作成前と撤回後もこの状態が続く。有効な案があるときだけ合意できる。以下の確認の扱いを決めてから、契約の 4 欄の案と、その案の起票・登録予定を下の手順で保存し、人に示す。
-   - 関わる issue の受け入れ条件と goal の結果を確かめる条件から、本番でしか確かめられない確認と人手でしか確かめられない確認を拾う。確認ごとに、goal に含めるか、範囲外で追うかを手順 4 で問う。配備を範囲外とした場合も、配備前に本番のログを読める主体の確認などは独立に扱う。同じ確認は issue をまたぐ場合や本番と人手の両方を要する場合も、一つの問いにまとめる。確認と問い番号の対応を「経過」に残し、再開時は既に積んだ問いと答えを使う。答えはこのセッションで扱い、案のどの欄に反映するかを「経過」に書く。
-   - 含めると決まった確認は、誰がどの環境で何を見れば完了と言えるかを受け入れ条件に書く。外で追うと決まった確認は範囲外の欄に書く。扱いが未決か、答えを案に反映していない間は、会話で合意を求めず、`driver contract --file` にも案を渡さない。既に案がある状態で確認の扱いを見直すときは、問いを積む前に `driver contract <記録の path> --withdraw-draft` で案を引っ込める。worklist に出ていた案への合意も当てられなくなる。反映を終えた案を改めて書いて示す。
+2. **goal 契約を合意する。** 関わる issue を tracker から読む。issue 置き場の決め方と issue の引き方は、`${CLAUDE_SKILL_DIR}/references/cl-plan.md` の「入力を読む」に従う。CL 置き場は cwd の repo とする。新しい goal では記録を `合意前` で作る。契約の 4 欄 (結果と理由・受け入れ条件・不変条件・範囲外) の案と、goal が引く issue と、起票の予定を記録に書き、人に示す。
+   - 関わる issue の受け入れ条件と goal の結果を確かめる条件から、本番か人手でしか確かめられない確認を拾う。確認ごとに、goal に含めるか、範囲外で追うかを判断待ちに積む。配備を範囲外とした場合も、配備前に本番のログを読める主体の確認などは独立に扱う。同じ確認は、issue をまたぐ場合や本番と人手の両方を要する場合も、一つの問いにまとめる
+   - 含めると決まった確認は、誰がどの環境で何を見れば完了と言えるかを受け入れ条件に書く。外で追うと決まった確認は範囲外の欄に書く。扱いが未決の確認か、答えを反映していない案がある間は、合意を求めない
    - 結果は、達したときに成り立つ状態で書き、進める作業の一覧で書かない — 作業の一覧は、作業を終えれば結果に届かなくても満たされる
    - 受け入れ条件は、結果が述べる状態が成り立っているかを確かめる条件として、誰が何を見れば満たしたと言えるかを書く。issue ごとの受け入れ条件の写しにせず、複数の issue をまたぐ結果を書く — issue の検査はその issue の範囲しか見ない。結果が「か」で複数の状態を許すなら、条件はそのどの状態でも満たせる形に書く (人が見送ると決めて理由が残っている状態を含める、など)。契約は合意の後に書き換えられないので、落とした状態に至った goal は条件を満たせず、人への問いが増える
    - 実動と模擬で観測できることが違う場合は、受け入れ条件に、模擬で十分な範囲と実動が要る範囲をそれぞれ書く。実動には、動かす入口 (skill の起動経路など)、対象の版、実行環境、必要なアクセス、何を観測すれば条件を満たすかを書く。模擬には、置き換える相手 (tracker など) とその範囲で観測することを書く。合意前に、必要な環境とアクセスを確保できるか確かめ、未確保のものと用意するために残る作業を案と一緒に示す。
    - 計測して得る量 (時間・割合・計測した件数) にしきい値を置く条件は、しきい値に届くかを人が合意の前に判断できる材料を添えて案に入れる。届かないしきい値も、契約を書き換えられないので最後まで残る。列挙した対象の全件を見る条件 (名指した issue がすべて closed になっている、など) は、測らなくても届くかを判断できるので、この決まりを当てない
-     - 材料は、基準値と内訳 (その値を縛っているものの実測) の 2 つ — 基準値だけでは届くかを判断できない。条件の文には基準値と、それを測った commit を書き、契約と一緒に固定する。内訳の実測は案と一緒に人に示す。基準値を採ったコマンドと出力と、内訳の実測は、`driver event` で「経過」に書く
-     - 合意の前に材料を測れない量には、しきい値を置かず、「計測値と、その値である理由が示されている」形の条件にする。その量を測ったら、計測値と、しきい値を置き直すかの問い (選択肢: このまま進める / 人が今の goal を取り下げ、新しい goal で合意する) を手順 4 で判断待ちに積む
+     - 材料は、基準値と内訳 (その値を縛っているものの実測) の 2 つ — 基準値だけでは届くかを判断できない。条件の文には基準値と、それを測った commit を書き、契約と一緒に固定する。内訳の実測は案と一緒に人に示す。
+     - 合意の前に材料を測れない量には、しきい値を置かず、「計測値と、その値である理由が示されている」形の条件にする。その量を測ったら、計測値と、しきい値を置き直すかの問い (選択肢: このまま進める / 人が今の goal を取り下げ、新しい goal で合意する) を判断待ちに積む
    - 不変条件のうち repo の規範 (CLAUDE.md・rules・規約の文書) に当たる内容は、規範を要約して写さず、規範の path と、その path を読んだ commit を書く。要約すると規範が許す例外が落ちて規範より狭い条件になり、合意した契約は書き換えられないので、規範だけで決まる判断が最後まで人への問いになる。path だけでは、規範の file が移動・改名・書き換えられると固定した条件が変わるので、しきい値の基準値と同じく commit を契約と一緒に固定する。その不変条件に照らすときは、固定した commit の規範を `git show <commit>:<path>` で読む
    - goal が引く issue の集合は契約に入れない (合意の後も足し引きする)
 
-   合意を求める前に、案と今回の起票・登録予定を `driver contract <記録の path> --file <契約案の JSON> --plan-file <予定の JSON>` で一緒に書く。予定が無ければ空の list を渡す。案を直したときも、その案の予定を同じ呼び出しで書いて示し直す。起票と割り当ては合意を待つ。
+   合意は「合意と受け入れを書く」で求める。起票と割り当ては合意を待つ。合意したら、下の「issue を足し引きする」で起票の予定を反映してから手順 3 へ進む。
 
-   記録した案と起票・登録予定を「版を指定した合意・受け入れ・差し戻し」の手順で提示し、合意を受ける。進行中になったら、`driver show` の `issue_plans` に出る合意済みの案の予定を「goal が引く issue の登録」に従って反映する。合意直後に中断したときもこの続きから行う。
+   **issue を足し引きする**
+   1. 足す・外す・契約外の確認を追うの別と、理由 (実装の中で分かった事実なら、その事実と、分かった issue か CL の ID) を、記録の「起票と登録の予定」に書く
+   2. 起票が要る項目は、同じ作業を追える issue と、本文に goal の識別子と予定の番号を持つ issue を tracker で探す。どちらも無ければ、対象 repo の issue の規範に従って起票し、本文に goal の識別子と予定の番号を書く
+   3. 参照を予定に書き、足すものは「対象の作業」へ移し、外すものは理由を添えて外す。契約外の確認を追う issue は、「契約外の追跡先」に書き、goal に足さない
+   4. 予定か対象の作業を変えたら、「対象の作業を最後に変えた時刻」を書き直す。受け入れ待ちの間なら、同じ書き込みで状態を進行中へ戻し、受け入れを求めた問いを閉じる
 
-3. **issue を進める。** `driver show` の `human_reports` に `pending` が true の報告があれば、`${CLAUDE_SKILL_DIR}/references/human-work.md` の「止まった報告を続ける」を先に通す。手順 6 の差し戻しで open CL に直しを渡す用件が残っていれば、同項のとおり扱う。通常の triage の対象を選ぶ前に、`${CLAUDE_SKILL_DIR}/references/follow-up-issue.md`「未反映の案を経過に残し、再開する」のとおり未解決の停止案を拾う。同書で旧案を見送った issue は、現行版を基準に通常条件で選び直す。復旧を続けている issue は重ねて投入しない。goal が引く issue の状態を tracker から引き、状態ごとに次へ回す。未処理の代行の問いか未完了の代行がある issue は、反映の途中で label が変わったものも含め、先に `${CLAUDE_SKILL_DIR}/references/delegated-issue-work.md` を Read して扱う。保留か未完了ならその issue だけを待たせる。
+   予定が残る間は、その issue の割り当てを待ち、受け入れ待ちへ進まない。ほかの作業は続ける。
+
+3. **issue を進める。** 先に、記録に残るものを次の順で片付ける。
+   - 「未処理の報告」があれば、`${CLAUDE_SKILL_DIR}/references/human-work.md` の「止まった報告を続ける」を通す
+   - 「停止案」があれば、`${CLAUDE_SKILL_DIR}/references/follow-up-issue.md` の「未反映の案を記録に残し、再開する」を通す
+   - 差し戻しで open CL に直しを渡す用件が残っていれば、手順 6 の差し戻しの項のとおり渡す
+   - 代行の問いか未完了の代行がある issue は、反映の途中で label が変わったものも含め、`${CLAUDE_SKILL_DIR}/references/delegated-issue-work.md` を Read して扱う。保留か未完了ならその issue だけを待たせる
+
+   続けて、goal が引く issue の状態を tracker から引き、状態ごとに次へ回す。
    - **`ready-for-agent`**: 並列の CL 実装で進める。名指しの集合は、この状態の issue のうち、issue を閉じる CL が open でも merged でもないものとする。`${CLAUDE_SKILL_DIR}/references/cl-plan.md` と `${CLAUDE_SKILL_DIR}/references/cl-agents.md` を両方 Read し、名指しの集合をその手順で通す (完了報告と merge への追従は、`cl-agents.md` が Read させる `references/merge-follow.md` に従う)。どの `references/` も、会話の圧縮や再開の後は読み直す。CL 計画が動いている間にこの状態に着いた issue は、`references/cl-agents.md` の「計画の修正」として足す
-     - **CL の人が判断する件**: CL エージェントの最終報告で CL が出たと知ったとき (CL を出した最終報告と、出した CL に用件を反映した最終報告) と、`references/delegated-merge.md` で merge 判定を当てるときに、その CL の説明文を tracker から引く。`## 人が判断すること` の節の番号つきの件のうち `### 人が答えた件` に無い件を、件 1 つにつき問い 1 つとして手順 4 で積む。CL の repo の「auto-merge」の宣言の有無によらない。問いの文・選択肢 (label と説明)・推奨は件の文から読み、手順 4 の「選択肢を次の判定に照らす」を通してから積む。最終報告に件の形を求めない — 人が merge を決めるときに読むのは説明文の件で、最終報告の写しは説明文と食い違いうる。件が変わる前後の `diff` の fence の素描を件の文が持てば、素描を問いの文へ逐語で写す — 人は worklist で差分から離れて問いを読む。件が選択肢を持たなければ、選択肢を「受け入れる」(説明: 件の変更をそのまま受け入れ、merge へ進める) と「差し戻す」(説明: 件の変更を受け入れず、CL を書き直す。件の文から読める、変更前の形か代わりの形のどちらへ直すかを書く)、推奨を「受け入れる」にする — 選択肢と推奨の無い問いは、推奨で答える操作で答えられない。問いの文の末尾には、答えが merge につながることを 1 文添える。文は、この CL の件の全部に答えが付き、答えで CL の変更が増えなければ、merge 判定のどの項目にも当たらなければこの CL を merge する、とする — 件への答えは merge の依頼として扱われる (手順 4)。`driver question` の JSON に `item` (`{"cl": "<CL の URL>", "number": <件の番号>}`) を付け、問いを上げた作業は CL の行の名前にする。同じ件の問いが既にあると script が exit 1 で拒んだら、その件は積み済みなので飛ばす — 同じ CL に用件を反映し直しても、同じ件を積み直さない
-     - `references/delegated-merge.md` で当てた merge 判定で当たった項目が「Consider がある」か「人が判断する件が残る」の片方か両方だけの CL は、次のとおり扱う。その CL に、次のどちらかがある間は、merge するかの問いを積まない: 答えの無い件の問い / 答えを渡すと「経過」に書いた件の答えのうち、それを置いた応える役 (その CL を書く CL エージェント) の最終報告をまだ扱い終えていないもの (起動を待たせている間を含む)。件に答えても、件が `### 人が答えた件` へ移るまでは、答えは CL に載っていない。最終報告が `見送り`・`返事待ち` でも、扱ったら扱い終えたものとし、その形の扱いに従う。`references/delegated-merge.md` が、merge 判定の人に返す・問う箇所を判断待ちに積むとするところでも同じで、前項の件の問いが代わる。答えの無い件の問いも、扱い終えていない応える役の最終報告も無ければ、merge 判定の「人へ返す」の根拠を添えて merge するかの問いを積む — 件の答えを CL へ反映し終えた後に当たった根拠 (説明文に写した答えが記録と逐語で違う、など) は、この問いのほかに人へ返す先が無い。ほかの項目にも当たったときは、`references/delegated-merge.md` のとおり問いを判断待ちに積む
-   - **`needs-grilling` に当たる label** と、triage が深掘りを要ると返した issue: 手順 4 の別の pane で深掘りする。決定が本文に書かれて `needs-triage` に着いたら、次項へ回す
+     - CL エージェントの最終報告で CL が出たと知ったときと、merge 判定を当てるときは、`${CLAUDE_SKILL_DIR}/references/cl-items.md` を Read し、CL の説明文の人が判断する件を問いに積む
+   - **`needs-grilling` に当たる label** と、triage が深掘りを要ると返した issue: 手順 4 の深掘りに渡す。決定が本文に書かれて `needs-triage` に着いたら、次項へ回す
    - **`needs-triage`** と、状態の label が無い issue: その回の対象をまとめて、`${CLAUDE_SKILL_DIR}/references/follow-up-issue.md` の「goal の triage」を通す。反映済みで状態が動いた issue は、返った状態でこの手順をもう一度当てる。前提待ち・据え置き・未完了は同じ根拠で直ちに再投入せず、返った理由を報告して残りを進める。外側の判定は同書のとおり扱う
    - **`ready-for-human` の代行できる作業**: issue のコメントから本文整理などの用件を特定でき、対象 repo の規範と権限の範囲で代行できるなら、`${CLAUDE_SKILL_DIR}/references/delegated-issue-work.md` を Read し、操作への承認を先に問う。
    - **`ready-for-human`**: issue のコメントから、人に残っているのが人手の作業か、人が選ぶ判断 (規範の文案を通すかなど、どちらにするかを人が決めること) かを読み分ける。判断は、次項のとおり問いにする。人手の作業は、`${CLAUDE_SKILL_DIR}/references/human-work.md` を Read し、同書のとおり人に宛てた依頼を書き、応えを受領して再判定へ渡す
-   - **`needs-info`・`wontfix` の issue と、`tracking-issue` に当たる label の issue**: 人に要ること (見送るかを含む) を問いにして、手順 4 で判断待ちに積む
-   - **closed の issue と、見送ると人が決めた issue**: 進めない。見送りは理由を「経過」に書く
+   - **`needs-info`・`wontfix` の issue と、`tracking-issue` に当たる label の issue**: 人に要ること (見送るかを含む) を判断待ちに積む
+   - **closed の issue と、見送ると人が決めた issue**: 進めない。見送った理由は「対象の作業」のその issue に書く
 
-4. **判断待ちに積み、人に答えてもらう。** 問いを `driver question` で書く。JSON は `{"question": <問いの文>, "options": [{"label": <選択肢>, "description": <その選択肢を選ぶと何が起きるかの説明>}], "recommendation": <選択肢の label の 1 つか null>, "raised_by": <問いを上げた作業>}`。推奨には選択肢の label をそのまま書き、推奨する理由は問いの文に書く。推奨する選択肢が無い問いは推奨を null にする。worklist で選んだ答えは選択肢の label として届く。問いは会話でも示す。設計 doc の方針を問う問いと、人が対話して決めたいと言った問いと、深掘りは、別の pane の対話用のセッションで人と決める。問いに答える pane は、深掘りとは別に goal ごとに同時に 1 つにし、対話で決める答えの無い問いをまとめて渡す。pane が開いている間に積んだ問いは、その pane を閉じた後に次の pane で渡す。深掘りは束ごとに 1 つの pane にし、問いと混ぜない。
+4. **長い対話を別の pane で行う。** 深掘りと、人が対話して決めたいと言った問いは、`${CLAUDE_SKILL_DIR}/references/dialog-session.md` を Read し、別の pane のセッションに渡す。ほかの問いは「人に問い、答えを受ける」で受ける。
 
-   **選択肢を次の判定に照らす**: 積む前に、推奨でないものと CL の件から読んだものを含む選択肢ごとに、それが選ばれた後の判定 (triage・`ready-for-agent` の検査・CL への反映・merge 判定など) に要る情報が、答えと既存の記録で揃うかを照らす。揃わない選択肢は、決める中身を持つ選択肢に書き直すか外す。推奨は残った選択肢から選び直し、推奨できるものが無ければ null にする。選択肢が残らなければ、答えに書いてほしい値を問いの文で挙げて文で答えてもらう。選択肢の無い問いは、問いの文が求める答え方を同じく照らす。
+   人が「答えた」と言ったのに答えが見つからなければ、issue の本文と、archive 済みを含む thread を読む。無ければ、会話か Inbox で答え直してもらう。別の場所で言った答えを代わりに書かない。
 
-   照らし終えたら、問いを書く前に `driver event` で照合を「経過」に残す。問い直しの行を書く前にも、残る点について同じ照合を残す。書く項目:
-   - 問いを上げた作業と問いの要旨
-   - 次の判定と、それに要る情報
-   - 選択肢か答え方ごとに、得られる情報と足りるか
-   - 外すか書き直した選択肢と、その理由
+5. **証拠をそろえる。** goal が引く issue がどれも、closed か、issue を閉じる CL が ready で出ているか、見送った理由が記録にある状態になり、起票と登録の予定が残っていないときに始める。受け入れ条件を 1 つずつ下の観測先で確かめ直し、判定を付けて「証拠」に書く。前に `満たした` と判定した条件も確かめ直す。実装役の報告を観測の代わりにしない。条件の今の判定は、確かめた時刻の最も新しい証拠の判定とする。
+   - 満たさない条件は、下の「merge のたびの確かめ」と同じく直しの依頼か起票に振り分け、手順 3 へ戻る
+   - 次がそろったら、状態を受け入れ待ちにし、「合意と受け入れを書く」で受け入れを求める。見送った issue と理由も示す
+     - どの条件も、今の判定が `満たした` か、未達のまま進むという人の答え (下の「満たす道が無くなった条件」) がある
+     - どの条件の今の判定も、記録の先頭の 2 つの時刻より後に確かめたものである
+     - 起票と登録の予定が残っていない。契約の範囲外の確認に、「契約外の追跡先」がある
+   - **観測先**: 対象 repo で `git fetch <remote> <既定 branch>` を呼び、`git worktree add --detach <作業ツリーの外の path> <remote>/<既定 branch>` で一時の作業ツリーを作って観測する。`<remote>` と `<既定 branch>` は「手元の既定 branch を進める」の 1 と同じ。手元の既定 branch と main checkout は、未 commit の変更や push していない commit を持ちうるので観測先にしない。この手順の確かめ直しでは、ready で未 merge の CL の変更も取り込んでから観測する — 複数の CL がそろって初めて成り立つ条件も、こうすれば観測できる。CL の branch を `git fetch <remote> <CL の branch>` で引き、一時の作業ツリーで `git merge --no-edit <remote>/<CL の branch>` で取り込む。証拠の観測した事実には観測した commit の SHA (`<remote>/<既定 branch>` と、取り込んだ CL の head) を書き、CL を取り込んで確かめた証拠の「対象」にはそれらの CL を書く。fetch が失敗した回は確かめを書かず、失敗したコマンドと出力を人に伝えて、次の turn に同じ確かめをやり直す。merge が衝突したら、衝突した CL の変更が要る条件の確かめを書かず、衝突した CL と出力を人に伝える。衝突した作業ツリーは `git merge --abort` で戻してから、次の CL の取り込みか観測へ進む。一時の作業ツリーは、使い終えたときも、確かめを見送った回 (fetch・merge の失敗など) と途中で止めた回も、`git worktree remove --force <path>` で消す
+   - **実動と模擬の証拠**: 契約の条件が求める入口・版・環境で確かめ、実行した入口と環境、模擬した相手と範囲、観測結果を「証拠」の観測した事実に書く。実動が要る範囲の判定には、その範囲を動かした結果を使う。merge の時点でまだ観測できない条件は次項のとおりとし、理由と次に確かめる契機を記録の「次の一手」に書く。受け入れ前の確かめでは、実動の証拠が不足している条件を満たしたと数えず、不足の理由と今後観測できるかに従って扱う。
+   - **merge のたびの確かめ**: この手順の冒頭の条件 (issue がどれも片付く) を待たずに当てる。goal が進行中の間、merged の CL が増えたのを見た turn に、上の観測先 (CL を取り込まない) で受け入れ条件を確かめる。その時点で観測できる条件ごとに、判定を付けた証拠を書く。goal が引く issue が片付くまで観測できない条件には書かない。この確かめは状態を変えない。`まだ満たしていない` の条件が、goal が引く残りの issue の作業では満たせないと分かったら、手順 2 の「issue を足し引きする」で足りない作業を起票して goal に足し、手順 3 で進める。残りの issue の範囲の作業で満たせる条件 (open の CL が issue の求めるものを満たしていない、など) は起票せず、その CL に直しを依頼する。満たす道が無い条件は「満たす道が無くなった条件」で扱う
+   - **合意後に見つかった確認**: 先に固定済みの契約に照らす。作業を足せば満たせる受け入れ条件は、直しの依頼か起票に回す。作業を足しても満たせない受け入れ条件は「満たす道が無くなった条件」で扱う。契約外の確認は、独立して追える issue を手順 2 の「issue を足し引きする」で決める。直しの依頼も、受け入れ待ちの間に見つけたなら、同じ手順で予定に書いて状態を進行中へ戻す
+   - **満たす道が無くなった条件**: 起票や直しで足せる作業では満たせないと合意の後に分かった条件 (前提が変わった・しきい値に届かないと測れた・不変条件か範囲外を破らないと満たせない、など) には、作業を足さない。満たせないと見た観測を、判定 `満たす道が無い` の証拠に書く。対象には、満たす道を無くした変更か、満たせないと測った issue・CL・commit を書く
+     - 扱いをまだ問うていなければ、条件の文を逐語で載せて判断待ちに積む (選択肢: 人が今の goal を取り下げ、新しい goal で合意する / 未達と明示したまま受け入れの問いへ進む)
+     - 未達のまま進むと、その問いだけへの人の答えで決まった条件は、受け入れ待ちへ進む判断では `満たした` と同じに数える。一括の答えから読んだだけなら、この問いだけへの答えを求める。受け入れの問いでは未達と書き、人の答えを添える
+     - 取り下げると答えたら、その言葉で手順 6 の取り下げに従う
+     - どちらの答えも契約を書き換えず、受け入れにも数えない
 
-   選択肢の作り方:
-   - 設計の決定を実装へ送る選択肢 (「実装で決める」など) を出せるのは、その決定を残しても設計 doc に適合し、合否を観測できる受け入れ条件が揃い、triage が `ready-for-agent` と判定できるときだけにする。例: 名前を取得できない項目の表示が決まらず合否を確かめられないなら、「『(名前なし)』と出す」「項目を隠す」のように、表示の中身を選択肢にする
-   - 設計の決定が残らず、内部の実装方法だけが決まっていない issue は、問いを積まずに triage へ進める。CL の件は、残るのが実装方法だけでも問いを積む
+6. **人の受け入れを受ける。** CL が全部 merge されていても、検査が全部通っていても、人の受け入れの言葉が無ければ受け入れ済みにしない。
+   - **受け入れ**: 「合意と受け入れを書く」で書く。open の CL が残っていれば、`references/merge-follow.md` の「merge に追従する」だけを、全部の CL が merged か closed になるまで続ける。終えたら記録の「goal の終わり」に書き、手順 7 へ進む。open の CL が無ければ、その turn に進む。この間に `ready-for-agent` になった follow-up issue は goal に足さず、発話で人に伝えるだけにする
+   - **差し戻し**: 言葉と理由を記録に書いて状態を進行中に戻し、「最後に進行中へ入った時刻」を書く。同じ書き込みで、理由が求める作業を手順 2 の「issue を足し引きする」の予定に書く。予定を反映してから手順 3 へ戻る。証拠の取り直しだけで応えられるときは、手順 5 で確かめ直す
+     - open CL への直しは、`references/cl-agents.md` の「CL エージェントとの受け渡し」で、差し戻しの理由と直す範囲を既存 CL の応える役へ渡す
+     - closed の issue か merged の CL に追加の変更が要れば、その参照を理由に添え、残る作業を追う issue を足す
+   - **取り下げ**: 言葉を記録に書いて状態を取り下げにする。開いている対話の pane を閉じ、CL の見張りを止め、答え待ちの問いを閉じる。動いている CL エージェントがあれば、止めるか、新しい goal で続けるかを人に問う。止めるときの未 commit の変更・push 済みの branch・出した CL の扱いは、`${CLAUDE_SKILL_DIR}/references/cl-agents.md` の「計画の修正」で行を外すときに従う。扱い終えたら手順 7 へ進む
 
-   **答えを次の判定から読める場所に置く**: issue の実装に効く答えは、worklist とこのセッションで受けたものも、実装が始まっていない issue (「経過」に起動の行が無く、issue を閉じる open の CL も無い) なら `swat-skills:issue-tracker-operations` の本文の書き換えの手順で issue の本文に書いてから、手順 3 を当て直す。設計の決定を問い直すときは、返事に、確定済みの判断とその答えの行の id を書き、残る点だけを問う。答えが揃ったら、有効な判断のすべてを問いを上げた作業へ渡す。最後の答えの行は下の渡し方で渡し、問い直す前に確定した判断は、`driver relay` が写さないので、`driver show <記録の path> --question Q<n>` の出力から作業ツリーの外の 2 つの file に分けて写す。答えの file には `jq -j '.set_aside[] | select(.ref == "<table>:<id>") | .text'` の出力を、もう 1 つの file には `jq '{options, recommendation}'` の出力を受ける。答えの file の path を渡し、確定した答えの行の id を出典にして、もう 1 つの file を出典の `question_file` に指す。確定した答えの行の id は「経過」にも書く。
-
-   **深掘りの束と同時に開く数**
-   - **束**: 深掘りが要る issue のうち、同じ判断を必要とするものを 1 つの束にまとめ、ほかは 1 件で 1 つの束にする。束 1 つを、深掘りの依頼 1 つで渡す。ほかの束か問いの決定が前提になる束は、その決定が出るまで待たせる。進行中の束と同じ判断を必要とする issue が後から増えたら、その束の決定を待つ束にする。束の issue と、待つ決定があればその束か問いを「経過」に書く
-   - **上限**: 同時に開く深掘りのセッションは、人が最後に指定した数まで、指定が無ければ 3 つまでにする。人が数を指定するたびに、その数を「経過」に書く。上限は goal 契約に入れず、変えても合意し直さない。上限を下げても開いている対話は閉じず、開いている数が新しい上限を下回るまで次を起動しない
-   - **開いている数**: `driver show` の `requests` のうち、本文が下の **深掘り** の依頼文である行で、宛先が下の「turn を始めるたびに」の段落の「動いている」に当たるものを数える。問いに答える pane は数えない。続けるセッションでも同じに数える — 対話のセッションは、起動したセッションが終わっても残る
-   - **起動**: 開いている数が上限より少なく、着手できる束がある間は、人の指示も進行中の束の終わりも待たずに、下の 1〜4 で束を起動し続ける。4 の acknowledgement を待たずに次の束へ進む。着手できる束には、空きを待っている渡し直しの束も数え、新しい束より先に起動する。応える行の無い深掘りの依頼がある issue は、新しい束にせず、下の「turn を始めるたびに」の段落のとおり扱う。この条件は、深掘りを始めるとき、深掘りの pane を閉じたとき、答えか決定が届いたとき、issue を足したとき、goal を続けるときに確かめ、起動できる束を残して turn を終えない
-
-   対話用のセッションへは、次の順で渡す。
-
-   1. 依頼を書く: 先に「手元の既定 branch を進める」を行う (進められなくても、その節の 3 のとおり先へ進む)。名前は `${CLAUDE_SKILL_DIR}/scripts/dialog-name.sh <goal の識別子> <n>` の出力をそのまま使う (`<n>` は「経過」に書いた対話のセッションの名前の数に 1 を足した数。自分の terminal の address は数えない)。字数は数えない — hc は a-z 0-9 `-` `_` の 1〜32 字でない名前を拒み、script はその形に収めて出す。依頼文を `driver request --to <名前>` で書き、出力の行の番号を得る。書いたらすぐ、名前を「経過」に書く
-   2. セッションを起動する: 先に `herdr-app ls` を呼ぶ。`terminal` が手順 1 で得た自分の address である要素の、space の id (`spaces[].id`) と tab の id (`spaces[].tabs[].id`) を引く。値は「経過」に書かず、起動のたびに引く — 人が goal を進める pane を別の tab や space へ移した後も、親が今いる場所に出すため。続けて `hc run --bg --parent <手順 1 で得た自分の address> --outlive-parent --no-notify --label herdr.space=<引いた space の id> --label herdr.tab=<引いた tab の id> --name <名前> --cwd <対象 repo の絶対 path> -- claude --name <名前> --model opus --effort medium '<合図>'` (文中の `'` は `'\''` と書く)。最初の合図は起動の task (担当への最初の prompt) に載せる — 起動中の agent への `hc send` は落ちることがある。`--parent` で対話のセッションはこのセッションの子になり、herdr app の agent の一覧でこのセッションの下に並ぶ。`--outlive-parent` でこのセッションが終わっても残り、`--no-notify` で hc が子の状態の note をこのセッションへ打ち込まなくなる。2 つの `--label` は、人が別の space を見ていても、対話の pane をこのセッションの pane と同じ space の同じ tab に出す (label が無いと pane の無い子として隠れる)。担当の起動引数は冒頭の手順で決めた model と effort に合わせる。出力の address を、依頼の行の番号と名前を添えて「経過」に書く。`hc run` が失敗したら、下のコマンドの失敗と同じく扱う。その名前は「経過」にあって `hc get` が `not_found` を返すので、依頼は下の「turn を始めるたびに」の段落で次の名前へ 1 回だけ渡し直される。渡し直した依頼の起動も失敗したら、同じ段落のとおり人に伝える。合図には依頼文を含めない。合図は、`<goal-record.py の絶対 path> dialog read <記録の path> <行の番号>` で依頼を読み、読んだら同じ script の `dialog ack <記録の path> <行の番号> --source claude` を実行するよう頼む 1 文にする。起動する担当が Claude でなければ、`--source` の値を `swat-skills:transcript-query` の入力元の名前に替える。振り返りは、この参照先から対話を辿る
-   3. pane に名前を付ける: `herdr-app ls` の出力から、`terminal` が 2 の address である要素の `pane` を引く (`adopt:p:t43` のような形になる)。その `pane` に `herdr-app do pane.rename --pane <pane> --name '↳ 問い'` (深掘りなら `'↳ 深掘り #<issue の番号>'`。束の issue が複数なら番号を並べる) で、goal を進める pane から開いた対話の pane と、その役割が分かる名前を付ける
-   4. 届いたかを待つ: `driver wait-ack <記録の path> <行の番号> --timeout 120` を Bash の `run_in_background` で走らせる。exit 3 (時間切れ。依頼の行に acknowledgement が付かない) なら、合図だけを `hc send <名前> '<合図>'` で 1 回送り直して同じく待つ。`hc send` に `--wait` は付けない — 人との対話が終わるまで戻らず、中継が止まる。それでも exit 3 なら、または exit 1 (記録の規則に反する・読めない。stderr が理由) なら、下のコマンドの失敗と同じく扱う。深掘りの手順は、このセッションから起動しない — 依頼の行を読んだ対話用のセッションが自分で起動する (下の依頼文の **深掘り**)。合図の送り直しで深掘りが 2 回始まらないように、依頼文は起動を依頼の行の acknowledgement と同じ 1 回に結び付ける。届いたかは依頼の行の acknowledgement だけで決め、画面を読んで決めない — 依頼文は記録に 1 行しか無いので、合図が 2 回届いても依頼は 1 つで、届かなかった合図を届いたと読むこともない
-
-   どれかのコマンドが失敗したら、失敗したコマンドと出力を「経過」に書き、人に伝え、その問いに依存する作業だけを待たせ、ほかは進める。ただし次の失敗は「経過」に書くだけで先へ進む: 手順 1 の `herdr-app ls` と `herdr-app do pane.rename`、4 の 3 の `herdr-app ls` と `herdr-app do pane.rename`、手順 1 の `session-name.py set`。どれも pane の置き場か名前を決めるだけで、依頼と合図の届き方に効かない。4 の 2 の直前の `herdr-app ls` が失敗したか、自分の address を持つ要素が無いとき (2 つの `--label` を付けずに 4 の 2 を起動する。pane は出ない) と、4 の 3 で 2 の address を持つ要素が見つからないときも、「経過」に書いて先へ進む。この 2 つでは、対話のセッションの名前と、herdr app の agent の一覧から開けることを、このセッションの発話で人に伝える — pane が無いと、人は対話のセッションを開く場所を知らない。
-
-   依頼文は用途で分ける。どれにも、記録の path と `<goal-record.py の絶対 path>` を書き、終えたら同じ script の `dialog notice <記録の path> --request <依頼の行の番号> --file <知らせの file>` で知らせを書くよう頼む (知らせの file は作業ツリーの外に書かせる)。知らせを書けば、このセッションの待ちが終わって起きるので、知らせを画面へ送らせない。このコマンドが失敗したら、知らせの全文を人に示し、それを goal を進めるセッションに伝えるよう頼むことも書く。全文には、依頼の行の番号と、どの問い (`Q<n>`) への答えの知らせか依頼を閉じる知らせかを添えさせる。
-   - **深掘り**: 依頼文には、束の issue すべて (`<issue 置き場>#<N>`) と上の知らせの指示を書く。束の issue が複数なら、この項の `<issue 置き場>#<N>` はどれも、全 issue の参照を空白で並べたものにする。あわせて、共通の判断は人に 1 度だけ問い、issue ごとに違う点は分けて決め、決定を各 issue の本文に書くよう頼む。知らせは、束の全 issue を終えてから 1 つ書かせる。`dialog ack` が exit 0 で終わったら (参照先を残せなかった warning が出ても)、同じ turn の中で Skill tool で `swat-skills:design-grilling` を args `<issue 置き場>#<N>` で invoke するよう頼む。`dialog ack` が「既にある」で exit 1 になったら、その依頼は読み終えたものなので、起動も下の 1 行の提示もしないことも書く。`dialog ack` が exit 0 で終わった後に起動できなかったら、人がそのセッションに打てば起動できる 1 行 (`/swat-skills:design-grilling <issue 置き場>#<N>`) を人に示すよう頼む。示したら、同じ 1 行を code span に入れて file に書く (worklist は知らせを markdown として描く)。その file を `dialog human-notice <記録の path> --request <依頼の行の番号> --file <file>` で人に宛てた知らせとして書いてから、turn を終えるよう頼む。画面に示しただけの 1 行は、その後の出力で流れるが、人に宛てた知らせの行は worklist に残る。`dialog notice` で深掘りの知らせが書かれると、worklist は人に宛てた知らせを出さなくなる。深掘りの知らせは `深掘り済み <issue 置き場>#<N>` とする
-   - **問いへの答え**: 依頼文には、問いごとに番号・問い・選択肢と推奨・文脈を読める先 (issue と CL の参照) を書き、人と対話して全部の問いの答えを決めるよう頼む。問い直した問いに確定済みの判断があれば、その判断と答えの行の id も書き、残る点だけを決めるよう頼む。手順 3 の代行を問う問いへの答えは知らせで返すよう頼み、tracker の操作はこのセッションで行う。ほかの問いで issue の実装に効く答えは、`swat-skills:issue-tracker-operations` の本文の書き換えの手順で、その問いの知らせより先に、その issue の本文に書かせる。CL エージェントを起動済みの issue (「経過」に起動の行がある) と、issue を閉じる open の CL がある issue の本文は書き換えさせない — 書き換えると状態の label が動き、実装中の issue がもう一度割り当てられる。知らせは問いごとに 1 つ、`--question Q<n>` を付け、答えを決めた人の言葉の逐語 (複数行でもよい) を file に書かせる — 要約を受け取ると、人が言っていない文を人の答えとして扱うことになる。問いごとの知らせを全部書いたら、`--question` を付けない知らせを 1 つ書かせる — 依頼は、この知らせで閉じる
-
-   `driver unread` が出した行のうち、`qid` を持つ行 (worklist の答えと、`--question` を付けた知らせ) の `text` を、その問いへの人の答えの逐語とする。worklist の答えの行から問いへの答えが決まらない (人が確認の問いを返した・どの選択肢にも当たらない文を書いた、など) ときは、推測で答えを決めて渡さない。人の文への返事を作業ツリーの外の file に Write で書き、残る点の照合を「経過」に残し、`driver reading <記録の path> <table>:<id> --question Q<n> --unresolved --reply-file <file>` で問い直しの行を書いてから、その答えの行 (`<table>:<id>`) に `driver ack` で acknowledgement を書く。同じ問いに、読んでいない人の答えがほかにあれば (script が exit 1 で拒む)、先にその答えを扱い、その答えで決まるなら、問い直しの行を書かずに決まらなかった行へ `driver ack` を書く。その答えからも決まらなければ、その答えに `driver ack` を書いてから、最後に届いた答えの行で問い直しの行を書く。返事は、人の文に応え (確認の問いなら、その問いに答える)、人が何を答え直せばよいかが分かる文にする — worklist handler は、問い直した項目 に、人が送った答えと返事を書かれた順に出す。その行は、答えが揃うまで問いを上げた作業へ渡さず (`driver relay` が拒む。確定した部分の渡し方は「答えを次の判定から読める場所に置く」に従う)、同じ問いを新しい問いとして積み直さない — 問いは worklist の対応待ちに戻り、人が答え直した行が届いたら、ほかの答えの行と同じく渡す。知らせとこのセッションで受けた答えには、問い直しの行を書かない (script が拒む) — どちらも人と話している session が、その場で聞き返して答えを決めてから書く行である。会話と worklist の答えが競合したら「記録の行を受け取る」のとおり、同じ判断を二度反映しない。答えを、goal の識別子・問いの番号 (`Q<n>`)・その答えの行 (`table` と `id`) を答えの出典として添えて、問いを上げた作業へ渡す。CL エージェント以外へ渡した答えは、渡し終えたら `driver unread` が出したその答えの行に `driver ack` で acknowledgement を書く。CL エージェントへ渡す答えは、下の `driver relay --ack` が写すのと同じ操作で acknowledgement を書く。`driver ack` を別に呼ぶと、acknowledgement が既にあるので exit 1 で終わる。CL エージェントへ渡す答えは、先に、写す答えの行 (`<table>:<id>`) と宛先の行の名前を「経過」に書く — 起動を待たせている間に止まっても、続けるときに、起動の行 (手順 3) に無い答えを「経過」から引ける。続けて `driver relay <記録の path> <table>:<id> --out <作業ツリーの外の file> --question-out <作業ツリーの外の別の file> --ack` を呼ぶ。答えの本文と答えた問いの選択肢と推奨を file へ写すことと、acknowledgement を書くことを、この 1 つの操作で行う。写しと acknowledgement を別のコマンドで行うと、写しが失敗しても acknowledgement だけが付き、worklist は届いていない答えを受け取り済みと出す。`--ack` なら、どちらかの file に書けなければ acknowledgement を書かず、行は `driver unread` に残る。出力の `file` と `source` を、`${CLAUDE_SKILL_DIR}/references/cl-agents.md` の「CL エージェントとの受け渡し」の、判断待ちへの人の答えの path と出典として起動の入力に置く — script が答えの本文と選択肢と推奨を記録から逐語で写すので、どちらも打ち直して自分で書かない。`source` の `question_file` は選択肢と推奨を写した file の path で、受け手は、推奨を指す答えを、自分が出した提案の推奨でなくその file の推奨で読む。次の行は、`--ack` を付けると script が写さずに exit 1 で拒むので、付けずに写す: session で受けた答えと答えの当てはめ (どちらも `driver:<番号>`)・acknowledgement 済みで `driver unread` に出ない行 (渡し直しなど)。一括の答えの行の acknowledgement は、下の一括の答えの段落のとおり `driver ack` で書く。CL エージェントは Consider への答えの出典を CL の説明文に載せる。merge 判定で出典を引くときは、`driver show <記録の path> --question Q<n>` の `answers` から `via` と `row` が出典と同じ行を読む。問い直す前に確定したと「経過」に書いた行は、`set_aside` から読み、確定済みの判断の出典として照合する (1 つの問いが答えの行を複数持ちうるので、問いの番号だけでは採った答えが決まらない)。出典が答えの当てはめ (`driver:<番号>` で、`readings` に `row` が同じ番号の行がある) なら、その行と、その `source` の元の一括の答えを `bulk` から読む。人が承認した文面の添え方と、答えを受けた後の続きは、問いを積んだ `references/` の項に従う。その pane の依頼に応える知らせ (問いへの答えの依頼なら `--question` を付けない知らせ) が届いたら、下の「pane を閉じる」のとおり閉じる。その依頼で渡した問いに答えの無い問いが残っていれば、次の pane で渡す。深掘りの決定は issue の本文から読む。
-
-   手順 3 の代行を問う問いへの答えは、このセッションで受け取り、`${CLAUDE_SKILL_DIR}/references/delegated-issue-work.md` に従って扱う。
-
-   CL の件の問いへの答えも、上の渡し方でその CL の行へ渡す。答えを受けた後の続きは、問いを積んだ `references/` の項でなく、この段落に従う。用件は、件を `### 人が答えた件` へ移し、答えが求める変更を CL に足すこととする。 起動の入力に、渡す直前の head と下の「答えの反映後のレビューと merge」の応える役の手順を添える。その CL に最初に答えを渡すときに、渡す前の CL の head の SHA を「経過」に書く。CL の件の問いの全部に、判断待ちで答え (選択肢を持つ答えの当てはめを含む) が付き、答えを渡すと「経過」に書いた件の答えのすべてについて、それを置いた応える役の最終報告を扱ったら、CL の説明文を tracker から引き直す。最終報告の 1 行目の形と説明文の件で、次の項のうち当たるものに進む (答えた件が移っていない項と、問いを積んでいない件がある項は、両方に当たれば両方を行う)。
-   - **レビュー記録の不足で止まった報告**: 最終報告の 1 行目の形によらず、未確認・未投稿の範囲と理由、保存出力を下の「親の照合と補完」に渡す。移っていない件や未回答の件があれば、記録を補ってもそのまま merge の判断には進めない
-   - **それ以外の `見送り`・`返事待ち`**: 代行にも渡し直しにも回さず、その形の扱いに従う。渡し直した後の最終報告でも同じで、次項の、移っていない件を根拠にした merge するかの問いは積まない
-   - **`CL` で、答えた件が `### 人が答えた件` に無い**: 人の答えは CL に載っていない。渡し直していなければ、移っていない件の答えを、同じ答えの行 (`driver relay` の出典) で出して、その CL に応える役へ渡し直す。渡す前に、渡し直す答えの行と宛先の行の名前を、渡すときと同じ形に「渡し直し」の語を添えて「経過」に書く — この記録があれば、渡し直し済みと読む。続けるときに写し直した答えの記録と見分けるため、語を添える。その件の問いは積み直しを script が拒むので、渡し直さないと代行にも問いにも進まない。渡し直し済みなら、代行に回さず、答えの無い件の問いが無いときに、移っていない件の番号を根拠に添えて、その CL を merge するかの問いを積む — 同じ答えで移らない件は、答えの当てはめに人の判断が要る
-   - **`CL` で、手順 3 の CL の人が判断する件の項が積む件のうち、まだ問いを積んでいない件がある**: その件には人がまだ答えていない。代行に回さず、その件を手順 3 の CL の人が判断する件の項のとおり問いに積む
-   - **`CL` で、`## 人が判断すること` の番号つきの件の全部が `### 人が答えた件` にある**: `references/delegated-merge.md` が指す `merge-check.md` の「対象と控え」に従って現在の head と target を取り直す。「経過」にある最初の答えを渡す前の head を `--recorded-head` に渡し、`check --purpose delegated` を実行する。答えへの反映では `--explicit-request` を付けない。下の「答えの反映後のレビューと merge」に進む。
-
-   **答えの反映後のレビューと merge**
-
-   1. **応える役の用件**。答えの反映と指摘の修正を commit する。CL 自身の変更を足したら、既存 playbook のレビュー工程で、playbook の「件のための独立レビュー」の対象 2 として、同項の範囲を確認する。補完を頼まれたときも範囲の選び方は同じとする。
-      - 実際の target とレビュー予定の head に対して、投稿前の出力を渡さずに `check --purpose delegated --recorded-head <依頼を渡す直前の head>` を走らせ、`posted_review` とコメントを照合する。push 前なら CL の file の写しの head をレビュー予定の commit に合わせる。同じ head への必要な範囲を読み、必須の観点が揃う投稿済みの巡を再利用する。保存した完全な出力があれば、範囲と観点を照合してコメントに投稿する。説明文にだけ載る完全な出力もこの扱いに含む。
-      - 現在の分岐点から head までの記録を端点のつながりで補えるなら、不足する追加分をまとめて独立レビューする。全差分の巡が欠けるか、端点をつなげられない場合は、現在の target と head の分岐点から全差分を独立レビューし、追加分の巡を兼ねる。playbook が起動する `swat-skills:review-stage` には実際の target を `base=<remote>/<target>` に渡す。指摘の修正でさらに増えた差分は上限内でレビューし、結果をコメントに投稿する。
-      - 報告には、現在の head・target、レビュー済みの SHA 範囲とコメントの URL を載せる。レビューの上限・必須の観点の欠落・投稿失敗があれば、未確認か未投稿の範囲と理由、再投稿に使える保存出力の場所を載せる。
-   2. **親の照合と補完**。応える役の報告を受けたら、先の merge 判定の手順で head と target を取り直す。最初の件への答えを渡す前の SHA を `--recorded-head` に使い、投稿前の出力を渡さずに `check --purpose delegated` を走らせる。`${CLAUDE_SKILL_DIR}/../playbook-implementation/references/review-to-pr.md` の「件のための独立レビュー」を Read し (会話の圧縮や再開の後は読み直す)、次の分岐を決める。項目 6 に当たらず、同項の対象が `posted_review.unreviewed` に残らず、全件の答えが説明文に移っていれば、説明文だけの更新や target の取り込みも含め、同じ控えを渡して `references/delegated-merge.md` に進む。`--explicit-request` は付けず、項目 2・4・5 の判断も代行の判定に委ねる。
-      - 「件のための独立レビュー」の対象が `posted_review.unreviewed` に残る場合は、項目 6 に当たらなくても、代行にも merge するかの問いにも進む前に、下の補完でその範囲のレビューを通す。対象に当たる commit は、説明文の件が挙げる戻す変更と、応える役の報告の commit で見分ける。
-      - 項目 6 に当たる場合は、報告の範囲とコメントの URL を `posted_review.rounds` と照合する。`posted_review.full_round` があり、`posted_review.unreviewed` が空で、必須の観点を確認できたときに全差分と追加分の記録が揃う。項目 2・4・5 に当たるときは、その根拠に対応するレビュー記録も補う。
-      - 記録を補える間は、保存出力の投稿か不足する範囲の独立レビューを応える役に渡し、戻ったら再照合する。最初の再試行の前に有限の上限を「経過」に書き、投稿だけの再試行も数える。同じ用件で head や target が前進しても数え直さない。上限までに補えないか判定を実行できない場合は、merge するかの問いは積まずに、未確認の範囲と理由と保存した出力の場所を「経過」に書く。同じ内容に CL の URL と、人に頼むこと (投稿かレビューを妨げている原因の解消など。merge と、merge するかの判断は頼まない) を添え、`${CLAUDE_SKILL_DIR}/references/human-work.md` を Read して「依頼を書く」のとおり、issue を指さない依頼として書く。同じ CL の同じ理由で応えの無い依頼が既にあれば書き足さない。goal が受け入れ済みか取り下げなら、依頼に代えて、同じ内容をこのセッションの発話で人に伝える。
-   3. **人の判断**。項目 6 に当たり、記録が揃い、答えのない件や処理を終えていない答えが無ければ、項目 6 の根拠と残った論点、確認した head とコメントのリンクを添え、その head の merge を問う。`driver question` に `merge` として `{"cl": <CL の URL>, "head": <確認した head の完全な SHA>}` を渡す。同じ CL と SHA への取り消されていない問いがあれば、コマンドが既存の番号を返す。取り消した後に同じ対象を問う場合は新しい番号で積む。答えを受けたら、問いの `merge.head` を控えとして `references/delegated-merge.md` の初回判定と直前の再判定に進む。新しい答えが merge を言葉で頼む依頼に当たるかは `merge-check.md` の規則で決める。今の head が控えを含まない場合も項目 6 に当たる。初回か直前の判定で項目 6 に当たったら、問いを積む前に今の head を対象に「親の照合と補完」に戻る。
-
-   人がこのセッションで判断待ちに答えたら、その言葉を `${CLAUDE_SKILL_DIR}/references/cl-agents.md` の「CL エージェントとの受け渡し」の、人がこのセッションで言った言葉の写し方 (named query `human-words` と `copy-words.py`) で作業ツリーの外の file へ写す。写した file を `driver session-answer <記録の path> --question Q<n>... --words-file <file>` に渡して書く。言葉が複数の行 (複数の問いへの答え・複数の発話) にまたがれば、行ごとに写して書く。写せなければ (transcript-query が `stopped` を返すか copy-words.py が exit 0 以外で終わったら)、答えを書かずに、返り値か stderr を「経過」に書き、その問いを worklist かこのセッションで答え直してもらう。`--question` には、その言葉が答える問いの番号をすべて並べる (2 つ以上なら一括の答えになり、出た番号を `driver:<番号>` として、下の一括の答えの段落のとおり当てる)。問いが 1 つなら、出た番号を `driver:<番号>` として、答えの行と同じく問いを上げた作業へ渡す。session で受けた答えの acknowledgement は script が書くので、`driver ack` を呼ばない。
-
-   一括の答え (`driver unread` の `qids` を持つ行と、問いの番号を 2 つ以上持つ session で受けた答え) は、その行が持つ問いごとに当てる。その問いだけへの人の答えがある問いは当てない。一括の答えの文から選択肢が 1 つに決まる問いは `driver reading <記録の path> <table>:<id> --question Q<n> --option <選択肢の何番目>` で、決まらない問いは `--unresolved` で書く — 推測で選択肢を当てると、人が決めていない答えで作業が進む。決まらなかった問いは答えの無い問いに残り、この手順の振り分け (worklist・このセッション・別の pane) で人に答えてもらう。選択肢を持つ当てはめは、出た番号を `driver:<番号>` として、答えの行と同じく `driver relay` で問いを上げた作業へ渡す (script が元の一括の答えの行を出典の `bulk` に置く)。取り消した問いには当てない (script が exit 1 で拒む)。旧記録の一括の答えの行には、取り消していない問いを全部当て終えてから acknowledgement を書く。
-
-   turn を始めるたびに、応える行の無い対話の依頼 (`driver open-requests <記録の path>` の出力) を 1 つずつ、次の項のうち上から最初に当たるもので扱う。人の言葉が知らせの中継なら、先に下の「知らせの中継」を済ませる。宛先は `to` の名前を `hc get <名前>` で引く。exit 3 (`not_found`) か、`state` が `finished` か、出力の `address` が「経過」に書いたその依頼の address と違えば「終わっている」、ほかは「動いている」とする。`state` が `live` で「経過」に address が無ければ、`hc get <名前>` の `argv` が、この記録の path と依頼の行の番号を持つ合図を含むかで見分ける。含めば自分の対話なので、address を「経過」に書き足して「動いている」とし、含まなければ「終わっている」とする。
-   - **動いている**: 次のうち上から最初に当たるもので扱う
-     - 問いの依頼で残りが無い: この項を当てる前に、渡した問いへの未読の答えを `driver unread` で扱い終える (決まらない答えには問い直しの行を書いてから、残りを数える)。渡した問いの答えがすべて対話の `--question` を付けた知らせで届いているなら、閉じる知らせを待つ。worklist かこのセッションで付いた答えが混ざるときだけ、`acknowledged` にも goal を続けるときかにもよらず、下の「pane を閉じる」のとおり閉じ、下の `--questions-settled` で依頼に応える行を書く。pane を閉じられなければ、依頼も開いたままにする
-     - goal を続けるときで、`driver show` の `acknowledged` が false: 残りがあれば 4 の待ちからやり直す。残りが無ければ、下の「pane を閉じる」のとおり閉じ、終わっている依頼として扱う。閉じられなければ知らせを待つ
-     - ほか: 知らせを待つ
-   - **終わっていて、同じ束か同じ問いの新しい依頼も開いている**: 新しい依頼を指す `--rehanded-to` で、下の形の応える行を書いて閉じる
-   - **終わっている問いの依頼で、残りが無い**: `driver close-request <記録の path> <依頼の行の番号> --questions-settled Q<n>...` (その依頼で渡した問いの番号をすべて並べる) で応える行を書く
-   - **終わっていて、渡し直した依頼の起動が失敗している** (元の依頼の応える行の `--rehanded-to` がその依頼を指し、「経過」にそのセッションの名前の `hc run` の失敗がある): 渡し直さない。残りに依存する作業だけを待たせ、その依頼をもう渡し直さないことをこのセッションの発話で人に伝える (失敗の出力は、起動に失敗したときに上の「どれかのコマンドが失敗したら」の段落のとおり伝えてある)。伝えたことは「経過」に書き、書いてあれば以後の turn で伝え直さない。問いの依頼なら、問いは worklist に出ているので worklist かこのセッションで答えてほしいと伝える。深掘りの依頼で残りがあれば、人が `claude --model opus --effort medium '/swat-skills:design-grilling <issue 置き場>#<N>'` (残りの issue だけを、複数なら空白で並べる) を打てば深掘りできると伝える
-   - **ほかの終わっている依頼**: 次の pane へ新しい依頼として渡し直す
-
-   **残り**: 問いの依頼では、渡した問いのうち答えの無いもの。深掘りの依頼では、束の issue のうち、今回の深掘りの決定が書かれたと確かめられないもの (closed の issue と、goal から外した issue は数えない)。今回の決定に数えるのは、依頼の `at` (渡し直した依頼なら、元をたどった最初の依頼の `at`) より後に書かれたものだけにする。以前の深掘りの決定が本文に残る issue も、本文より先に状態の label が動いた issue もあるので、決定があることや label だけでは決めない。決定は issue の本文で確かめ、書かれた時刻は、深掘りによる本文の書き換えが残す「旧本文の記録」のコメントで見る。issue を閉じる open の CL がある issue は本文も label も変わらないので、設計 doc と規範 (open の CL の差分を含む) と goal の記録で確かめる。
-
-   **渡し直し**:
-   - 手順 4 の 1〜4 で起動する (Claude の既定は `--model opus --effort medium`)。1 で新しい依頼を書いたらすぐ、2 で起動する前に、元の依頼ごとに `driver close-request <記録の path> <元の依頼の行の番号> --rehanded-to <新しい依頼の行の番号>` で応える行を書く。起動の後に書くと、その間に止まったとき元の依頼が開いたまま残り、続けるときに同じ依頼をもう一度渡し直す
-   - 問いの依頼は、動いている問いの pane が無くなってから、残りの問いだけを 1 つの依頼にまとめて渡す
-   - 深掘りの依頼は、同じ束の issue を渡す。上の「深掘りの束と同時に開く数」の上限に数え、空きが無ければ空くまで待つ。残りでない issue は今回の決定を読むだけにし、残りだけを深掘りするよう依頼文に書く。`swat-skills:design-grilling` の args と人が打つ 1 行には残りの issue だけを並べ、知らせには束の全 issue を並べる。残りが無ければ、起動の指示を書かずに、決定を確かめて知らせを書くことだけを頼む
-
-   **知らせの中継**: 対話用のセッションが知らせを書けずに、人が知らせの全文をこのセッションへ伝えたら、知らせの種類で分ける。種類か、どの依頼の知らせかが分からなければ、依頼も pane も閉じずに人に確かめる。
-   - 深掘りの知らせか、問いの依頼の `--question` を付けない知らせ: 依頼に応える行が無ければ `driver close-request <記録の path> <依頼の行の番号>` で書き、宛先が動いていれば下の「pane を閉じる」のとおり閉じる。行の本文は script が決まった文で書き、伝えられた全文を写さない (受け取った本文を agent が打ち直すと、送り手の文と逐語で同じだと言えなくなる)
-   - `--question` を付けた知らせ: 依頼も pane も閉じない。ほかの問いの対話が続いているか、終わっていれば上の項が残りを扱う
-
-   どちらの知らせでも、全文が問いへの答えを含めば、worklist かこのセッションでその問いに答えてもらう。
-
-   **pane を閉じる**: 名前は、終わった対話の後に別の goal の対話も使うので、address で照合する。`hc get <名前>` の `address` が「経過」のその依頼の address と同じときだけ閉じる。閉じ方は、`hc kill <address>` に続けて `hc rm <address>` とする。同じ `to` を持つ、応える行の無い依頼がほかにあれば閉じない。「経過」に address が無ければ、閉じずに人に伝える (伝えたことを「経過」に書き、書いてあれば伝え直さない)。閉じずに人に伝えたときも、その知らせの行に `driver ack` を書く。
-
-   **応える行のある依頼の pane**: `driver show` の `requests` で `replied` が true の依頼の宛先が動いていれば、その知らせの行を扱い終えてから、上の「pane を閉じる」のとおり閉じる。確かめるのは、goal を続けるとき、深掘りの開いている数を数えるとき、問いの pane を起動するときにする。
-
-   人が「答えた」と言ったのに答えの行が無ければ、issue の本文を読み、本文に無い答えは worklist かこのセッションで答え直してもらい、届かなかったことを「経過」に残す — このセッションが書くのは、人がこのセッションで言った答えの言葉だけで、別の場所で言った答えを代わりに書くと、人が言っていない文が人の答えとして残る。
-
-5. **証拠をそろえる。** 「goal が引く issue の登録」の照合を終えてから、受け入れ待ちへ進めるかを確かめる。goal が引く issue がどれも、closed か、issue を閉じる CL が ready で出ているか、見送った理由が「経過」にある状態になったら、受け入れ条件を、前に `満たした` と判定した条件も含めて 1 つずつ、下の観測先で確かめ直し、判定を付けて「証拠」に書く。差し戻しの後は `満たす道が無い` の条件も確かめ直して書く — script は、goal が最後に進行中へ入ったか、対象作業を変更した後に書いた証拠でだけ受け入れ待ちへ進める。実装役の報告を観測の代わりにしない。満たさない条件は、下の「merge のたびの確かめ」と同じく直しの依頼か起票に振り分け、手順 3 へ戻る。満たす道が無くなった条件は下の箇条で扱う。条件ごとの `unchecked_since` がすべて null で、今の判定がすべて `満たした` になったら (`満たす道が無い` の条件の数え方は下の箇条)、進行中なら状態を受け入れ待ちにする。続けて、条件ごとの証拠と、見送った issue と理由を人に示して、「goal を受け入れる」か「差し戻す」の語で答えるよう求める。この問いを「版を指定した合意・受け入れ・差し戻し」の手順で提示する。この問いには受け入れと差し戻しの 2 つだけを置き、記号や番号を振った打ち手の選択肢を並べない — 作業を足して続ける案は差し戻しの中身なので、示すなら差し戻したときに起票する案として、「受け入れる」の語を使わずに添える。打ち手の選択肢と並べると、選択肢を選んだ答えを受け入れと取り違える。
-   - **観測先**: 対象 repo で `git fetch <remote> <既定 branch>` を呼び、`git worktree add --detach <作業ツリーの外の path> <remote>/<既定 branch>` で一時の作業ツリーを作って観測する。`<remote>` と `<既定 branch>` は「手元の既定 branch を進める」の 1 と同じ。手元の既定 branch と main checkout は、未 commit の変更や push していない commit を持ちうるので観測先にしない。この手順の確かめ直しでは、ready で未 merge の CL の変更も取り込んでから観測する — 複数の CL がそろって初めて成り立つ条件も、こうすれば観測できる。CL の branch を `git fetch <remote> <CL の branch>` で引き、一時の作業ツリーで `git merge --no-edit <remote>/<CL の branch>` で取り込む。証拠の観測した事実には観測した commit の SHA (`<remote>/<既定 branch>` と、取り込んだ CL の head) を書き、CL を取り込んで確かめた証拠の確かめた対象 (`target`) にはそれらの CL を書く。fetch が失敗した回は確かめを書かず、失敗したコマンドと出力を「経過」に書いて、次の turn に同じ確かめをやり直す。merge が衝突したら、衝突した CL の変更が要る条件の確かめを書かず、衝突した CL と出力を「経過」に書いて人に伝える。衝突した作業ツリーは `git merge --abort` で戻してから、次の CL の取り込みか観測へ進む。一時の作業ツリーは、使い終えたときも、確かめを見送った回 (fetch・merge の失敗など) と途中で止めた回も、`git worktree remove --force <path>` で消す
-   - **実動と模擬の証拠**: 契約の条件が求める入口・版・環境で確かめ、実行した入口と環境、模擬した相手と範囲、観測結果を「証拠」の観測した事実に書く。実動が要る範囲の判定には、その範囲を動かした結果を使う。merge の時点でまだ観測できない条件は次項のとおりとし、理由と次に確かめる契機を「経過」に書く。受け入れ前の確かめでは、実動の証拠が不足している条件を満たしたと数えず、不足の理由と今後観測できるかに従って扱う。
-   - **merge のたびの確かめ**: この手順の冒頭の条件 (issue がどれも片付く) を待たずに当てる。goal が進行中の間、merged の CL が増えたのを見た turn に、上の観測先 (CL を取り込まない) で受け入れ条件を確かめる。その時点で観測できる条件ごとに、判定を付けた証拠を `driver evidence` で書く。goal が引く issue が片付くまで観測できない条件には書かない。この確かめは状態を変えない。`まだ満たしていない` の条件が、goal が引く残りの issue の作業では満たせないと分かったら、「goal が引く issue の登録」で足りない作業の予定を保存し、対象 repo の規範に従って起票し、goal に足し、手順 3 で進める。残りの issue の範囲の作業で満たせる条件 (open の CL が issue の求めるものを満たしていない、など) は起票せず、その CL に直しを依頼する。満たす道が無い条件は「満たす道が無くなった条件」で扱う
-   - **合意後に見つかった確認**: 先に固定済みの契約に照らす。作業を足せば満たせる受け入れ条件は、直しの依頼か起票に回す。受け入れ待ち中に判明した場合は、どちらの経路でも先に追加作業を「goal が引く issue の登録」の予定に保存し、受け入れ待ちを終了する。既存 issue の CL に直しを頼む場合はその issue を `add` の予定に含める。作業の完了後、証拠を確かめ直して新たに受け入れを求める。作業を足しても満たせない受け入れ条件は「満たす道が無くなった条件」で扱う。契約外の確認は進行中と受け入れ待ちのどちらで見つかっても `outside` の予定に保存し、「goal が引く issue の登録」に従って独立した追跡先を確定する。追跡先の照合を終えてから手順 5 の受け入れ待ちに進む。
-   - **満たす道が無くなった条件**: 起票や直しで足せる作業では満たせないと合意の後に分かった条件 (前提が変わった・しきい値に届かないと測れた・不変条件か範囲外を破らないと満たせない、など) には、作業を足さない。満たせないと見た観測を、判定 `満たす道が無い` の証拠に書く (確かめた対象には、満たす道を無くした変更か、満たせないと測った対象の issue・CL・commit を書く)。その条件の扱いをまだ問うていなければ、扱いを問う問いを手順 4 で判断待ちに積む (選択肢: 人が今の goal を取り下げ、新しい goal で合意する / 未達と明示したまま受け入れの問いへ進む)。問いの JSON の `condition` には、その条件の文を逐語で書く — script は、その問いが取り消されておらず、問い 1 つへの人の答え (worklist の答え・知らせ・このセッションで受けた答え) があるときだけ、条件を `満たした` と同じに数える。一括の答えがこの問いを含むときも、手順 4 のとおり `driver reading` で当てる (問いを上げたのはこのセッションなので、`driver relay` では渡さない)。この問いの答えが一括の答えの当てはめだけで、当てた選択肢が未達のまま進むものなら、受け入れ待ちにする前に、人にこの問いだけへの答えをこのセッションで求める — script は答えの当てはめを数えない。答えは手順 4 の写し方で `driver session-answer <記録の path> --question Q<n> --words-file <file>` で書く (答えの付いた問いにも書ける)。答えが未達のまま進むと言っているかは script が読まないので、受け入れ待ちにする前に答えを読んで確かめる。どちらの答えも契約を書き換えず、受け入れにも数えない。取り下げると答えたら、答えの行を取り下げの言葉にせず、人に取り下げの言葉をこのセッションで言ってもらってから、手順 6 の取り下げに従う。未達のまま進むと答えた条件は、受け入れの問いで未達と書き、人の答えを添える
-
-6. **人の受け入れを受ける。続きから進める。** 人の言葉を「受け入れ」に書く前に、その言葉が手順 5 の問いへの答えで、goal の結果を受け入れるか差し戻すかのどちらかとしか読めないことを確かめる。手順 5 の問いへの答えでない言葉 (別の問いへの答えなど) は、受け入れにも差し戻しにも数えない。記号・番号・「はい」のような短い答えと、受け入れる対象が goal の結果以外 (提案など) とも読める言葉は、記録せず、状態も変えずに、「goal を受け入れる」か「差し戻す」の語で言い直してもらう。「版を指定した合意・受け入れ・差し戻し」の手順で適用する。
-   - 人が受け入れると言ったら、その言葉を「受け入れ」に逐語で書き、状態を受け入れ済みにする。open の CL が残っていれば、「記録の行を受け取る」の CL の見張りを続けたまま、`references/merge-follow.md` の「merge に追従する」だけを、全部の CL が merged か closed になるまで続け、終えたことを「経過」に書き、手順 7 へ進む (open の CL が無ければ、受け入れ済みにしたその turn に進む)。この間に `ready-for-agent` になった follow-up issue は goal に足さず、このセッションの発話で人に伝えるだけにする。CL が全部 merge されていても、検査が全部通っていても、この言葉が無ければ受け入れ済みにしない
-   - 人が差し戻したら、理由を「受け入れ」に書き、状態を進行中に戻す。`driver show` の `pending_send_back` に予定を保存していない差し戻しの行が出る。理由を読み、既存 issue で追える直しと起票が必要な作業を「goal が引く issue の登録」の予定にする。`driver issue-plan <記録の path> --file <JSON> --send-back <差し戻しの行の id>` で保存し、起票・登録と照合を終えてから手順 3 へ戻る。CLI は対応する予定が無い間も受け入れ待ちへの遷移を拒む。証拠の取り直しだけで応えられるときは、同じ `--send-back` に空の list を渡す。この予定は保存時に照合済みになり、手順 5 で差し戻し後の証拠を確かめる
-   - 差し戻しで既存 issue の open CL に直しを頼む場合はその issue を `add` に含め、照合済みの `issue_plans[].send_back` と `state_history` から差し戻しの理由と該当する予定を引き、`${CLAUDE_SKILL_DIR}/references/cl-agents.md` の「CL エージェントとの受け渡し」の手順で既存 CL の応える役へ理由と直す範囲を渡す。新規割り当てを待たず、同じ差し戻しの行の id と CL で起動済みかを「経過」で照らす。この割り当ては、照合後に中断した際も手順 3 の冒頭で再開する。closed issue や merged CL の作業に追加の変更が要る場合は、その参照を理由に添え、残る作業を追う issue を予定にする
-   - 人が取り下げると言ったら、その言葉を逐語で添えて状態を取り下げにする。このセッションで言われた言葉は、手順 4 の答えと同じく写した file を `driver state <記録の path> 取り下げ --words-file <file>` に渡す。開いている対話の pane を閉じ、CL の見張りを止める。動いている CL エージェントがあれば、止めるか、新しい goal で続けるかを人に問う。止めるときの未 commit の変更・push 済みの branch・出した CL の扱いは、`${CLAUDE_SKILL_DIR}/references/cl-agents.md` の「計画の修正」で行を外すときに従う。人の答えに従って CL エージェントを扱い終えたら、手順 7 へ進む
-   - 止まった goal を続けるときは、記録を `driver show` で読み、保存済みの判断を適用する前に、対象の issue と CL の状態を tracker から引き、提示時の対象作業と証拠 (既定 branch と観測した CL の head の SHA を含む) を今の版と照合する。提示時の根拠が変わっていれば、その判断を適用せず、合意前なら手順 2 で案を、受け入れ待ちなら手順 5 で証拠を更新し、旧版の未回答の問いを取り消して現在の内容を示し直す。照合できない間はその判断を適用せず、理由を「経過」に書く。根拠を照合できたら、「版を指定した合意・受け入れ・差し戻し」の再開時の照合を行い、判断を適用したら状態を読み直す。`${CLAUDE_SKILL_DIR}/references/human-work.md` を Read して「止まった報告を続ける」を通し (処理済みにした後の手順 3 の当て直しは、下の計画の組み立て直しと `report_pending` の起動を扱い終えてから行う)、未読の行を扱ってから「記録の行を受け取る」の待ちを起こし直す。CL の見張りも前のセッションと一緒に止まっているので、下の計画を組み立て直したら同じ turn で「手順」の節の CL の状態を引く段落を通し、そこで起こす。記録の状態が合意前なら、保存済みの案が今も有効ならその案で合意を求める。現行版の問いがあれば再利用する。案が無いか更新が要るときは手順 2 へ戻る。進行中なら `pending_send_back` の差し戻しをこの手順の差し戻しの項で扱い、`issue_plans` の未照合の予定を「goal が引く issue の登録」に従って再開し、照合を終えてから手順 3 へ進む。受け入れ待ちならこの手順の先頭から進める。受け入れ済みで open の CL が残っていれば、`references/merge-follow.md` の「merge に追従する」だけを続け、終えたことを「経過」に書き、手順 7 へ進む。答えの無い判断待ちは、worklist にある今の問いをこのセッションの発話で人に伝え直す。対話の依頼と pane は、応える行のあるものも無いものも、手順 4 の「turn を始めるたびに」の段落から「応える行のある依頼の pane」までに従って扱う。その後、対話で決めると人が言った問いのうち、答えが無く、それを渡した応える行の無い依頼も無いものを、動いている問いの pane が無くなってから手順 4 の 1〜4 で渡す。深掘りは、「経過」の束と上限の指定を読み、手順 4 の「深掘りの束と同時に開く数」で開いている数を数え直してから続ける。CL 計画は、goal が引く issue を閉じる open の CL と、「経過」の起動の行の branch を head に持つ open の CL から組み立て直す (CL の head と base から branch と target、issue 参照から行と issue の対応、worktree の path は「経過」の起動の行と `git worktree list` から)。組み立て直した計画は、`references/cl-plan.md` の計画の記録の形 (形は `${CLAUDE_SKILL_DIR}/scripts/cl-plan.py --help` の計画の file が正本。行の名前は「経過」の起動の行から引く。`deps`・`merge_in`・`own_request` (issue でない元の依頼も持つ印) は、欄ごとに、その欄を書いた最後の行の値を引く。`own_request` をどの行も書いていなければ付けない。「経過」に起動の行がある merged と closed の CL も行に含める。起動の行が無くても、「経過」に `own_request` を書いた行は、外したか見送りにしたと書いた行を除き、「経過」に path がある前の計画の記録から引いて、未起動の行として計画に戻す) で作業ツリーの外の file に書き、その path を「経過」に書く — `references/merge-follow.md` の「merge に追従する」がその file を読む。「経過」に起動の行があるのに open の CL が無い issue (見送ると人が決めた issue と、CL が merge されずに closed になった issue を除く) は、新しい行として起動せず、その行を組み立て直した計画に含めて続ける。全行で新しい起動より先に `driver show` の `events` を読み、`report_pending` が true の起動を番号順にすべて扱う。`references/cl-agents.md` の「CL エージェントとの受け渡し」のとおり `report_file` の原本か `report_agent` の最終報告を写し、「起動と振り分け」で扱って起動番号で処理済みを記録する。false の報告は再配信しない。原本が無ければ実行中か確かめ、停止して復元できない場合は判断待ちに積む。報告待ち・返事待ち・振り分けで既に次の用件を起動した行は重ねて起動しない。CL を出す前の行を続けるとき、その行の worktree に未 commit の変更があれば、扱いを手順 4 で判断待ちに積む。無ければ、`references/cl-agents.md` の「CL エージェントとの受け渡し」のとおり、既存の branch と前の最終報告 (同じ行の直近の起動の `report_file` か `report_agent` で写す) を置いて CL を出す役を起動する。`own_request` が `true` の行なら、「経過」に書いた元から元の依頼をすべて写し直して置く。「経過」に渡すと書いた答えの行のうち、起動の行に無いものは、`driver relay` で写し直して手順 4 のとおり渡す (問い直す前に確定した行は、手順 4 の「答えを次の判定から読める場所に置く」の形で写す)。open の CL の行は、その CL への用件ができたときにだけ、`references/cl-agents.md` の受け渡しのとおり出した CL に応える役を起動する — 前のセッションが起動した CL エージェントは終わっていて、再開させない
-
-7. **goal の終わりに、振り返りの session を別の pane で起動する。** 起動するのは、goal が受け入れ済みで merge への追従を終えたとき (追従する CL が無ければ、受け入れ済みにしたとき) と、取り下げにしたとき。「経過」に振り返りの session の名前を書いてあれば、起動し直さない。依頼の行 (`driver request`) と知らせの往復は使わない — goal が終わった後、このセッションは人の言葉も知らせも待たずに終える。起動する session に渡すのは合図 1 文だけで、振り返りの手順は `references/retro.md` が持つ。
-   1. 先に「手元の既定 branch を進める」を行う (進められなくても、その節の 3 のとおり先へ進む)。名前は手順 4 の 1 と同じく `${CLAUDE_SKILL_DIR}/scripts/dialog-name.sh` の出力を使う (`<n>` の数え方も同じ)
-   2. 名前を `振り返りの session` の語を添えて `driver event` で「経過」に書いてから、手順 4 の 2 の起動 (`herdr-app ls` の引き方・`hc run` の形と起動引数 (Claude の既定は `--model opus --effort medium`)・`'` の書き方) で起動する。合図は「`${CLAUDE_SKILL_DIR}/references/retro.md` を Read し、goal の記録 `<記録の path>` の振り返りをせよ」の 1 文にする (`${CLAUDE_SKILL_DIR}` は絶対 path に置き換えて渡す)
-   3. 出力の address を `driver event` で「経過」に書く。手順 4 の 3 と同じ形で、pane の名前を `'↳ 振り返り'` にする。`herdr-app ls` と `pane.rename` の失敗は「経過」に書くだけで先へ進む。pane が出ないとき (2 の直前の `herdr-app ls` の失敗か、2 の address を持つ要素が無いとき) は、振り返りの session の名前と、herdr app の agent の一覧から開けることを、このセッションの発話で人に伝える
-   4. `hc run` が失敗したら、失敗したコマンドと出力を「経過」に書き、人が対象 repo で打てば起動できる 1 行 (`claude --model opus --effort medium '<合図>'`) をこのセッションの発話で伝える。起動の失敗では、goal の受け入れ済みか取り下げの扱いも、merge への追従も止めない
-   5. 3 か 4 を終えたら、`${CLAUDE_SKILL_DIR}/references/human-work.md` を Read して「止まった報告を続ける」を通す。再判定から新しい作業が出ても、起動も依頼もせず、このセッションの発話で伝える。残る報告は同節の 4 で処理済みにしてから、`driver close <記録の path>` で記録を閉じる。同節の 4 でも処理済みにできなかった報告があるときだけ、記録を閉じない。閉じた記録には書けないので、「経過」をすべて書き終えてから閉じる
+7. **振り返りの session を別の pane で起動して終える。** 起動するのは、goal が受け入れ済みで merge への追従を終えたときと、取り下げにしたとき。記録の「goal の終わり」に振り返りの session の名前があれば、起動し直さない。報告は待たない。
+   1. `${CLAUDE_SKILL_DIR}/references/dialog-session.md` の「起動する」の形で起動する。pane の名前は `'↳ 振り返り'`、合図は「`${CLAUDE_SKILL_DIR}/references/retro.md` を Read し、goal の記録 `<記録の path>` の振り返りをせよ」の 1 文にする (`${CLAUDE_SKILL_DIR}` は絶対 path に置き換えて渡す)。起動の前に、名前を記録の「goal の終わり」に書く。「待っている相手」と「対話の session」には書かず、待つ仕掛けも置かない
+   2. 起動に失敗したら、失敗したコマンドと出力と、人が対象 repo で打てば起動できる 1 行 (`claude --model opus --effort medium '<合図>'`) を発話で伝える。goal の終わりの扱いは止めない
+   3. `${CLAUDE_SKILL_DIR}/references/human-work.md` の「止まった報告を続ける」を通す。再判定から新しい作業が出ても、起動も依頼もせず、発話で伝える
+   4. 答え待ちの問いと依頼を閉じ、「今の状態と次の一手」を、残るものが無いか、残ったものとその理由だけにする。Inbox が使えない goal の「答え待ち」は残す

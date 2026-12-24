@@ -154,7 +154,7 @@ SELECT path, transcript_kind, cwd AS project_dir, line_seq, record_uuid, session
                 AND NOT regexp_matches(words, '^\s*(# AGENTS\.md instructions|<(environment_context|permissions instructions|skills_instructions|skill|turn_aborted|subagent_notification|system-reminder|developer_instructions|user_instructions)>)')
             THEN 'typed' END AS prompt_source,
        false AS is_meta, false AS is_sidechain, false AS is_compact_summary,
-       NULL::BOOLEAN AS origin_is_object, NULL::VARCHAR AS origin_kind
+       NULL::BOOLEAN AS origin_is_object, NULL::VARCHAR AS origin_kind, NULL::VARCHAR AS origin_name
 FROM lake_codex_event
 WHERE role IN ('user', 'assistant') AND (words IS NOT NULL OR item_kind IS NOT NULL);
 

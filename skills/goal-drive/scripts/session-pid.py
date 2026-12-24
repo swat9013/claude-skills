@@ -1,7 +1,7 @@
-"""goal を進めるセッションの process が残っているかを確かめる。待ち・dashboard・CL の見張りが module として読む。
+"""goal を進めるセッションの process が残っているかを確かめる。CL の見張りが module として読む。
 
-3 つは hc の子の terminal で動き、その terminal の親は goal を進めるセッションの process ではなく、それを起こした shell の
-terminal である。セッションが終わって shell が残ると、hc は子を止めない。そこで 3 つは起動の引数 `--session-pid` に
+見張りは hc の子の terminal で動き、その terminal の親は goal を進めるセッションの process ではなく、それを起こした shell の
+terminal である。セッションが終わって shell が残ると、hc は子を止めない。そこで見張りは起動の引数 `--session-pid` に
 セッションの process の pid (Bash tool の `$PPID`) を受け、その process が無くなったら自分で終わる。
 """
 
@@ -23,5 +23,5 @@ def alive(pid: int) -> bool:
 
 
 def announce_gone(pid: int) -> None:
-    """pid の process が無いので終わる理由を stderr に出す。終わる 3 つが同じ文を出す。"""
+    """pid の process が無いので終わる理由を stderr に出す。"""
     print(f"goal を進めるセッション (pid {pid}) が無いので終わる", file=sys.stderr, flush=True)

@@ -57,9 +57,8 @@ Claude Code 自身の設定 (CLAUDE.md / permission / skill / MCP) を実際の�
 | `dev-env-best-practices` | 自動 | 開発環境構築時に言語/FW 別のベストプラクティス reference と構築観点を引き出す。 |
 | `design-doc-conventions` | 自動 | 設計ドキュメント (設計 doc) の種類によらない様式 (判断基準・設計規則の表・番号・見直し条件・用語集・根拠と記録の置き場)、書いた経緯を知らない読み手に読ませる検証の手順、図の描画と検査の script を持つ。 |
 | `issue-tracker-operations` | 自動 | issue tracker への操作 (本文の書き換え・状態の label の付け替え・close / reopen・親子の関係の記録・依存先の記録) の手順と、issue 置き場・CL 置き場の解決順と、issue 本文の要素と、tracker ごとの issue の取得結果の鍵の正本と、起票しないとした欠陥 (軽微な不適合) を CL の説明文に残す形と集め方。 |
-| `logbook` | 自動 | agent どうしの依頼・知らせ・返答を、届いたかを確かめられる行として受け渡す呼び出し口。 |
 | `opinion-material` | 自動 | 別の AI に相談する資料に含める判断材料、確かさの印、外へ出さない情報を決める。 |
-| `worklist` | 自動 | 人に宛てた問いと依頼を、会話の画面が流れた後も人が見つけて答えられる work item として logbook に積み、知らせを書き、人の答えと応えを受ける呼び出し口と、人に見せる本文の書き方。 |
+| `worklist` | 自動 | 人に宛てた問い・依頼・知らせを、会話の画面が流れた後も人が見つけて答えられるよう、会話に加えて Plannotator Inbox に出し、人の答えと応えを受ける呼び出し口と、人に見せる本文の書き方。 |
 | `principle-index` | コマンド / 自動 | 原則 leaf 全件の適用条件を 1 行ずつ並べた索引。 |
 | `transcript-query` | コマンド / 自動 | 実行環境の transcript を読み取り専用で問い、出力先の path と件数と劣化の meta を返す観測の呼び出し口。 |
 | `python-single-file-script` | 自動 | PEP 723 インラインメタデータ + uv run で単一ファイル Python スクリプトを新規作成・編集する場面に参照する。 |
@@ -120,7 +119,7 @@ worktree 環境や並列セッションの起動など、作業の進め方そ�
 | `backlog-triage` | コマンド | 番号指定の 1 件以上、または backlog の open issue を triage に通し、AFK 境界の内側は反映して、外側の判定を人と決める。 |
 | `issue-triage` | 自動 | 収集済みの情報で 1 件以上の issue を AFK 境界に照らし、issue ごとに判定か追加情報要求を返す。 |
 | `ready-for-agent-review` | コマンド / 自動 | issue 本文と triage コメントを対象 repo の規範と照らし、規範違反の指定・本文の要素の未閉鎖・規範同士の衝突を反証済みの修正提案として issue ごとに返す (issue を N 件まとめて受け、tracker へは書き込まない). |
-| `goal-drive` | コマンド | 人と合意した goal 契約に向けて複数の issue を実装役へ割り当て、判断待ちを goal の記録と worklist で人に答えてもらい、受け入れ条件ごとの証拠をそろえて人の受け入れまで進める。 |
+| `goal-drive` | コマンド | 人と合意した goal 契約に向けて複数の issue を実装役へ割り当て、判断待ちを会話と Plannotator Inbox で人に答えてもらい、受け入れ条件ごとの証拠をそろえて人の受け入れまで進める。 |
 
 ### third
 

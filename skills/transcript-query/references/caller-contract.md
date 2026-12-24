@@ -20,6 +20,8 @@ named query・ad-hoc・`current-reads` は決定した探索先の絶対 path �
 
 手順の本文と `references/` には、問いの名前と返り値の列の名前を書く。script の path・view の名前・SQL・transcript の生の key 名は、書くと形式や view の組み替えのたびに全呼び出し元を直すことになるので、観測の skill の中に置く。
 
+別の skill の script が問うときは、`scripts/transcript_query.py` を子 process で `--source <入力元> named <問いの名前> --consumer <呼び出し元> --param <条件>=<値>` の形で起こす。標準出力の JSON に `stopped` があれば答えは無い。無ければ、`path` の成果物の `rows` を読む。script が頼ってよいのは、この形と、上の 3 つだけにする。
+
 出力 dir の名前は呼び出し元の skill の名前にする。別の呼び出し元の成果物と混ざらず、`/tmp/<consumer>/` が 0700 で作られる。
 
 ## 読み方の責務

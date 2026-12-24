@@ -135,7 +135,7 @@ SELECT path, transcript_kind, cwd AS project_dir, line_seq, record_uuid, session
                  AND json_type(line, '$.content') = 'VARCHAR'
                 THEN 'typed' END AS prompt_source,
        false AS is_meta, false AS is_sidechain, false AS is_compact_summary,
-       NULL::BOOLEAN AS origin_is_object, NULL::VARCHAR AS origin_kind
+       NULL::BOOLEAN AS origin_is_object, NULL::VARCHAR AS origin_kind, NULL::VARCHAR AS origin_name
 FROM lake_agy_event
 WHERE role IN ('user', 'assistant');
 

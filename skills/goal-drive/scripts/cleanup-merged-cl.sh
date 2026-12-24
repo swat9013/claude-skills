@@ -125,9 +125,10 @@ if [ "$worktree_only" -eq 0 ] && [ "$keep_remote" -eq 0 ]; then
     keep "remote branch $remote/$cl_branch: $remote/$default_branch に含まれない (merge が終わっていないか squash merge)。worktree とローカルの branch も残す"
     exit 1
   fi
-  if out=$(git push "$remote" --delete "$cl_branch" 2>&1); then
+  # 失敗の理由を英語の文で見分けるので、message の言語を固定する
+  if out=$(LC_ALL=C git push "$remote" --delete "$cl_branch" 2>&1); then
     echo "deleted: remote branch $remote/$cl_branch"
-  elif printf '%s' "$out" | grep -q 'remote ref does not exist'; then
+  elif grep -q 'remote ref does not exist' <<<"$out"; then
     echo "deleted: remote branch $remote/$cl_branch (merge で既に消えていた)"
   else
     keep "remote branch $remote/$cl_branch: 削除に失敗した。worktree とローカルの branch も残す"

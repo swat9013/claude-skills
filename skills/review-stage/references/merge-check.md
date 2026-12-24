@@ -41,7 +41,7 @@ ready 化の前提として、必須の独立レビューがそろったかを�
 
 `--purpose delegated` で走らせ、項目 1〜6 に当たる CL は merge しない。項目 1・2・4〜6 は `hit` が true なら当たり、項目 3 は次の箇条で当たるかを決める。`--recorded-head` には控えた SHA を渡す。人がその CL の merge を言葉で頼んだ依頼 (CL を名指すか、全部と言った依頼) では `--explicit-request` を足す (`delegated` だけの option で、`--recorded-head` が要る)。人の言葉が merge を頼んでいない代行 (人が判断する件への答えを merge の依頼として扱うときなど) では足さない — 件への答えは、人が記録を読んだことを示さない。
 
-- 項目 3 は、人の答えが付いた行を数えない。人の答えが付いた行は、`listed_as_answered` が true (CL の説明文の `### 人が答えた件` に行の逐語が載る) で、そこに人の答えの逐語・答えの出典 (人が答えを書いた記録と、その中の答えの場所。goal の判断待ちの答えなら goal の識別子・設問の番号・答えの行、CL の上の答えならそのコメント) が載り、merge する側が出典の記録から同じ答えを引ける行に限る。出典を読めないか、引いた答えが説明文の答えと逐語で違えば、答えは付いていない — 説明文は CL を書いた agent が書くので、答えが人の言葉かは記録で確かめる
+- 項目 3 は、人の答えが付いた行を数えない。人の答えが付いた行は、`listed_as_answered` が true (CL の説明文の `### 人が答えた件` に行の逐語が載る) で、そこに人の答えの逐語・答えの出典 (人が答えを書いた記録と、その中の答えの場所。goal の判断待ちの答えなら goal の識別子と、Inbox の返信の message の id か session の id と発話の ref、CL の上の答えならそのコメント) が載り、merge する側が出典の記録から同じ答えを引ける行に限る。出典を読めないか、引いた答えが説明文の答えと逐語で違えば、答えは付いていない — 説明文は CL を書いた agent が書くので、答えが人の言葉かは記録で確かめる
 - 項目 6 は初回と merge の直前に当てる。直前は remote を fetch し直し、CL の file を取り直して script を走らせ直す。今の head が控えた head を含まない履歴の巻き戻しや書き換えでも当たる。当たらなければ、控えを項目 6 の `recorded_head` へ更新する
 - 項目 11 は、項目 6 の後に当てる。remote を fetch し直し、CL の head が target の先頭を含まなければ (`git merge-base --is-ancestor <remote>/<target> <今の head>` が偽)、target を CL の branch へ取り込み、CL の repo の commit と push の検査を通して push する。検査が落ちれば当たる。依頼で最初に merge する CL にも当てる — git が conflict を出さない CL の組み合わせでも、取り込んだ木で検査が落ちうる
   - 取り込みは `git merge --no-commit <remote>/<target>` に続けて `git commit --no-edit` で commit する — conflict の無い `git merge` は commit の hook を走らせない。commit と push に hook を飛ばす option (`--no-verify` など) を付けない。conflict したら解消してから commit する

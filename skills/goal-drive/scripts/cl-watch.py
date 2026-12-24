@@ -9,7 +9,7 @@ goal を進めるセッションが hc の子の terminal (`hc run --bg`) で起
 記録に書かず、何が変わったかの扱いは起きたセッションが tracker を引き直して決める。CL の状態の取得コマンドと取得結果の読み方は
 同じディレクトリの cl-state.py (`command` と同じコマンド・`normalize` と同じ鍵) を module として読んで使う。
 
-- `cl-watch.py --tracker <gh|glab> --repo <CL の repo> --session-pid <pid> <番号>...`: 60 秒 (dashboard が tracker を引き直す間隔) 待ってから
+- `cl-watch.py --tracker <gh|glab> --repo <CL の repo> --session-pid <pid> <番号>...`: 60 秒待ってから
   CL を 1 本ずつ引くことを繰り返す。merged か closed の CL があれば `<番号> <merged|closed>` を 1 行ずつ出して exit 0 で終わる。
   どの CL も open の間と、引けなかった CL も続けて引けなかった回数が MAX_CONSECUTIVE_FAILURES に達していない間は、何も出さずに待つ。
   `--session-pid` は goal を進めるセッションの process の pid で、間隔ごとに確かめ、その process が無くなったら引かずに

@@ -22,6 +22,10 @@ MART_TEXT_LIMIT = 4000
 
 HUMAN_PROMPT_SOURCES = frozenset({"typed", "queued"})
 HUMAN_ORIGIN_KIND = "human"
+# 端末の multiplexer (hc) が session へ打ち込む文の包み。別の agent の message は `<hc from=…>`、hc 自身の知らせは `<hc>` で囲む。
+# 入力欄に残っていた字が前に付くことがあるので、位置によらず探す。host はこの record も人の入力と記録する。host が送り手を
+# 記録するようになったら、この照合を外す
+MULTIPLEXER_MESSAGE = re.compile(r"<hc(?: from=[^>]*)?>")
 
 ACCEPTED = "accepted"
 # record ごとに 1 理由へ確定させるので順序が仕様。`verdict` がこの順に評価する
@@ -35,6 +39,7 @@ EXCLUSION_REASONS = (
     "no_prompt_source",
     "non_human_prompt_source",
     "non_human_origin",
+    "agent_message",
     "empty_text",
 )
 
@@ -112,6 +117,8 @@ def verdict(row: dict) -> str:
         return "non_human_prompt_source"
     if row["origin_is_object"] and row["origin_kind"] != HUMAN_ORIGIN_KIND:
         return "non_human_origin"
+    if MULTIPLEXER_MESSAGE.search(row["text"]):
+        return "agent_message"
     if not row["text"]:
         return "empty_text"
     return ACCEPTED

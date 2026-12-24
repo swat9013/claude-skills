@@ -130,10 +130,16 @@ SELECT * FROM lake_file_usage
 QUALIFY message_id IS NULL
      OR row_number() OVER (PARTITION BY message_id ORDER BY output_tokens DESC, path DESC, line_seq DESC) = 1;
 
+-- main の session で agent が人に向けて書いた本文。tool の呼び出しと思考は text_blocks に入らない
+CREATE VIEW lake_agent_text AS
+SELECT path, line_seq, text_blocks
+FROM lake_port_message
+WHERE role = 'assistant' AND NOT is_sidechain;
+
 -- 手入力 prompt の判定材料。形の解釈は adapter が持ち、発話の分類は問いの側に置く。
 CREATE VIEW lake_user_prompt AS
 SELECT path, project_dir, transcript_kind, line_seq, record_uuid, session_id, ts, ts_epoch, cwd, git_branch, cli_version,
-       is_meta, is_sidechain, is_compact_summary, prompt_source, origin_is_object, origin_kind,
+       is_meta, is_sidechain, is_compact_summary, prompt_source, origin_is_object, origin_kind, origin_name,
        trim(array_to_string(text_blocks, chr(10)), chr(32) || chr(9) || chr(10) || chr(13)) AS body,
        text_blocks, has_tool_result
 FROM lake_port_message

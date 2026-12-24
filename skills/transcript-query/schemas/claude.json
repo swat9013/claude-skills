@@ -15,6 +15,7 @@
     {"path": "isCompactSummary", "type": "BOOLEAN", "parent": null},
     {"path": "promptSource", "type": "VARCHAR", "parent": null},
     {"path": "origin.kind", "type": "VARCHAR", "parent": null},
+    {"path": "origin.name", "type": "VARCHAR", "parent": null, "counted_by": ["human-words"]},
     {"path": "attributionSkill", "type": "VARCHAR", "parent": null},
     {"path": "toolDenialKind", "type": "VARCHAR", "parent": null, "counted_by": ["session-reads"]},
     {"path": "toolUseResult.interrupted", "type": "BOOLEAN", "parent": null, "counted_by": ["session-reads"]},

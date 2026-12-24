@@ -27,8 +27,6 @@ issue N 件 (1 件以上) の本文と triage コメントを、対象 repo の�
 
 ## 1. issue を読む
 
-読む前に、`${CLAUDE_SKILL_DIR}/../logbook/SKILL.md` を Read し、その手順 1 のとおり `logbook` の CLI を確かめる。止まる条件に当たれば、issue を読まずに止まり、入力の issue ごとに手順 5 の停止の形で返す。停止理由と次の手順には logbook の手順 1 が呼び出し元へ返すとしたもの (要る CLI の契約の版と導入先) を書き、候補一覧は「候補なし」とする。
-
 入力は issue 番号の列 (1 件以上。件数の上限は置かない)。issue 置き場は `${CLAUDE_SKILL_DIR}/../issue-tracker-operations/references/placement.md` を Read して決め、取得コマンドには同書のとおり `-R` で明示する。同書が止まるとしたときは、issue ごとに手順 5 の停止の形で、同書が渡すとしたものを停止理由に書いて返す。
 
 issue ごとに番号・題名・本文・label・全コメントを逐語で読む。取得結果は次のとおり得て読む。先に tracker を、`fetch-result-keys.md` (下の 4 番目の項の path) を Read して同書の決め方で決める。gh / glab なら 1〜3 番目の項に、それ以外なら 4 番目の項に従う。
@@ -95,11 +93,13 @@ script が決めるのは機械で決まる分だけで、次は読んで決め�
 
 手順 3 で全 issue から出た候補すべてに、1 件につき独立した `refuter` に反証を頼む。対象 repo が許し、要求性能・読み取り専用の権限・定義の手順と出力を守る別の担当も使える。自身で代行しない。全件に当てるのは、提案がそのまま issue 本文へ反映されうるため。反証を経ない指摘が混ざると、誤った修正が本文に入るか、承認する人が指摘ごとに確からしさを確かめ直すことになる。
 
-下記 1 の logbook を先に作る。agent id のない反証者は起動ごとにその logbook と同じ dir の下で `mktemp -d` により専用 dir を作り、その basename を担当の識別子とする。起動側が担当・実行先と候補の対応をその dir に記録し、回答の原本もそこに保存する。当て直しでも新しい識別子を使う。
+下記 1 の一時 dir を先に作る。agent id のない反証者は起動ごとにその dir の下で `mktemp -d` により専用 dir を作り、その basename を担当の識別子とする。起動側が担当・実行先と候補の対応をその dir に記録し、回答の原本もそこに保存する。当て直しでも新しい識別子を使う。
 
-refuter を立てる前に、手順 3 の候補が出典に引く規範 (どの欄の出典も) のうち、作業ツリーの外の ref (`git show <ref>:` 等) から読んだものがあれば、その ref ごとに展開する。展開は、`mktemp -d` で作業ツリーの外に dir を作り、`set -o pipefail` の下で `git archive <ref> | tar -x -C <dir>` を行う。同じ ref は invoke の中で 1 回だけ展開し、その ref を引く全候補で使い回す。`git archive` か `tar` が 0 以外で終わった ref は、その ref を引く候補の refuter を立てず、manifest の `reply` を null、`reply_error` を stderr の理由にする。展開 dir は invoke の後も消さない — 反証者が読んだ版を、invoke の後から確かめられるようにする。反証者は Read / Grep / Glob だけで git を撃てない。作業ツリーの同じ path は別の版なので、展開が無いと、同じ文書の別の節や別の文書からの反証が消える。
+反証者を起動するごとに、返答を写す前に、起動した候補の manifest の行の `refuter` に反証者 (Agent tool が返した agent id か、上の識別子) を書く。`sort-refutations.py` は、返答の file の反証者をこの欄と照らして、返答の取り違えで止まる。値は起動の対応から書き、返答の file から写さない。
 
-prompt は下の雛形の `- 軸:` から `- 対象 repo:` までの行の `<...>` を入力だけで埋め、`{{issue}}` 以降の行はそのまま残した文面を書く。この手順で作る file (この文面・書き換え案の逐語・`--out`) は、どれも `mktemp` で作業ツリーの外に作る。その file を `${CLAUDE_SKILL_DIR}/scripts/build-refuter-prompt.py <その file> --issue <手順 1 で保存した read の出力> [--rewrite <書き換え案の逐語の file>] --out <prompt の file>` に通す。起動の prompt には `--out` の file の絶対 path 1 行だけを書く。script は出典の欄の `<path>:<line>` に skill ディレクトリの変数が残っていれば絶対 path に展開し、`- 対象 repo:` の後の `{{issue}}` の行を `<issue>` ブロックに組む。script が exit 1 で終わったら、stderr の理由で直せる誤り (雛形の `{{issue}}` の欠け・`--issue` の鍵の欠け) を直して通し直す。直せなければ、その候補の refuter を立てずに manifest の `reply` を null、`reply_error` を stderr の理由にする。
+refuter を立てる前に、手順 3 の候補が出典に引く規範 (どの欄の出典も) のうち、作業ツリーの外の ref (`git show <ref>:` 等) から読んだものがあれば、その ref ごとに展開する。展開は、`mktemp -d` で作業ツリーの外に dir を作り、`set -o pipefail` の下で `git archive <ref> | tar -x -C <dir>` を行う。同じ ref は invoke の中で 1 回だけ展開し、その ref を引く全候補で使い回す。`git archive` か `tar` が 0 以外で終わった ref は、その ref を引く候補の refuter を立てず、manifest の `reply_error` を stderr の理由にする。展開 dir は invoke の後も消さない — 反証者が読んだ版を、invoke の後から確かめられるようにする。反証者は Read / Grep / Glob だけで git を撃てない。作業ツリーの同じ path は別の版なので、展開が無いと、同じ文書の別の節や別の文書からの反証が消える。
+
+prompt は下の雛形の `- 軸:` から `- 対象 repo:` までの行の `<...>` を入力だけで埋め、`{{issue}}` 以降の行はそのまま残した文面を書く。この手順で作る file (この文面・書き換え案の逐語・`--out`) は、どれも `mktemp` で作業ツリーの外に作る。その file を `${CLAUDE_SKILL_DIR}/scripts/build-refuter-prompt.py <その file> --issue <手順 1 で保存した read の出力> [--rewrite <書き換え案の逐語の file>] --out <prompt の file>` に通す。起動の prompt には `--out` の file の絶対 path 1 行だけを書く。script は出典の欄の `<path>:<line>` に skill ディレクトリの変数が残っていれば絶対 path に展開し、`- 対象 repo:` の後の `{{issue}}` の行を `<issue>` ブロックに組む。script が exit 1 で終わったら、stderr の理由で直せる誤り (雛形の `{{issue}}` の欠け・`--issue` の鍵の欠け) を直して通し直す。直せなければ、その候補の refuter を立てずに manifest の `reply_error` を stderr の理由にする。
 
 ```
 - 軸: <① 規範違反の指定 / ② 本文の要素の未閉鎖 / ③ 規範同士の衝突>
@@ -132,27 +132,25 @@ refuted: <true / false>
 説明: <1〜3 行>
 ```
 
-返答は、親が打ち直さずに logbook の行へ写す — 打ち直すと逐語でなくなり、script が読めない形の返答を読める形に直した保存物が反証の結果に混ざる。named query が返す返答は既知の形の秘密を `***` に伏せてあり、行の本文はその伏せ字のうえでの逐語になる。Agent tool の結果から伏せ字を戻すと打ち直しになり、invoke の後も消さない logbook に秘密が残るので、戻さない。写し方は次のとおり。
+返答は、script が候補ごとの file へ逐語で写す。親は打ち直さない — 打ち直すと、script が読めない形の返答を読める形に直した保存物が反証の結果に混ざる。named query が返す返答は既知の形の秘密を `***` に伏せてあり、file の本文はその伏せ字のうえでの逐語になる。Agent tool の結果から伏せ字を戻すと、invoke の後も消さない file に秘密が残るので、戻さない。写し方は次のとおり。
 
-1. 手順 4 の始めに (候補が 0 件でも)、この invoke 用の logbook を、`mktemp -d` で作業ツリーの外に作ったディレクトリの中に作る (`logbook create <logbook> --writer reviewer --writer refuter`)。logbook は host に入れた `logbook` の CLI で読み書きする。invoke を終えても消さない — 行を読んだかを後から logbook で確かめられるようにする
+1. 手順 4 の始めに (候補が 0 件でも)、この invoke 用の一時 dir を `mktemp -d` で作業ツリーの外に作り、その下に返答の dir `replies` を作る。invoke を終えても消さない — 反証者が何を返したかを後から確かめられるようにする。候補には、英数字で始まり英数字と `.` `_` `-` だけから成る id を、invoke の中で重ならないように付ける
 2. agent id がない場合は起動側が候補ごとに完了済みの最終回答だけを作業ツリー外の非公開 dir に逐語で保存し、`redact-reply` にその原本を標準入力で渡す (`--consumer` は `ready-for-agent-review`)。agent id がある場合は named query `last-reply` を問う。条件 `agent_id` には返った refuter の agent id を、`--consumer` には `ready-for-agent-review` を渡す。`swat-skills:transcript-query` の本文を開き、同じ context では再利用する。以降は、その本文の起動の形で問う。invoke し直すのは、その本文を context で読めなくなったときだけにする
-3. 返った成果物の path を `${CLAUDE_SKILL_DIR}/scripts/post-refuter-reply.py <logbook> --artifact <成果物の path> --candidate <候補の id>` に通す。`redact-reply` の成果物には必ず `--refuter-id <起動前に割り当てた担当の識別子>` を付ける。stdout の 1 行 (`refuter:<番号>`) をそのまま manifest のその候補の `reply` にする
-4. 次のどれかに当たった候補は、行を写さずに `reply` を null にし、`reply_error` に括弧の中の理由を書く — 返答の代わりを作らない
+3. 返った成果物の path を `${CLAUDE_SKILL_DIR}/scripts/save-refuter-reply.py <返答の dir> --artifact <成果物の path> --candidate <候補の id>` に通す。`redact-reply` の成果物には必ず `--refuter-id <起動前に割り当てた担当の識別子>` を付ける。script は `<候補の id>.json` を書き、既にある file は上書きしない。呼び出しの誤り (file が既にある・候補の id の形・`--refuter-id` の過不足・返答の dir が無い) で exit 1 になったら、`reply_error` にせず、stderr の理由を直して保存し直す
+4. 次のどれかに当たった候補は、返答を写さずに、manifest の `reply_error` に括弧の中の理由を書く — 返答の代わりを作らない
    - 担当が error を返したか、原本の取得・伏せ字処理が失敗した (実際の理由)
    - named query が `reply_unfinished` で止まった、または `transcript_unreadable` 以外の `cause` の `agent_transcript_unavailable` で止まった (`stopped` と、あれば `cause`)
-   - named query か script が `stopped` の JSON なしに 0 以外で終えた (stderr)
+   - named query が `stopped` の JSON なしに 0 以外で終えたか、保存の script が呼び出しの誤りでない理由で exit 1 になった (stderr)
    - named query がほかの `stopped` で止まり、transcript-query の返り値の読み方に従って直して問い直しても答えが無い (`stopped`)
 
-named query が `agent_transcript_unavailable` で `cause` が `transcript_unreadable` (読めない transcript か dir がある。やり直しても変わらない) の候補は、`reply_error` の未反証にしない。その候補を持つ issue を手順 5 の停止の形で返し、未反証の節には手順 3 の候補一覧を置き、manifest に含めない。停止理由には `stopped` と `cause` を書き、次の手順は「transcript を読める状態にしてから invoke し直す」とする。
+named query が `agent_transcript_unavailable` で `cause` が `transcript_unreadable` (読めない transcript か dir がある。やり直しても変わらない) の候補は、`reply_error` の未反証にしない。その候補を持つ issue を手順 5 の停止の形で返し、未反証の節には手順 3 の候補一覧を置き、manifest の `issues` と `candidates` に含めない。その issue の候補のうち返答を写し終えたものは、id を manifest の `excluded` に挙げる。停止理由には `stopped` と `cause` を書き、次の手順は「transcript を読める状態にしてから invoke し直す」とする。
 
-全候補の返答がそろったら、logbook の path と、止めた issue を除く入力の issue 番号の全件と、その全 issue の候補の一覧を作業ツリーの外の manifest に書いて `${CLAUDE_SKILL_DIR}/scripts/sort-refutations.py <manifest>` に通す (候補が 0 件でも通す)。manifest の形と振り分けの規則は `sort-refutations.py --help` (docstring) で確かめる。出力の `disposition` ごとに次へ置く (許可された代替も含めて反証者を確保できないときは通さず、手順 4 の末尾の段落の停止に従う)。
+全候補の返答がそろったら、返答の dir の path と、止めた issue を除く入力の issue 番号の全件と、その全 issue の候補の一覧を作業ツリーの外の manifest に書いて `${CLAUDE_SKILL_DIR}/scripts/sort-refutations.py <manifest>` に通す (候補が 0 件でも通す)。manifest の形と振り分けの規則は `sort-refutations.py --help` (docstring) で確かめる。返答の file と候補が対応しなければ script は exit 1 で止まるので、stderr が挙げた候補の写し忘れか manifest の誤りを直して通し直す。別の候補へ写した file は、消してから正しい候補の id で写し直す。出力の `disposition` ごとに次へ置く (許可された代替も含めて反証者を確保できないときは通さず、手順 4 の末尾の段落の停止に従う)。
 
 - `落とす`: 反証の具体物とともに `### 落とした候補` — 承認する人が、どの候補をどの具体物で落としたかを確かめられる
 - `未反証`: `reason` を理由に、その issue のブロックの「未反証 — 承認材料にしない」の節 — 反証を経ない指摘が反証済みの指摘と並ぶと、承認する人がどれを確かめ直すべきか見分けられない
 - `残す`: `### 指摘`。`裁定しない形へ替える` は深掘り対話へ回す形に、`区分を替える` は反証が示した区分の形に替えて `### 指摘`
-- `軸 ① へ替える`: その読み方に照らした軸 ① の候補に替え、手順 4 の雛形で軸 ① として refuter を新しく立てて反証を当て直す。返答を同じ手順で新しい行に写し、manifest のその候補の行を `axis: "1"`・`ruled` と `from_norm_disagreement` は false・`design_division` は設計 doc に照らす候補なら true・新しい `reply` の値 (写せなかったときは上の 4 のとおり null と `reply_error`) に書き替えて、全候補をもう一度通す。書き替える前の `reply` の値は、acknowledgement の対象として控える — 衝突が消えても、指定がその読み方に反するかの問いは残る
-
-振り分けを終えたら、返答の行に acknowledgement を書く (`logbook ack <logbook> --reader reviewer <行の番号>...`)。対象は manifest の null でない `reply` と、当て直す前に控えた値で、同じ値は 1 回だけ渡す。対象が 1 つも無ければ書かない。
+- `軸 ① へ替える`: その読み方に照らした軸 ① の候補に替え、手順 4 の雛形で軸 ① として refuter を新しく立てて反証を当て直す。候補には新しい id を付け、返答を同じ手順で新しい file に写す。manifest のその候補の行は、`id` を新しい id、`refuter` を新しい反証者、`axis` を `"1"`、`ruled` と `from_norm_disagreement` を false、`design_division` を設計 doc に照らす候補なら true に書き替える。写せなかったときは上の 4 のとおり `reply_error` を足す。元の id は `excluded` に挙げ、全候補をもう一度通す — 衝突が消えても、指定がその読み方に反するかの問いは残る
 
 許可された代替も含めて反証者を確保できないときは、どの issue にも提案を返さずに停止する。issue ごとに手順 5 の停止の形で、停止理由 (担当を確保できなかった理由)、その issue の候補一覧 (「未反証 — 承認材料にしない」と見出しに明記する)、次の手順 (再開条件を満たしてから再実行する) の 3 つを返す。
 
