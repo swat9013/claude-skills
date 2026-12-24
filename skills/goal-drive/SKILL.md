@@ -64,6 +64,7 @@ Bash の sandbox が置き場への書き込みを拒んだら、拒まれたコ
 
 1. **次の判定に照らす。** 選択肢 (推奨でないものと、CL の件から読んだものを含む) と依頼の応え方ごとに、それが選ばれた後の判定 (triage・`ready-for-agent` の検査・merge 判定など) に要る情報が揃うかを照らす。揃わない選択肢は、決める中身を持つ形に書き直すか外す。推奨は残った選択肢から選び、無ければ付けない。選択肢が残らなければ、答えに書いてほしい値を挙げて文で答えてもらう
    - 設計の決定を実装へ送る選択肢 (「実装で決める」など) を出せるのは、その決定を残しても設計 doc に適合し、合否を観測できる受け入れ条件が揃い、triage が `ready-for-agent` と判定できるときだけにする
+   - 個別の許可を問う前に `${CLAUDE_SKILL_DIR}/references/follow-up-issue.md` の「個別の許可」を Read する
    - 残るのが内部の実装方法だけの issue は、問わずに triage へ進める。CL の件は、残るのが実装方法だけでも問う
 2. **goal の識別子を名前にした thread 1 つに集める。** 本文の issue と CL の ID は、該当ページへの Markdown リンクにする
 3. **出したらすぐ、記録の「答え待ち」に足す。** Inbox が使えなければ、`Q1` からの番号を振り、問いの全文を記録に書く
@@ -73,6 +74,8 @@ Bash の sandbox が置き場への書き込みを拒んだら、拒まれたコ
 **受ける**
 
 1. **扱いを決める。** 問いの文と人の言葉の逐語から、どの答えかを決める。
+   - 会話か Inbox で「対話で決めたい」と求められたら、「答え待ち」の「何を待つか」に「対話を希望」と書き、手順 4 へ回す。希望の言葉は答えとして渡さない
+     - Inbox の返信なら、`read_thread` で問いの状態を確かめてから「扱い終えたことを残す」の `処理済み:` の行を送る。答え待ちの問いはそのまま残す。`sent` の問いは文に対話で決める旨を足してこの行と同じ message で出し直し、記録の message の id と key を新しい問いのものに替える
    - 決まらない答えは推測で決めず、確定した判断とその出典を残して、決まらない点だけを問い直す
    - 一括の答え (「残りは推奨どおりで」など) は問いごとに当て、1 つに決まるものだけを答えとする。その問いだけへの人の答えがあれば、付いた順によらずそちらを採る
 2. **言葉を file へ写す。** `${CLAUDE_SKILL_DIR}/scripts/copy-words.py … --out <付属 file の置き場の file>` で写す。要約も打ち直しもしない
@@ -80,6 +83,7 @@ Bash の sandbox が置き場への書き込みを拒んだら、拒まれたコ
    - 会話の言葉: 「会話の言葉を引く」で得た成果物の file と `--ref <ref>`
    - 答えた問い: `--inbox-question <問いの message の id>`。Inbox に出していない問いは、記録の問いの文をそのまま file に書く
 3. **渡す先と出典を記録に書いてから渡す。** 出典は `goal <識別子> の Inbox の返信 <message の id>` か `goal <識別子> の session <id> の発話 <ref>` と書く
+   - 個別の許可は、本文に書かずに記録する。`${CLAUDE_SKILL_DIR}/references/follow-up-issue.md` の「個別の許可」を Read し、記録後に手順 3 へ進む
    - 実装が始まっていない issue (起動した行も、issue を閉じる open の CL も無い) に効く答え: `swat-skills:issue-tracker-operations` の本文の書き換えの手順で issue の本文に書き、手順 3 を当て直す
    - CL エージェント: `${CLAUDE_SKILL_DIR}/references/cl-agents.md` の「CL エージェントとの受け渡し」の形で、答えと問いの file を渡す
    - 問い直しを経た答え: 確定済みの判断と最後の答えを、それぞれの出典と一緒に渡す
@@ -129,14 +133,20 @@ Bash の sandbox が置き場への書き込みを拒んだら、拒まれたコ
 
 ## 実行の承認
 
-審査 (auto mode など) が、人が承認した操作を拒否したら、次のとおり扱う。
+実行の承認を求める問いには、操作と対象 (CL なら URL と head の完全な SHA、外部への送信なら送信先と資料の範囲) を書く。次のどちらかなら、このセッションの会話だけで承認を受ける。最初の問いから、会話と Inbox の両方に、会話で答えることと、対象と操作を含む一文の例を書く。このとき Inbox に付いた答えでは実行せず、会話で問い直す。
+
+- 記録の「拒否された操作」にその操作と対象がある
+- この goal に「承認は会話だけで受ける」と書いてある
+
+実行の直前に、問いと人の答えを今の操作と対象に照らす。承認を確かめられないか、対象の版か送信先が変わったか、操作か資料の範囲が広がったら、実行せずに承認を求め直す。CL への target の取り込みとその conflict の解消は、head の変更に数えない。
+
+審査 (auto mode など) が操作を拒否したら、次のとおり扱う。
 
 1. 拒否された操作と対象を、記録の「拒否された操作」に書く
-2. 拒否の理由が、Inbox の答えを承認と認めないことなら、「承認は会話だけで受ける」と書き足す。以降の実行の承認は、この goal では会話だけで受ける
-3. 会話で承認を問い直す。操作と対象 (CL なら URL と head の完全な SHA、外部への送信なら送信先と資料の範囲) と、会話に打つ一文の例を示す。Inbox に出す文には、会話で答えることを書く
-4. 会話での承認を受けたら、対象が変わっていないことを確かめて実行する。Inbox に付いた答えでは実行しない
+2. 拒否の理由が、Inbox の答えを承認と認めないことなら、記録の「承認を受ける場所」を「承認は会話だけで受ける」に替える
+3. 上の案内を添えて、会話で承認を問い直す
 
-2 に当たったら、答え待ちの、実行の承認を求める問いと CL の件の問いを、答える場所の案内を持つ問いに置き換える。CL の件の問いには、会話で答えれば merge まで進み、Inbox で答えれば merge の承認を会話で別に求めることを書く。件の答えが揃って merge する CL のうち、Inbox で答えた件を持つものは、merge の承認を会話で CL ごとに問う。
+2 に当たったら、答え待ちのうち、実行の承認を求める問いと CL の件の問いだけを、答える場所の案内を持つ問いに置き換える。CL の件の問いには、会話で答えれば merge まで進み、Inbox で答えれば merge の承認を会話で別に求めることを書く。件の答えが揃って merge する CL のうち、Inbox で答えた件を持つものは、merge の承認を CL ごとに問い、会話にまとめて並べる。
 
 ## CL の見張り
 
@@ -148,7 +158,7 @@ Bash の sandbox が置き場への書き込みを拒んだら、拒まれたコ
 
 ### 仕掛けの動かし方
 
-Bash の `run_in_background` でなく、`hc run --bg -- <コマンド>` で、このセッションの terminal の子の terminal に起こす — background の shell が動く間、Claude Code はこのセッションを作業中と報告し、人の言葉を待つだけでも herdr app に作業中と出る。`$PPID` は Bash tool の中ではこのセッションの claude の process の pid で、`--session-pid` に渡した見張りは、その process が無くなったら自ら終わる。`hc run --bg` が出す JSON の `address` (`t75` の形) を、仕掛けごとに覚えておく。仕掛けが終わると、hc が exit の知らせをこのセッションに打ち込み、turn を起こす。仕掛けの出力は tool の結果に返らないので `hc read <address>` で読み (終わった後も読める)、動いているかと exit code は `hc get <address>` の `state` (`live` か `finished`) と `exit_code` で読み、止めるときは `hc kill <address>` を呼ぶ。`--no-notify` と `--rm` は付けない — 付けると、終わった知らせが届かないか、終わった後に出力を読めない。自分で `hc kill` した仕掛けの知らせには応じない
+Bash の `run_in_background` でなく、`hc run --bg -- <コマンド>` で、このセッションの terminal の子の terminal に起こす — background の shell が動く間、Claude Code はこのセッションを作業中と報告し、人の言葉を待つだけでも herdr app に作業中と出る。`$PPID` は Bash tool の中ではこのセッションの claude の process の pid で、`--session-pid` に渡した見張りは、その process が無くなったら自ら終わる。`hc run --bg` が出す JSON の `address` は、英字も含む文字列全体 (`t5b` など) を仕掛けごとに覚えておく。仕掛けが終わると、hc が exit の知らせをこのセッションに打ち込み、turn を起こす。仕掛けの出力は tool の結果に返らないので `hc read <address>` で読み (終わった後も読める)、動いているかと exit code は `hc get <address>` の `state` (`live` か `finished`) と `exit_code` で読み、止めるときは `hc kill <address>` を呼ぶ。`--no-notify` と `--rm` は付けない — 付けると、終わった知らせが届かないか、終わった後に出力を読めない。自分で `hc kill` した仕掛けの知らせには応じない
 
 ## 手元の既定 branch を進める
 
@@ -213,7 +223,7 @@ turn を終えるのは、人の言葉、実装役・triage・対話用のセッ
    - 差し戻しで open CL に直しを渡す用件が残っていれば、手順 6 の差し戻しの項のとおり渡す
    - 代行の問いか未完了の代行がある issue は、反映の途中で label が変わったものも含め、`${CLAUDE_SKILL_DIR}/references/delegated-issue-work.md` を Read して扱う。保留か未完了ならその issue だけを待たせる
 
-   続けて、goal が引く issue の状態を tracker から引き、状態ごとに次へ回す。
+   続けて、goal が引く issue の状態を tracker から引く。個別の許可がある issue は先に `${CLAUDE_SKILL_DIR}/references/follow-up-issue.md` の「個別の許可」を Read して扱う。残りは状態ごとに次へ回す。
    - **`ready-for-agent`**: 並列の CL 実装で進める。名指しの集合は、この状態の issue のうち、issue を閉じる CL が open でも merged でもないものとする。`${CLAUDE_SKILL_DIR}/references/cl-plan.md` と `${CLAUDE_SKILL_DIR}/references/cl-agents.md` を両方 Read し、名指しの集合をその手順で通す (完了報告と merge への追従は、`cl-agents.md` が Read させる `references/merge-follow.md` に従う)。どの `references/` も、会話の圧縮や再開の後は読み直す。CL 計画が動いている間にこの状態に着いた issue は、`references/cl-agents.md` の「計画の修正」として足す
      - CL エージェントの最終報告で CL が出たと知ったときと、merge 判定を当てるときは、`${CLAUDE_SKILL_DIR}/references/cl-items.md` を Read し、CL の説明文の人が判断する件を問いに積む
    - **`needs-grilling` に当たる label** と、triage が深掘りを要ると返した issue: 手順 4 の深掘りに渡す。決定が本文に書かれて `needs-triage` に着いたら、次項へ回す
@@ -223,7 +233,7 @@ turn を終えるのは、人の言葉、実装役・triage・対話用のセッ
    - **`needs-info`・`wontfix` の issue と、`tracking-issue` に当たる label の issue**: 人に要ること (見送るかを含む) を判断待ちに積む
    - **closed の issue と、見送ると人が決めた issue**: 進めない。見送った理由は「対象の作業」のその issue に書く
 
-4. **長い対話を別の pane で行う。** 深掘りと、人が対話して決めたいと言った問いは、`${CLAUDE_SKILL_DIR}/references/dialog-session.md` を Read し、別の pane のセッションに渡す。ほかの問いは「人に問い、答えを受ける」で受ける。
+4. **長い対話を別の pane で行う。** 深掘りと、「答え待ち」に「対話を希望」とある問いは、`${CLAUDE_SKILL_DIR}/references/dialog-session.md` を Read し、別の pane のセッションに渡す。ほかの問いは「人に問い、答えを受ける」で受ける。
 
    人が「答えた」と言ったのに答えが見つからなければ、issue の本文と、archive 済みを含む thread を読む。無ければ、会話か Inbox で答え直してもらう。別の場所で言った答えを代わりに書かない。
 
@@ -252,6 +262,6 @@ turn を終えるのは、人の言葉、実装役・triage・対話用のセッ
 
 7. **振り返りの session を別の pane で起動して終える。** 起動するのは、goal が受け入れ済みで merge への追従を終えたときと、取り下げにしたとき。記録の「goal の終わり」に振り返りの session の名前があれば、起動し直さない。報告は待たない。
    1. `${CLAUDE_SKILL_DIR}/references/dialog-session.md` の「起動する」の形で起動する。pane の名前は `'↳ 振り返り'`、合図は「`${CLAUDE_SKILL_DIR}/references/retro.md` を Read し、goal の記録 `<記録の path>` の振り返りをせよ」の 1 文にする (`${CLAUDE_SKILL_DIR}` は絶対 path に置き換えて渡す)。起動の前に、名前を記録の「goal の終わり」に書く。「待っている相手」と「対話の session」には書かず、待つ仕掛けも置かない
-   2. 起動に失敗したら、失敗したコマンドと出力と、人が対象 repo で打てば起動できる 1 行 (`claude --model opus --effort medium '<合図>'`) を発話で伝える。goal の終わりの扱いは止めない
+   2. 起動していないか確認不能なら、対象 repo で起動できる 1 行 (`claude --model opus --effort medium '<合図>'`) を発話で伝える。起動していなければコマンドと出力を、確認不能なら「その名前の session が無ければ」との条件を添える。起動の有無にかかわらず 3 へ進む
    3. `${CLAUDE_SKILL_DIR}/references/human-work.md` の「止まった報告を続ける」を通す。再判定から新しい作業が出ても、起動も依頼もせず、発話で伝える
    4. 答え待ちの問いと依頼を閉じ、「今の状態と次の一手」を、残るものが無いか、残ったものとその理由だけにする。Inbox が使えない goal の「答え待ち」は残す
