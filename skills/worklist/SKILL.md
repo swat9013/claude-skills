@@ -13,7 +13,7 @@ description: 人に宛てた問い・依頼・知らせを、会話の画面が�
 1. 本文を組み立てる前に、`${CLAUDE_SKILL_DIR}/references/body-writing.md` を Read する (会話の圧縮や再開の後は読み直す)
 2. 会話に、問い・依頼・知らせの全文を文で示す。答えるまで会話を止める tool (AskUserQuestion など) は使わない
 3. 同じ内容を Inbox に送る。使うのは、tool `plannotator_inbox` か MCP server `plannotator-inbox` の `send_message`。tool の名前には prefix が付くことがあり、tool search で読み込むまで見えないこともある。引数と block の書式は tool の説明と `plannotator inbox --help` が正本
-   - 問いは `:::question`、人にしかできない作業の依頼は `:::action` の block にする。知らせは block の無い本文にする
+   - 問いは `:::question`、人にしかできない作業の依頼は `:::action` の block にする。知らせは block の無い本文にする。手元の HTML などの資料は `attachments` で添え、問いの block の中でも同じ file を参照する
    - 1 つの作業の問いは 1 つの thread に集める。最初の message に `thread` で名前を付け、続きは `reply_to` で送る
    - 利用者の指示も問いを Inbox に出すよう求めているときは、ここで送った 1 件がそれを満たす。答え待ちの問いを言い直すときは、新しい block に `Replaces:` を書く
    - 結果に `message_id` が無ければ、message は載っていない。`kind: "repeat"` は、答え済みの問いと同じ文だったことを表す。前の答えを踏まえた文に変えて送る

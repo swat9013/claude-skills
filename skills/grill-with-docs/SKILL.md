@@ -64,6 +64,6 @@ user に問う枝のうち、動かせば答えの材料が出る枝 (状態の�
 
 対象が issue なら、本文を読んだ時点で `${CLAUDE_SKILL_DIR}/../issue-tracker-operations/references/body-rewrite.md` の「基準の保存」に従って保存する — 後から保存すると、深掘りの間に入った他の書き手の編集を比較で検知できない。
 
-設計 doc の直しを issue に渡すときは、下の `body-elements.md` の「人が決めた規範の直し」に従う。条件を満たす link 先が無ければ、決定を述べるコメントの文面を設問に出し、承認された文面を issue に投稿してその link を使う。label を決めるとき、直す先は本文が引く規範に数えない。
+設計 doc の直しを issue に渡すときは、下の `body-elements.md` の「人が決めた規範の直し」に従う。条件を満たす link 先が無ければ、人の決定を述べるコメントを、下の `decision-transcription.md` の手順で issue に投稿してその link を使う。label を決めるとき、直す先は本文が引く規範に数えない。
 
-深掘りを終えるときは、`${CLAUDE_SKILL_DIR}/../issue-tracker-operations/references/body-elements.md` の要素で書き換え後の本文全体を作り、`body-rewrite.md` の「書き換えた後の状態」で導いた label (`ready-for-human` ならコメントの文面も) と一緒に設問へ逐語で出す。承認された文面と label だけを、`body-rewrite.md` の手順で書き込む。止めたときの宛先は user。
+深掘りを終えるときは、`${CLAUDE_SKILL_DIR}/../issue-tracker-operations/references/body-elements.md` の要素で書き換え後の本文全体を作り、`body-rewrite.md` の「書き換えた後の状態」で label (`ready-for-human` ならコメントの文面も) を導く。続けて `${CLAUDE_SKILL_DIR}/../issue-tracker-operations/references/decision-transcription.md` を Read し、その手順で問うか書くかを決める。本文と label は `body-rewrite.md` の手順で書き込む。止めたときの宛先は user。

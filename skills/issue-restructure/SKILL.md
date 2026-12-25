@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 最初の工程の前に `${CLAUDE_SKILL_DIR}/../agent-routing/SKILL.md` を Read し、委譲の要否と各役の担当を決める。
 
-open issue を全件読み、根本課題を共有する issue をクラスタに束ねて、課題型の issue にまとめ直す。束ね方と本文を user に承認してもらい、承認された分だけ tracker へ反映する。`ready-for-agent` の判断は triage に任せる — 本 skill が付ける label は `needs-triage`・`needs-grilling`・`ready-for-human`・`tracking-issue` だけで、作った issue は `needs-triage`、書き換えた issue は下の「書き換えた後の状態」が決める label にして返す (どちらも、2 ラウンドで決まらず `needs-grilling` を付ける根本課題 issue を除く)。形を整えてから triage が状態を裁けば、close される issue に判断を費やさずに済む。
+open issue を全件読み、根本課題を共有する issue をクラスタに束ねて、課題型の issue にまとめ直す。束ね方と本文を user に承認してもらい、承認された分と、user の答えを書き写す分だけを tracker へ反映する。`ready-for-agent` の判断は triage に任せる — 本 skill が付ける label は `needs-triage`・`needs-grilling`・`ready-for-human`・`tracking-issue` だけで、作った issue は `needs-triage`、書き換えた issue は下の「書き換えた後の状態」が決める label にして返す (どちらも、2 ラウンドで決まらず `needs-grilling` を付ける根本課題 issue を除く)。形を整えてから triage が状態を裁けば、close される issue に判断を費やさずに済む。
 
 語は次の意味で使う。
 
@@ -76,7 +76,7 @@ tracker に何も書かずに調べる。
 
 ## 承認のラウンド
 
-user には番号付きの設問をラウンドで出す。最初のラウンドの冒頭にクラスタと上流の課題の一覧表 (種類 (クラスタ・上流の課題のどちらか) / メンバー / 課題の仮説 / 層 (events・structures・mental models のどれか) / 根拠) を置き、表の行ごとに 1 つの Q を立てる。単発の書き換えはまとめて 1 つの Q にし、「親を閉じる」案もまとめて 1 つの Q にする (閉じる親ごとに、閉じた子の番号を挙げたコメントを逐語で並べる)。作る issue の本文・書き換え後の本文・投稿するコメントは、その Q の本文に逐語で並べ、その Q で実行する操作 (close するメンバー・付け外す label・依存リンク・CL の差し戻しと close) と、本文を書き換える Q では旧本文の記録に書く理由の文も並べる — user が読んでいない文面と操作を tracker に載せない。まだ番号の無い issue への参照は `#<根本課題: 題名>` のような placeholder で書き、反映で置き換えてよいのはこの placeholder だけにする。CL に投稿する文面が issue を指すときは、`${CLAUDE_SKILL_DIR}/../issue-tracker-operations/references/placement.md` の「置き場をまたぐ参照の書き方」を Read し、その綴りの `<issue 置き場>#<N>` (placeholder なら `<issue 置き場>#<根本課題: 題名>`) で書く。反映で置き換えるのは、この形でも `#<根本課題: 題名>` の部分だけになる。
+user には番号付きの設問をラウンドで出す。設問は `${CLAUDE_SKILL_DIR}/../worklist/references/body-writing.md` の「判断しやすい形」を Read し、その形で書く。最初のラウンドの冒頭にクラスタと上流の課題の一覧表 (種類 (クラスタ・上流の課題のどちらか) / メンバー / 課題の仮説 / 層 (events・structures・mental models のどれか) / 根拠) を置き、表の行ごとに 1 つの Q を立てる。単発の書き換えはまとめて 1 つの Q にし、「親を閉じる」案もまとめて 1 つの Q にする (閉じる親ごとに、閉じた子の番号を挙げたコメントを逐語で並べる)。作る issue の本文・書き換え後の本文・投稿するコメントは、その Q の本文に逐語で並べ、その Q で実行する操作 (close するメンバー・付け外す label・依存リンク・CL の差し戻しと close) と、本文を書き換える Q では旧本文の記録に書く理由の文も並べる。まだ番号の無い issue への参照は `#<根本課題: 題名>` のような placeholder で書き、反映で置き換えてよいのはこの placeholder だけにする。CL に投稿する文面が issue を指すときは、`${CLAUDE_SKILL_DIR}/../issue-tracker-operations/references/placement.md` の「置き場をまたぐ参照の書き方」を Read し、その綴りの `<issue 置き場>#<N>` (placeholder なら `<issue 置き場>#<根本課題: 題名>`) で書く。反映で置き換えるのは、この形でも `#<根本課題: 題名>` の部分だけになる。
 
 ```
 ❓ **Q1** - **<見出し>**: <本文。作る issue・書き換え後の本文・コメント・旧本文の記録の理由の文面は逐語で、実行する操作も並べて>
@@ -90,11 +90,11 @@ user には番号付きの設問をラウンドで出す。最初のラウンド
 
 根本課題をめぐって問答を重ねてよい。同じラウンドの他の Q の答えに依存する Q と、回答で新たに生まれた判断は、次のラウンドに出す。2 ラウンドを経ても根本課題が決まらないクラスタは、決まった範囲で根本課題 issue を作るか既存の issue を使い回して `needs-grilling` を付け、メンバーは通常どおりリンクをコメントして close する — open のまま残すと、次の triage や深掘りがメンバーを観測ごとに `ready-for-agent` にしうる。束ね方が覆ったら、深掘りのセッションがメンバーを reopen する。`needs-grilling` にする根本課題 issue には、`${CLAUDE_SKILL_DIR}/../issue-triage/references/grilling-handoff.md` を Read し、その雛形の値 (close するメンバーの番号を含む) を埋めて手順コメントを作り、そのクラスタの Q に逐語で出す。「推奨でOK」のような一括の回答は、そのラウンドの全 Q を推奨どおりに承認する。読み取れない回答は聞き直す。
 
-聞くことが無くなったら反映へ進む。反映する操作がすべて、承認された Q に書かれた形のままなら、そのまま書く — 承認は Q の回答で済んでいる。それ以外の操作があれば、反映する操作の一覧を出して「この一覧どおりに反映するか」を確かめてから書く。修正が返ったら該当する Q を次のラウンドへ戻し、一覧を出し直す。
+聞くことが無くなったら、`${CLAUDE_SKILL_DIR}/../issue-tracker-operations/references/decision-transcription.md` を Read し、その「承認のラウンドの答えを反映する」に従って反映へ進む。
 
 ## 反映と報告
 
-承認された操作だけを、承認された文面のまま反映する — 機械が勝手に tracker を動かさないことが、他セッションからの信頼になる。文面は `mktemp` で作業ツリーの外に作った file に書き、`--body-file` で渡す。他の文面が新しい issue の番号を指すので、issue の作成を最初に行い、参照される側から順に作る。作るたびに、決まった番号で後続の文面の placeholder を置き換える。新しい issue 同士が互いを参照するなら、先に作った issue の placeholder を、相手を作った後に `gh issue edit <N> -R <issue 置き場> --body-file <file>` で埋める — 置き換えるのは placeholder だけで、作ったばかりの本文なので旧本文の記録は要らない。
+承認された操作と、上の書き写しの手順が書くとした操作だけを反映する (下の箇条の「承認された」は、この 2 つを指す)。承認された文面はそのまま使う。文面は `mktemp` で作業ツリーの外に作った file に書き、`--body-file` で渡す。他の文面が新しい issue の番号を指すので、issue の作成を最初に行い、参照される側から順に作る。作るたびに、決まった番号で後続の文面の placeholder を置き換える。新しい issue 同士が互いを参照するなら、先に作った issue の placeholder を、相手を作った後に `gh issue edit <N> -R <issue 置き場> --body-file <file>` で埋める — 置き換えるのは placeholder だけで、作ったばかりの本文なので旧本文の記録は要らない。
 
 書き込みが 1 つでも失敗したら、その issue の番号を参照する残りの操作を止める。報告には、成功した操作・失敗した操作とその理由・反映していない承認済みの操作を並べる — user が残りから再開できるようにする。
 
@@ -108,6 +108,6 @@ user には番号付きの設問をラウンドで出す。最初のラウンド
 - CL の差し戻し: 承認された文面のコメントを `gh pr comment <N> -R <CL 置き場> --body-file <file>` で投稿する。CL の close は、承認されたときだけ `gh pr close <N> -R <CL 置き場>` で行う。承認された CL の close は、その CL が閉じる issue の本文の書き換えより先に撃つ
 - 本文の書き換え: `${CLAUDE_SKILL_DIR}/../issue-tracker-operations/references/body-rewrite.md` を Read し、その「書き戻し」の順で書き戻す。基準は、調査で受けた file にあるその issue の body を切り出したもの。承認された状態の label の付け替え (同書の「書き換えた後の状態」が決める label か `needs-grilling`) は、同書の手順 1 で 1 回の操作として済ませる (上の label の操作と同じもので、二度は撃たない)。`ready-for-human` にした issue には、同節のコメントを手順 5 の後に投稿する。文面はその Q に逐語で出す。同書が人へ報告するとした内容の宛先は user。同書の「open CL の確かめ」・「書き換え案に残す行」の確かめ・手順 2・5 のどれかで止めたら、上の「書き込みが失敗した」ときと同じく、その issue の番号を参照する残りの操作 (メンバーの close・手順コメント) も止める
 
-最後に、反映した操作・承認されず据え置いた issue・`needs-grilling` (今回 `needs-grilling` にした根本課題 issue の一覧と、`needs-grilling` の残数)・user に残る作業を報告する。user に残る作業には、`ready-for-human` の issue は規範の merge を待っていることを含める。深掘りのセッションへの手順は手順コメントが持つので、報告には展開しない。`needs-grilling` に当たる label が無い repo では、手順コメントを投稿しない代わりに、根本課題 issue ごとに手順コメントを逐語で報告に書く。メンバーの close に失敗して手順コメントを投稿しなかった根本課題 issue は、close に失敗したメンバーの番号と埋めた手順コメントの逐語を user に残る作業に書く — 深掘りのセッションへ手順が届く経路が他に無い。
+最後に、反映した操作 (書き写しの手順で書いたものには、同書の知らせの 3 つを添える)・承認されず据え置いた issue・`needs-grilling` (今回 `needs-grilling` にした根本課題 issue の一覧と、`needs-grilling` の残数)・user に残る作業を報告する。user に残る作業には、`ready-for-human` の issue は規範の merge を待っていることを含める。深掘りのセッションへの手順は手順コメントが持つので、報告には展開しない。`needs-grilling` に当たる label が無い repo では、手順コメントを投稿しない代わりに、根本課題 issue ごとに手順コメントを逐語で報告に書く。メンバーの close に失敗して手順コメントを投稿しなかった根本課題 issue は、close に失敗したメンバーの番号と埋めた手順コメントの逐語を user に残る作業に書く — 深掘りのセッションへ手順が届く経路が他に無い。
 
 報告の後、反映で失敗した操作も止めた操作も無ければ、`${CLAUDE_SKILL_DIR}/../backlog-triage/SKILL.md` を Read し、その手順を同じ session で続ける。その本文の path に展開されていない変数が残っていれば、その変数を `${CLAUDE_SKILL_DIR}/../backlog-triage` と読み替える。反映する操作が無かったときも続ける。作った issue と書き換えた issue は `ready-for-agent` を持たず、triage が裁くまで着手されない。失敗したか止めた操作があれば続けない。そのときは user に残る作業に、残りを片付けてから `/swat-skills:backlog-triage` を回すことを書く。途中の backlog を triage が裁くと、close するはずのメンバーが `ready-for-agent` になりうる。

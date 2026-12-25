@@ -84,7 +84,7 @@ Bash の sandbox が置き場への書き込みを拒んだら、拒まれたコ
    - 答えた問い: `--inbox-question <問いの message の id>`。Inbox に出していない問いは、記録の問いの文をそのまま file に書く
 3. **渡す先と出典を記録に書いてから渡す。** 出典は `goal <識別子> の Inbox の返信 <message の id>` か `goal <識別子> の session <id> の発話 <ref>` と書く
    - 個別の許可は、本文に書かずに記録する。`${CLAUDE_SKILL_DIR}/references/follow-up-issue.md` の「個別の許可」を Read し、記録後に手順 3 へ進む
-   - 実装が始まっていない issue (起動した行も、issue を閉じる open の CL も無い) に効く答え: `swat-skills:issue-tracker-operations` の本文の書き換えの手順で issue の本文に書き、手順 3 を当て直す
+   - 実装が始まっていない issue (起動した行も、issue を閉じる open の CL も無い) に効く答え: `swat-skills:issue-tracker-operations` の「人が答えで決めた内容を issue に書く」手順で問うか書くかを決め、本文の書き換えの手順で issue の本文に書き、手順 3 を当て直す。書いた後の知らせは goal の thread に送る
    - CL エージェント: `${CLAUDE_SKILL_DIR}/references/cl-agents.md` の「CL エージェントとの受け渡し」の形で、答えと問いの file を渡す
    - 問い直しを経た答え: 確定済みの判断と最後の答えを、それぞれの出典と一緒に渡す
 4. **扱い終えたことを残す。** worklist の「次の実行で答えを読む」の `処理済み:` の行を thread に送り、決まった問いを「答え待ち」から消す。会話で受けた答えなら、問いを閉じる message に、言葉の逐語と 3 の出典を載せる。Inbox が使えない goal では、消さずに「決まった」にする
