@@ -18,7 +18,7 @@ ready 化の前提として、必須の独立レビューがそろったかを�
 ## script の走らせ方
 
 - **CL の file**: [JSON 取得](../../issue-tracker-operations/references/json-fetch.md) の「CL の取得」に従う。成功した file を `lint`・`check` の `--cl` に渡す。取得に失敗したら判定を止める。GitHub・GitLab のほかの tracker では script を通さず、その tracker の CLI で取得した CL の状態と git の履歴に、script の `--help` が挙げる語と項目の定義を当てる
-- **判定**: CL の repo を cwd にして `merge-check.py check --cl <保存した file> --remote <remote> --purpose <delegated | ready | auto-merge> [--recorded-head <控えた SHA>] [--explicit-request] [--pending-output <file>]... [--human-label <label>] [--recheck-exit <N>]` を走らせ、stdout の JSON を読む。`--human-label` には「人の判断を待つ CL の label」の綴りを渡す。どの項目を当てるかと出力の鍵は `--help` が持つ
+- **判定**: CL の repo を cwd にして `merge-check.py --help` の形で `check` を走らせ、stdout の JSON を読む。引数は `merge-check.py check --help` で引く。`--human-label` には「人の判断を待つ CL の label」の綴りを渡す
 - **script の失敗**: exit code が 0 でなければ判定せず、その CL を merge しない。実行したコマンドと stderr を根拠に「人へ返す」で返す — 投稿の印を読めないとき・head か target が repo に無いとき・宣言を読めないときもここに当たる
 
 ## merge 判定の項目
@@ -59,11 +59,11 @@ ready 化の前提として、必須の独立レビューがそろったかを�
 
 ## merge する
 
-どの項目にも当たらなかった CL と人が答えた CL を、控えた SHA を指定して merge する — GitHub は `gh pr merge <番号> -R <CL の repo> --match-head-commit <控えた SHA>`、GitLab は `glab mr merge <番号> -R <CL の repo> --sha <控えた SHA>`。head が控えから動いていれば tracker が merge を拒むので、確かめた後に増えた commit が merge に紛れない。拒まれたら項目 6 へ戻る。ほかの tracker では、その tracker の CLI が head を固定できればそれで固定し、固定できなければ merge の直前に引き直した head が控えと同じことを確かめてから merge する。
+どの項目にも当たらなかった CL と人が答えた CL を、控えた SHA を指定して merge する — GitHub は `gh pr merge <番号> -R <CL の repo> --match-head-commit <控えた SHA>`、GitLab は `glab mr merge <番号> -R <CL の repo> --sha <控えた SHA>`。head が控えから動いていれば tracker が merge を拒むので、確かめた後に増えた commit が merge に紛れない。人の依頼で代行する merge が拒まれたら項目 6 へ戻る。ほかの tracker では、その tracker の CLI が head を固定できればそれで固定し、固定できなければ merge の直前に引き直した head が控えと同じことを確かめてから merge する。
 
 人の依頼で代行する merge では、merge のコマンドの直前に remote を fetch し直す。`<remote>/<target>` が控えた SHA に含まれなければ、merge せず項目 11 へ戻る — 取り込んだ後に target が進むと、target に入る木が検査した木と違う。
 
-auto-merge として merge するときは、merge のコマンドの直前に remote を fetch し直す。`<remote>/<既定 branch>` が控えた SHA に含まれなければ、merge せず「auto-merge に進む」の検査し直しへ戻る。続けて、検査し直したコマンドと exit code と検査した SHA を CL へコメントで残す — 残さないと、検査し直しを通って merge したかを merge の後に tracker から読めない。コメントの投稿が失敗したら merge せず、人へ返す。
+auto-merge では「auto-merge に進む」の最終判定から続けて、検査した SHA を指定して要求する。証拠の `ordered` が true なら [停止と merge](auto-merge-evidence.md#停止と-merge) の順序を保証する接続で要求する。その接続を使えなければ中止する。false の場合は上の tracker のコマンドを使う。拒否されたら下の「記録と取り消し」に従う。
 
 merge のコマンドが permission や classifier に止められたら、別の書き方や経路で merge せず、止めた理由を添えて人に返す。
 
@@ -94,11 +94,26 @@ CL を ready にした後と、CL の target が既定 branch へ付け替わっ
 
 1. head の SHA を控え、`--purpose auto-merge --recorded-head <控えた SHA>` で走らせる。出力の `stop` があれば (宣言が `入れる` でないか、target が既定 branch でないか、ready にするときの判定が `人へ返す`) auto-merge に進まずに終え、CL は人が merge を決める
 2. `hits` に「検査し直しが通らない」のほかの項目があれば「人へ返す」で返す
-3. 検査し直す。どの操作も、失敗したら exit code を渡さずに 4 へ進む
+3. [証拠と運用の契約](auto-merge-evidence.md) と、fetch し直した既定 branch の宣言から引く操作手順を読む。必要な手順を引けなければ、中止して「人へ返す」で返す。取り込みに失敗したら exit code を渡さずに 4 へ進む
    - 取り込み: remote を fetch し直し、CL の head が既定 branch の先頭を含まなければ (`git merge-base --is-ancestor <remote>/<既定 branch> <今の head>` が偽)、既定 branch を CL の branch へ取り込んで (取り込み方は項目 11 の 1 つ目の子箇条に従う) push し、控えを push した head へ更新する。conflict したら、解消して push してから、exit code を渡さずに 4 へ進む — auto-merge には人が merge を決める関門が無いので、レビューを通っていない解消を人に問わずに既定 branch へ入れない
-   - 実行: fetch し直した `<remote>/<既定 branch>` の checkout (未 commit の変更が無いもの) を cwd にし、控えた SHA の checkout を別の場所に作り (`git worktree add --detach <path> <控えた SHA>`)、出力の `declaration.recheck_command` の `<root>` をその checkout の絶対 path に、`<head>` を控えた SHA に置き換えて実行する
-   - 後片付け: exit code を読んだら、結果によらず `git worktree remove <path>` で checkout を消す
-4. CL の file を取り直し、`--purpose auto-merge --recorded-head <控えた SHA> [--recheck-exit <exit code>]` で走らせ直す。`merge` が true なら「merge する」へ進み、false なら「人へ返す」で返す
+   - 実行前に既定 branch の先頭が手順 1 から動いたら、手順 1 に戻る。検査の定義はその先頭の未変更の checkout から読む。`git worktree add --detach <path> <控えた SHA>` で検査対象の checkout を別に作る
+   - merge する側が既定 branch の checkout を cwd にして、宣言のコマンドを新しいプロセスで実行する。CL を書いた session が起動する場合も、作成時の検査結果は流用しない。`declaration.recheck_command` の `<root>` に検査対象の絶対 path、`<head>` に控えた SHA を渡す
+   - 標準出力だけを今回の証拠の file に保存し、exit code を控える。コマンドを実行できなければ、監視の記録も確認できないので、下の「記録と取り消し」の停止と知らせを行い、人へ返す
+4. 全コメント込みで CL の file を取り直し、remote を fetch し直す。手順 1 の判定に、検査を実行したときだけ `--recheck-exit <exit code> --evidence <証拠の file>` を足して走らせる。以後、中止とやり直しは下の「記録と取り消し」に従う
+   - 既定 branch の先頭が検査時から動いていれば手順 1 に戻る。それ以外で `record` が無ければ中止する
+   - `record` の全文を CL のコメント 1 件として投稿する。CL を取り直し、投稿前に無かった本文の一致するコメントを探す。投稿の応答と照合し、今回のコメントの id を[契約の形式](auto-merge-evidence.md#記録と取り消し)で控える。投稿の成否が不明なときも同じ照会を行い、中止する。この場合も今回の記録を特定できたら取り消す。特定できなければ再投稿せず、未確認の記録を人へ報告して中止する
+5. remote を fetch し直す。既定 branch の先頭が検査時から動いていれば、記録を取り消して手順 1 に戻る。CL の file を全コメント込みで取り直す。欠けがあれば中止する。契約の「停止と merge」に従い、監視と停止の記録を読み直して今回の状態の file に保存する。読み直しに失敗したら状態の file を渡さない
+6. 判定の直前に remote をもう一度 fetch する。手順 5 の CL で手順 4 の判定に `--record-id <控えた id>` と、読み直せた場合の `--state <状態の file>` を足して走らせる。既定 branch の先頭が検査時から動いていれば、記録を取り消して手順 1 に戻る。`merge` が true のときだけ、直ちに「merge する」へ進む。ほかは中止する
+
+## 記録と取り消し
+
+記録と取り消しの書き方は[契約の「記録と取り消し」](auto-merge-evidence.md#記録と取り消し)に従う。
+
+- 停止と知らせを求められたときと、手順 4・6 の `stop_and_notify` が true のときは、やり直しに優先して中止する。宣言から引いた手順で対象範囲の停止を共有の記録に残し、対応先に知らせる。停止を書けなくても知らせる。出せなければ、契約の「停止と merge」で決めた未送信分の保存先に残す
+- merge の要求の成否が不明なら、再送も取り消しもせず tracker に結果を照会する。再照会は 1 回までとし、なお不明なら記録を残して人へ返す。拒否が確定したら、head が動いたことによる拒否だけ手順 1 に戻る。ほかの拒否は中止する
+- 投稿後に中止またはやり直しが決まったら、今回の記録だけを取り消す。判定や取得の失敗も含む。別の未取り消しの記録があれば、やり直さずに人へ返す。ほかの実行が merge を要求中でも監視が照合できるよう、その記録は残す。放置された記録の取り消しは契約の「監視と復旧」に従う
+- 保留や停止の解除を挟んだ要求も手順 1 からやり直す。投稿済みなら取り消しの成功を確かめてから戻る。手順 1 に戻るのは CL ごとに今回の実行で 1 回まで。取り消しを確認できないか、再び戻る条件に当たったら中止する
+- 中止時は項目 9 の `evidence` も根拠に添え、「人へ返す」で返す。停止・通知・保存・取り消しの失敗も報告する。検査用の checkout は結果によらず `git worktree remove <path>` で片付ける
 
 起動したのが人の対話の session か無人の呼び出し元かで分けず、人の許しを求めない — 許す単位は宣言で、起動のたびの許しは差分を読んだ証拠にならない。
 

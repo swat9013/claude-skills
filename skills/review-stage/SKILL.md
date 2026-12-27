@@ -15,11 +15,11 @@ CL を出す前の差分を、差分の重さで選んだ **レビュー段階**
 | adversarial verification | 差分が宣言する主張 (issue・docstring・既存の契約・暗黙の主張) を壊しにいき、破れた主張 | adversarial-verifier subagent |
 | 原則 | 規約違反 (repo の規約を逐語で引用できる違反) と症状 (rubric に照らした書き方の判断呼び) | reviewer subagent |
 | Spec | 発端の issue との食い違い | reviewer subagent |
-| 設計 | 対象 repo の設計 doc への conformance (保証・設計規則・境界に反していないか) と design drift (設計 doc が先に直っていない構造の変更) | reviewer subagent |
+| 設計 | `principle-design-conformance` が設計 doc の様式ごとに定める conformance と design drift | reviewer subagent |
 
 **同時に立てる subagent の上限**: 5 体。本 skill を並列に走らせる呼び出し元は、1 巡が同時に占める subagent をこの値で数える。
 
-進行役・担い手・反証者の起動前に、対象 repo が許す起動経路と、その完了待ち・報告取得の手順を確認する。Agent tool の待ち方は `${CLAUDE_SKILL_DIR}/../claude-config-reference/references/wait-for-report.md` を引く。
+巡の間は、誰も対象 repo の作業ツリーを書き換えない。進行役・担い手・反証者の起動前に、対象 repo が許す起動経路と、その完了待ち・報告取得の手順を確認する。Agent tool で結果だけを受け取る役には `name` を付けない。名前を付けた役が teammate になり、その内側で起動した担当の報告を受け取れないことがある。待ち方は `${CLAUDE_SKILL_DIR}/../claude-config-reference/references/wait-for-report.md` を引く。
 
 ## 進行の置き場
 
@@ -98,7 +98,7 @@ prompt は進行役の報告の `prompts:` 行の `principle` / `spec` / `design
 
 攻撃役は `adversarial-verifier` の役に頼む (Agent tool の例は `subagent_type: swat-skills:adversarial-verifier`)。
 
-prompt は進行役の報告の `prompts:` 行の `adversarial` の file の path だけにする。その file が渡すのは差分と主張の出どころ (と、あれば重要領域の指定と、レビュー指示の file の path) だけで、作者の意図・作業の経緯・起動する側が持つ差分の要約は足さない。
+prompt は進行役の報告の `prompts:` 行の `adversarial` の file の path だけにする。その file には、差分と主張の出どころのほか、該当するときは生成物として除いた path・再レビューの指定・重要領域の指定・レビュー指示の file の path を script が入れている。作者の意図・作業の経緯・差分の要約は足さない。
 
 攻撃役の報告は、手順 3 以降の欄へ次のように読み替える。Claim (と出どころ) は Finding に写す。Oracle と Attack は impact scenario に `オラクル: <Oracle> / 攻撃: <Attack>` の形で併記する。Location・Evidence・Suggestion は同名の欄へそのまま写す。
 
@@ -129,13 +129,13 @@ ${CLAUDE_SKILL_DIR}/scripts/render-output.py halted --stage <進行役の報告�
 | 区分 | 当てる指摘 |
 |---|---|
 | Act on | 3 基準をすべて満たし、Consider に当たらない。直す |
-| Consider | 成り立つが、直すかを決めるのに人の判断か人手が要る: 目的・価値観・構造の方針そのものを変える / 戻しにくく既存の規範からは選べないトレードオフがある / 人しか持たない入力が要る / 直すのに人の権限か手作業が要る、のどれか。ただし、原則 leaf `${CLAUDE_SKILL_DIR}/../principle-index/references/leaves/principle-ai-delegation-boundary.md` を Read し、同 leaf が取り消せるとして境界の内側に入れる判断に当たる指摘は、Consider にせず Act on か Noted へ分ける。設計の選好が絡んでも、既存の規範から決まる指摘は Act on か Noted へ分ける。既存の規範は、規約 (`CLAUDE.md`・rules と、原則の prompt の `<declared-rules>` に並んだ file と `<review-instructions>` の `REVIEW.md`)・進行役の報告の `design-doc:` 行の設計 doc・決定記録・原則 |
+| Consider | 成り立つが、直すかを決めるのが、原則 leaf `${CLAUDE_SKILL_DIR}/../principle-index/references/leaves/principle-ai-delegation-boundary.md` (Read する) が人に返すとする判断か、人手でしか進まない作業に当たる。設計の指摘は下の `principle-design-conformance` の区分を優先する。ほかの指摘で境界の内側なら、設計の選好が絡んでも Act on か Noted へ分ける。同 leaf の言う既存の規範は、規約 (`CLAUDE.md`・rules と、原則の prompt の `<declared-rules>` に並んだ file と `<review-instructions>` の `REVIEW.md`)・進行役の報告の `design-doc:` 行の設計 doc・決定記録・原則 |
 | Noted | 成り立つが軽微で、記録だけ残せば足りる。差分の前から在る問題 (基準 2 を満たさない指摘は、どの観点のものも) は `[既存]` を頭に付けて置く。上限を超えた症状は `[上限超過]`、人が承認した文面を指す症状は `[承認済みの文面]` を頭に付けて置く |
 | 落とし候補 | 誤検知・意図的な設計と考える。手順 4 の反証へ回す |
 
 - **原則の症状の Act on は 5 件まで。** この上限は手順 4 を終えた後の Act on 全体に当てる。超えたときは [references/rare-tags.md](references/rare-tags.md) の「上限超過」に従う。原則の症状以外 (規約違反・Spec・設計・欠陥探し・adversarial verification) には上限を置かない
-- **設計の指摘の置き先は、`principle-design-conformance` の区分で決める。** 設計を走らせた巡では、原則の索引 `${CLAUDE_SKILL_DIR}/../principle-index/SKILL.md` を Read し、索引が示す path から同 leaf と `principle-norm-precedence` を Read する。同 leaf が agent が直すとするものは Act on、人へ返すとするものは Consider (人に委ねる理由: 方針の変更) に置く。Noted・`[既存]`・落とし候補への区分は他の観点と同じ。Location が設計の節の `設計規則の番号を引く行を照らす:` の注記の一覧の行にある指摘は、差分の外の行でも基準 2 を満たす。
-- **差分が設計 doc を書き換えているとき**は、扱いも同 leaf に従い、変更の発端は進行役の報告の `spec` の file とする (issue ref が無いか本文を取得できなければ、発端は無い)。設計を走らせた巡で、発端が書き換えを引いていなければ、reviewer の指摘の有無によらず、呼び出し元が `[設計 doc の書き換え]` の Consider を 1 件立てる。Evidence は書き換えた設計 doc の hunk、人に委ねる理由は「方針の変更 — 人がその文面を読んだかを差分から確かめられない」とする。reviewer が同じ hunk を指した指摘は、この 1 件に寄せる
+- **設計の指摘の置き先は、`principle-design-conformance` の区分で決める。** 設計を走らせた巡では、原則の索引 `${CLAUDE_SKILL_DIR}/../principle-index/SKILL.md` を Read し、索引が示す path から同 leaf と `principle-norm-precedence` を Read する。同 leaf が agent が直すとするものは Act on、人へ返すとするものは Consider に置く。Noted・`[既存]`・落とし候補への区分は他の観点と同じ。旧様式の設計 doc に限り、Location が設計の節の `設計規則の番号を引く行を照らす:` の注記の一覧の行にある指摘は、差分の外の行でも基準 2 を満たす。
+- **差分が設計 doc を書き換えているとき**は、扱いも同 leaf に従い、変更の発端は進行役の報告の `spec` の file とする (issue ref が無いか本文を取得できなければ、発端は無い)。設計を走らせた巡で、発端が引いていない書き換えに、同 leaf が人へ返すとする決定があれば、reviewer の指摘の有無によらず、呼び出し元が `[設計 doc の書き換え]` の Consider を 1 件立てる。Evidence は書き換えた設計 doc の hunk とし、人に委ねる理由には、当たる判断と変える決定を書く。reviewer が同じ hunk を指した指摘は、この 1 件に寄せる
 - 設計 doc と他の規範が食い違う指摘は、`principle-norm-precedence` で裁く。設計 doc が勝てば上の区分のまま、他の規範が勝てば、勝った規範の file:line を Evidence に添えて落とし候補にし、優先順位で決まらなければ Consider (人に委ねる理由: 方針の変更) に置く
 - **人が承認した文面を指す原則の症状と規約違反は、Act on に置かない。** 承認済みかは、呼び出し元が作業の文脈 (人が承認した文面として渡されたか) から決める。置き先は [references/rare-tags.md](references/rare-tags.md) の「承認済みの文面」に従う
 - 落とし候補を、反証を経ずに Act on / Consider / Noted のどれかへ倒さない。落とすなら手順 4 を通す (上限による Noted への移動は反証の後に行うので、これに当たらない)
@@ -164,12 +164,12 @@ ${CLAUDE_SKILL_DIR}/scripts/render-output.py halted --stage <進行役の報告�
 
 **設計か要件が変わる Act on の印**: docs 段階を除く初回の巡では、症状の上限まで当てて残った Act on ごとに、直すと次のどちらかが変わるかを決める。変わる行の末尾に `設計・要件の変更: <何がどう変わるか 1 行>` を付ける。重要領域に触れる差分でも同じに決める。既にある設計・要件に合わせる修正には付けない。命名・テスト・文言の修正に付けるのは、次のどちらかが変わるときだけにする。
 
-- 設計: 設計 doc の保証・設計規則・境界、module の分け方、外から見える interface・データの形
+- 設計: 設計 doc の設計意図 (旧様式では保証・設計規則・境界)、module の分け方、外から見える interface・データの形
 - 要件: 発端の issue の受け入れ条件、約束した振る舞い
 
 ## 5. 観点ごとに併記する
 
-先頭に巡全体の 3 行を置き、続けて `## 欠陥探し` / `## adversarial verification` / `## 原則` / `## Spec` / `## 設計` の観点ごとの節で併記する。観点をまたいで統合・rerank せず、総合順位も総合結論も付けない。その巡で走らせなかった観点の節も残し、注記に理由を書く。
+先頭に巡全体の 3 行を置く。続けて `## 欠陥探し` / `## adversarial verification` / `## 原則` / `## Spec` / `## 設計` の観点ごとの節で併記する。観点をまたいで統合・rerank せず、総合順位も総合結論も付けない。その巡で走らせなかった観点の節も残し、注記に理由を書く。
 
 各節は先頭に注記行を積み、続けて区分ごとの見出しを置く。注記は、節「進行の置き場」と各手順がその節の注記へ置くとした行と、進行役の報告がその節に積んだ注記の全行。段階の表で走らせない観点の節の `走らせず: <理由>` は、進行役の報告がその節に積んだものを写す。`## adversarial verification` には、攻撃役の報告の `壊せなかった主張:` の項目をそのまま写す。空の見出しには「該当なし」と 1 行書く。
 

@@ -390,6 +390,7 @@ def check_snapshot(con: duckdb.DuckDBPyConnection, entries: list[dict], window: 
     main の transcript と、子を直接名指した場合はその transcript を新しい順に読む。
     transcript を名指す問いも lake 全体で照らす。1 件の transcript には使わなかった機能の path が現れない。
     """
+    # main と subagent は同じ形式を前提とする。子まで一律に照合すると読む量が数倍になる。
     snapshot_files = {row[0] for row in con.execute(
         "SELECT path FROM lake_entry WHERE readable AND "
         "(lake_file_kind_of(rel) = 'main' OR rel = getvariable('named_session') || '.jsonl')").fetchall()}
@@ -424,6 +425,7 @@ def check_snapshot(con: duckdb.DuckDBPyConnection, entries: list[dict], window: 
     # 同じ path を親ごとに宣言しうるので、path ごとに 1 度だけ返す。どれかの親で欠けた path は止める側に、
     # どれかの親で確かめた path は確かめた側に寄せる
     missing = list(dict.fromkeys(missing))
+    # 別の親で確かめた path を未確認に残すと、未使用の機能が一つあるだけで 0 件を不使用の根拠にできなくなる。
     absent_optional = list(dict.fromkeys(
         [entry["path"] for entry in unchecked_meta]
         + [entry["path"] for entry in unchecked if entry["path"] not in missing and entry["path"] not in confirmed]))

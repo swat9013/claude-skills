@@ -17,7 +17,7 @@ Fable を使えるのは、資料だけを渡して一度の回答で終える�
 | 定型 | 既知の形式からの抽出・分類、機械で照合できる転記 | Haiku | GPT-6.2 Sol |
 | 照合 | 複数の資料から根拠を選ぶ調査 (web-research)、反証 (refuter)、監査 (transcript-auditor)、レビュー入力の準備 | Sonnet / medium | GPT-6.2 Sol / medium |
 | 実行 | 確定した条件に沿う実装・テスト・修正 (implementer)、goal の対話・振り返り、複数工程にまたがる CL の進行 (cl-author・cl-babysitter) | 実装は Sonnet / high、進行・対話・振り返りは Opus / medium | 実装は GPT-6.3 Astra / high、進行・対話・振り返りは参考例なし |
-| 判断 | 変更の計画、欠陥探し、設計・規範の判定 (reviewer・adversarial-verifier・harness-component-reviewer・harness-structure-reviewer)、曖昧な前提を疑う設計相談 | Opus / high、単発の設計相談に限り Fable も可 | GPT-6.3 Astra / high |
+| 判断 | 変更の計画、欠陥探し、設計・規範の判定 (design-judge・reviewer・adversarial-verifier・harness-component-reviewer・harness-structure-reviewer)、曖昧な前提を疑う設計相談 | Opus / high、単発の設計相談に限り Fable も可 | GPT-6.3 Astra / high |
 
 役名のない工程も判断の内容で当てはめる。複数の判断を含めば最も高い要求を使う。表は要求性能の目安として使う。起動指定や提供元間の等価性の根拠には使わない。実際の組み合わせが要求を満たすかを起動前に確かめる。auto という指定だけでは判定できない。利用枠の確認と担当の起動を担う道具が環境にあれば、使ってよい。特定の CLI は要らない。
 

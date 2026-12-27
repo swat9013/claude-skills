@@ -27,12 +27,14 @@ invariant:
    から除き、除いた path を、この巡に走らせる観点のうち diff の file を読むもの (欠陥探しを除く) の notes と prompt に残す。
    `start` の `diff_notes` は同じ行で、`prompts` が失敗した巡に呼び出し元が積む。numstat と変更 file の一覧からは除かない
 9. args に `issue=` があれば issue ref はその ref だけ。無ければ、作業 branch の merge でない commit (first-parent) の message と PR 本文の `#N` と `<置き場>#N` (置き場は `/` 区切り) だけを引き、
-    MR の参照 (`!N`) は引かない
+    MR の参照 (`!N`) は引かない。閉じる語の無い参照も Spec 源になりうるため、番号の指す種別は取得後に判定する
 10. 段階と巡から観点の組が決まらない組み合わせ (docs 段階の再レビュー) は exit 非 0
 11. issue は `--issue-result` と `--issue-file` で渡された file だけから読み、tracker の CLI を撃たない
 12. Spec 源から除外した ref (`--issue-excluded` と、`--issue-result` が pull request を指した ref) は本文を持たず、欠落 (Spec 源欠落・出どころ欠落) に数えず、
     Spec を走らせる巡で Spec の notes に `Spec 源から除外: <ref>: <理由>` を 1 件 1 行で残す
-13. 設計を走らせて `--design-doc` がある巡の `prompts` は、差分が設計規則の行 (番号か本文) を変えた置き場ごとに、変えた番号を引く head の tree の行を並べる。
+13. 設計を走らせて `--design-doc` がある巡の `prompts` は、旧様式の設計規則の行 (番号か本文) が変わった置き場ごとに、変えた番号を引く head の tree の行を並べる。
+    head の README.md でコードフェンスの外の行頭 `## ` に続く見出しが設計意図の 5 節と順に一致する置き場は、番号の所属の判定にだけ使う。
+    行頭に空白がある見出しや Setext 形式などを拾えなくても、注記か一覧が余分に付くだけでレビューは続く。
     一覧を作るのに失敗しても止めず、設計の notes に `番号を引く行の一覧を作れず: <要約>` を残す。
     設計規則は置き場の `README.md` の設計規則の表 (見出しの行の 1 つ目の欄が `設計規則` で始まり、`検査` の欄を持つ表)
     の、1 つ目の欄が `(<数字>)` の行で、merge-base と head の表の `本文` の欄を番号ごとに比べて、本文が変わった・
@@ -40,7 +42,8 @@ invariant:
     `README.md` が無ければ、head の設計規則はすべて足された番号にする。差分が触れた置き場の head に `README.md` が
     無いときと、どちらかの側の設計規則の表に `本文` の欄が無いときは、一覧を作れない旨を設計の notes に返す
     (本文の欄の無い表を読む互換は持たない)。行を拾う規則は次のとおり
-    (番号と中身の対応は推論でしか決まらないので、拾うのは字面だけで、突き合わせるのは設計の観点に任せる)
+    (番号と中身の対応は推論でしか決まらないので、拾うのは字面だけで、突き合わせるのは設計の観点に任せる)。
+    差分の外の古い参照も渡し、読み手が照合範囲を確かめられるよう一覧の行数を注記する
     - その置き場の中の file (`README.md` の設計規則の表の行を除く): 接頭辞の無い `(<数字>)` はどれも設計規則の番号として読む
       (設計 doc の中で接頭辞の無い番号は設計規則だけが使う。ほかの設計 doc の番号を引く行も拾い、見分けは設計の観点に任せる)
     - 置き場の外の file: `設計規則` か `domain.puml` の後ろ 40 字以内 (`|` を越えない) に続く `(<数字>)` の並び
@@ -49,7 +52,7 @@ invariant:
       どの置き場にも属さない file でも、ほかの置き場を path・link・「<名前> の設計」の形で名指し、その置き場の
       名前を含まない行は拾わない
     - 書いた時点の記録として残す file (名前が `<4 桁の数字>-` で始まる file: 連番の決定記録と日付つきの記録) は拾わない
-    - 読むのは head の tree だけで、並行する CL が後から足す行は拾わない
+    - 読むのは head の tree だけで、並行する CL が後から足す行は拾わない (拾うには merge 時の再集計が要る)
 14. `start` は、範囲で止まる巡と、resolve-range.py か差分の取得が失敗した巡では、render-output.py が組んだ停止の 4 行を
     `stop_output` だけの JSON で返して exit 0 で終える。それ以外の巡の `stop_output` は null
 15. `start` が JSON に載せる差分と numstat の中身には上限があり、超えたら null にして file の path だけで渡す
@@ -61,7 +64,7 @@ invariant:
 19. 巡の種類・決まった段階・PR 本文の path は `start` が dir に書き残し、`prompts` はそこから読む (呼び出し元に写させない)
 20. 対象 repo のレビュー指示 (root の `REVIEW.md`) は `origin` の既定ブランチ (`refs/remotes/origin/HEAD`) の版だけを読み、作業ツリーと
     head の版は読まない。渡すのは欠陥探し (依頼の本文 `defect.prompt.md` に中身を貼る)・攻撃役・原則 (dir に書いた file の path) で、
-    Spec と設計には渡さない。版を引けない・無いときは止めず、注記は渡す観点のうちその巡に走らせる節へ積む
+    Spec と設計には渡さない (要件と設計の出典にレビュー指示が混ざるのを防ぐ)。版を引けない・無いときは止めず、注記は渡す観点のうちその巡に走らせる節へ積む
 21. Spec の依存先の証拠は、採用した本文と同じ ref にひもづく file だけを集め、巡の証拠 file として渡す
 """
 
@@ -144,6 +147,8 @@ ROUND_FILE = "round.json"
 RE_REVIEW_LINE = "この差分は前巡のレビューへの修正です。修正が既存の主張を壊していないかを攻めてください"
 RULE_REFS_FILE = "rule-refs.txt"
 RULE_TABLE_DOC = "README.md"
+# check-form.py の SECTIONS と同じ順。移行のテストで照合する。
+DESIGN_SECTIONS = ["目的", "大事にすること", "メンタルモデル", "構造", "選んだやり方"]
 RULE_TABLE_HEAD = "設計規則"
 RULE_CHECK_COLUMN = "検査"
 RULE_BODY_COLUMN = "本文"
@@ -607,6 +612,7 @@ def prompts(args: argparse.Namespace) -> dict:
             "REVIEW_INSTRUCTIONS": DEFECT_REVIEW_INSTRUCTIONS.format(body=review_md.read_text().rstrip("\n")) if review_md else "",
         })
     if "principle" in run:
+        # 観点や巡による読み落としを防ぐため、rubric は全文、規約の一覧は差分の path から機械的に選んで渡す。
         shutil.copyfile(RUBRIC, rubric)
         rule_files, rule_notes = _rule_files(repo_root, changed)
         declared, declared_notes = _declared_rules(repo_root, changed)
@@ -635,7 +641,9 @@ def prompts(args: argparse.Namespace) -> dict:
     if "design" in run and args.design_doc:
         if not CONFORMANCE_LEAF.is_file():
             raise ValueError(f"{CONFORMANCE_LEAF} が無い")
-        refs, refs_notes = _rule_refs_or_note(round_state["base"], round_state["head"], [*args.design_place, *args.design_doc], out)
+        refs, refs_notes = _rule_refs_or_note(
+            round_state["base"], round_state["head"], [*args.design_place, *args.design_doc], out
+        )
         notes["design"] += refs_notes
         texts["design"] = _render("design", {
             **common, "DESIGN_DOCS": "\n".join(args.design_doc), "CONFORMANCE_LEAF": str(CONFORMANCE_LEAF),
@@ -695,6 +703,20 @@ def _show(rev: str, path: str) -> str | None:
     return proc.stdout.decode(errors="replace") if proc.returncode == 0 else None
 
 
+def _h2_names(text: str) -> list[str]:
+    """コードフェンスの外の、行頭の `## ` の見出し名。"""
+    fence, names = None, []
+    for line in text.splitlines():
+        if m := re.match(r" {0,3}(`{3,}|~{3,})(.*)", line):
+            if fence is None:
+                fence = m[1]
+            elif m[1][0] == fence[0] and len(m[1]) >= len(fence) and not m[2].strip():
+                fence = None
+        elif fence is None and line.startswith("## "):
+            names.append(line[3:].strip())
+    return names
+
+
 def _changed_rules(
     merge_base: str, head: str, places: list[str]
 ) -> tuple[dict[str, dict[int, tuple[str, str]]], dict[str, set[int]], list[str]]:
@@ -709,6 +731,8 @@ def _changed_rules(
         new_text = _show(head, doc)
         if new_text is None:
             notes.append(f"番号を引く行の一覧を作れず: {place} に {RULE_TABLE_DOC} が無く、設計規則の表を読めない")
+            continue
+        if _h2_names(new_text) == DESIGN_SECTIONS:
             continue
         old_text = _show(merge_base, doc)
         new, old = _design_rules(new_text), ({}, set()) if old_text is None else _design_rules(old_text)
@@ -793,9 +817,15 @@ def _listed_lines(text: str) -> list[str]:
     return [line for line in text.splitlines() if LISTED_LINE.match(line)]
 
 
-def rule_refs(base: str, head: str, design_docs: list[str], out: Path) -> tuple[Path | None, list[str]]:
+def _design_place(row: str) -> str:
+    return row.split("|")[0].strip().strip("`").rstrip("/")
+
+
+def rule_refs(
+    base: str, head: str, design_docs: list[str], out: Path
+) -> tuple[Path | None, list[str]]:
     """差分が変えた設計規則の番号を引く行の一覧の file (変えていなければ None) と、設計の注記。"""
-    places = list(dict.fromkeys(d.split("|")[0].strip().strip("`").rstrip("/") for d in design_docs))
+    places = list(dict.fromkeys(map(_design_place, design_docs)))
     head_sha = _git("rev-parse", "--verify", f"{head}^{{commit}}").decode().strip()
     merge_base = _git("merge-base", base, head_sha).decode().strip()
     changed, table_rows, notes = _changed_rules(merge_base, head_sha, places)
@@ -816,7 +846,9 @@ def rule_refs(base: str, head: str, design_docs: list[str], out: Path) -> tuple[
     return refs, [*notes, f"設計規則の番号を引く行を照らす: {len(_listed_lines(text))} 行 ({refs})"]
 
 
-def _rule_refs_or_note(base: str, head: str, places: list[str], out: Path) -> tuple[Path | None, list[str]]:
+def _rule_refs_or_note(
+    base: str, head: str, places: list[str], out: Path
+) -> tuple[Path | None, list[str]]:
     """一覧が無くても設計の観点は差分と設計 doc で走れるので、失敗は止めずに注記にする。"""
     try:
         return rule_refs(base, head, places, out)

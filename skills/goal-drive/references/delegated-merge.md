@@ -10,10 +10,11 @@ merge の前に `${CLAUDE_SKILL_DIR}/../review-stage/references/merge-check.md` 
 
 `merge-follow.md` の「完了報告」と「merge に追従する」の付け替えの項が、target が既定ブランチの CL 1 本ごとに当てる手順。当てる主体は、`${CLAUDE_SKILL_DIR}/../review-stage/references/merge-check.md` の「auto-merge に進む」が CL 計画を渡した呼び出し元とするので、この skill では親になる。
 
-同書を Read し (会話の圧縮や再開の後は読み直す)、その「auto-merge に進む」で進むかを決める。進む CL には、同書の merge 判定と merge を上の段落と同じ形で当てる — merge の前に状態を引き直して `cl-state.py classify` が `merge_ok` を true で出すのを確かめ、source branch を消さずに merge し、merge したら `merge-follow.md` の「merge に追従する」の項を当てる。上の段落と違うのは次の 4 つ。
+同書を Read し (会話の圧縮や再開の後は読み直す)、「auto-merge に進む」を当てる。手順 4 の記録の投稿前に状態を引き直し、`cl-state.py classify` が `merge_ok` を true で出すのを確かめる。source branch を残す設定も投稿前に済ませる。最終判定から merge の要求までに待ちや照会を挟まない。merge したら `merge-follow.md` の「merge に追従する」を当てる。代行との違いは次のとおり。
 
 - 頼まれた順が無いので、順の確かめ (`check-merge-order`) は当てない。対象は target が既定ブランチの CL だけで、前段より先に後続を merge することが起きない
-- `merge_ok` が false で確定した CL は merge せず、classify の出した状態を根拠に同書の「人へ返す」で返す。`conflict` が null (未確定) のときは、時間を置いて引き直す。`conflict` が true なら、`merge-follow.md` の「merge に追従する」の「open で conflict している CL」の項で解消と push を済ませてから人へ返す
+- `conflict` が null (未確定) なら、時間を置いて 1 回引き直す。なお未確定か `merge_ok` が false で確定したら、classify の状態を根拠に同書の「人へ返す」で返す。`conflict` が true なら、`merge-follow.md` の「open で conflict している CL」の項で解消と push を済ませてから人へ返す
+- 投稿後に待ちが生じるか `merge_ok` が false と分かったら、要求前に同書の「記録と取り消し」に従って今回の記録を取り消す。待ちなら手順 1 へ戻る。false で確定したら前の箇条に従い人へ返す
 - 同書の「auto-merge に進む」の検査し直しが既定ブランチを CL の branch へ取り込むときは、下の「target の取り込み」の script を使わず、target の取り込みを用件にした応える役 (`cl-agents.md` の「CL エージェントとの受け渡し」) に、同書の path と、取り込み方が項目 11 の 1 つ目の子箇条であることを添えて取り込みと push を渡し、最終報告が push した commit を返してから控えを更新して続ける。conflict したと返ったら、同書の「auto-merge に進む」の conflict の扱いに従う
 - 同書が人に返す・問う箇所は、判断待ちに積まずに、同書が決める CL への返し方で返し、応答テキストの報告に載せる — merge を頼んだ人がいないので、人は CL 置き場の一覧の label で人へ返された CL を見つける。人は自分で merge して親へ merge の合図を送るか、親に merge を頼む (上の段落の代行に入る)
 

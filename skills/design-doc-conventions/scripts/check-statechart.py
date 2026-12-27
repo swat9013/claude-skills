@@ -51,7 +51,9 @@
 組合せに遷移か uncovered 宣言が要る。
 
 用法:
-    check-statechart.py <statechart.puml>
+    check-statechart.py [--states] <statechart.puml>
+
+`--states` は合格した図の状態 ID から表示名への対応を JSON で返す。表示名を省いた状態は ID を使う。
 
 Exit 0 = 違反なし / 1 = 違反あり or 検査不能 / 2 = 引数エラー。
 
@@ -74,6 +76,7 @@ invariant は上の 1〜6 (2 は「遷移が実在する組合せへの宣言」
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from dataclasses import dataclass, field
@@ -90,7 +93,7 @@ TRANSITION = re.compile(
 # `state "表示名" as X` / `state X` / `state X : 説明` の宣言行 (keyword の大文字小文字は問わない)。
 # `state X {` (複合状態) は対象外なので拾わない。
 STATE_DECL = re.compile(
-    r'^\s*state\s+(?:"[^"]*"\s+as\s+)?(?P<name>[\w.]+)\s*(?::.*)?$', re.IGNORECASE
+    r'^\s*state\s+(?:"(?P<label>[^"]*)"\s+as\s+)?(?P<name>[\w.]+)\s*(?::.*)?$', re.IGNORECASE
 )
 # 複合状態の開始 (`state X {` / `State "表示名" as X <<s>> #pink;line:red { /' 注記`)。平坦に読むと
 # 入れ子の `[*]` が図全体の初期遷移に数えられるので、読まずに検査不能で落とす。`state X : 説明 {` は説明文。
@@ -137,6 +140,7 @@ PSEUDO_STATE = "[*]"
 @dataclass
 class Statechart:
     states: set[str] = field(default_factory=set)
+    labels: dict[str, str] = field(default_factory=dict)
     events: set[str] = field(default_factory=set)
     # 組合せ表に載る (src, event)。イベント名を持つ遷移だけが入る。
     covered: set[tuple[str, str]] = field(default_factory=set)
@@ -240,7 +244,10 @@ def parse_statechart(path: Path, text: str) -> Statechart:
             continue
         state_decl = STATE_DECL.match(raw)
         if state_decl:
-            chart.states.add(state_decl.group("name"))
+            name = state_decl.group("name")
+            chart.states.add(name)
+            if state_decl.group("label") is not None:
+                chart.labels[name] = state_decl.group("label")
             continue
         transition = TRANSITION.match(raw)
         if not transition:
@@ -395,6 +402,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
+    p.add_argument("--states", action="store_true", help="検査後に状態 ID と表示名を JSON で返す")
     p.add_argument("path", help="検査する PlantUML 状態遷移図 (.puml)")
     return p.parse_args(argv)
 
@@ -419,6 +427,9 @@ def main(args: argparse.Namespace) -> int:
         print(line, file=sys.stderr)
     if problems:
         return 1
+    if args.states:
+        print(json.dumps({s: chart.labels.get(s, s) for s in sorted(chart.states)}, ensure_ascii=False))
+        return 0
     combos = len(chart.states) * len(chart.events)
     print(
         f"ok: {path} — 状態 {len(chart.states)} × イベント {len(chart.events)} = "

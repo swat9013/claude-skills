@@ -3,7 +3,7 @@
 
 Why: 「要るか → 既にあるもので済むか → 1 行で済むか」を順に確かめて最小の実装に止める手順は、playbook を
     通るかに依らず当てるので、playbook の step では届け切れない。SessionStart の注入は Agent tool で起動した
-    subagent に届かないので、SubagentStart にも登録して subagent にも載せる (設計は docs/design/hooks/system.md §1)。
+    subagent に届かないので、SubagentStart にも登録して subagent にも載せる。
 
 役割: inject 専用。permission の判定は出さない。手順の正本は本 script の `INJECTED_TEXT` で、手順の理由と
     例外は原則 leaf `principle-least-code` が持つ。注入文は leaf の path だけを指し、leaf の本文は載せない —
@@ -22,7 +22,7 @@ fail-posture: 縮退時は注入せずに終わる (passthrough で固定)。den
 
 Registration: **plugin の hooks/hooks.json** SessionStart (matcher `"*"` = startup / resume / clear /
     compact / fork の全 source。guard-worktree-escape.py と同じ group) と SubagentStart (matcher なし =
-    全 agent)。規範が全 repo に共通なので、根拠は他 repo でも成り立つ (設計規則 (5))。compact の後にも
+    全 agent)。規範が全 repo に共通なので、根拠は他 repo でも成り立つ。compact の後にも
     載せるのは、compact で注入した context が残るかを host の仕様が定めていないため。
     量: 注入文 1 本 (上限は tests/test_inject_least_code.py) が、セッションの開始と subagent の起動のたびに
     1 回載る。コードを書かない subagent にも載せるのは、対象の agent の一覧を持つと agent を足すたびに

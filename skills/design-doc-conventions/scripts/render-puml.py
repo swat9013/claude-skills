@@ -19,11 +19,6 @@
 描画の成否も exit code では見ず、stdout が SVG の root (`<svg` / `</svg>`) を持つかで
 判定する (`-tpng` が exit 0 のまま 0 byte を返す実例がある)。
 
-描画結果には source / render の sha256 指紋を `</svg>` の内側へ埋める。指紋は「この SVG は
-どの source から描かれ、その後書き換えられていないか」を後段の鮮度検査が突合するための
-もので、鮮度検査 (pre-commit gate 等) を持つリポジトリではその gate の生成側が正本 —
-本 script は gate を持たない配布先での描画を受け持ち、出力の形は gate 検査と互換にする。
-
 用法:
     render-puml.py <file.puml | dir> [...]           # 検査 + 描画 (兄弟 <stem>.svg を上書き)
     render-puml.py --check <file.puml | dir> [...]   # 検査のみ (書き込まない)
@@ -48,7 +43,6 @@ invariant (破ると exit 1):
 from __future__ import annotations
 
 import argparse
-import hashlib
 import re
 import shutil
 import subprocess
@@ -89,11 +83,6 @@ SVG_ROOT_OPEN = "<svg"
 SVG_ROOT_CLOSE = "</svg>"
 # plantuml が図を描くときに出す図形の要素。1 つも無い SVG は空の図 (invariant 8)。
 SVG_SHAPE = re.compile(r"<(?:rect|path|text|ellipse|polygon|polyline|line|circle|image)\b")
-
-# 描画結果に埋める 2 つの指紋。`</svg>` の内側へ置く — root の外に出すと、GitHub の
-# sanitizer や SVG を読み書きするツールが黙って落としうる。source 側は「どの `.puml`
-# から描かれたか」、render 側は「描いてから中身が変わっていないか」を名乗る。
-FINGERPRINT_TEMPLATE = "<!--puml-source-sha256:{source}--><!--puml-render-sha256:{render}-->"
 
 GUIDANCE = """\
 直し方:
@@ -203,23 +192,6 @@ def check_syntax(path: Path) -> list[str]:
     return [f"[puml syntax] {path} — plantuml --check-syntax が exit {completed.returncode}:\n{detail}"]
 
 
-def fingerprinted(svg: str, source_text: str) -> str:
-    """SVG の root の内側 (末尾 `</svg>` の直前) に 2 つの指紋を差し込む。
-
-    render 側の指紋は挿入前の SVG 全文の sha256。鮮度検査側は指紋コメントを取り除いた
-    本文で同じ値を再計算するので、挿入位置がどこでも突合が成立する。
-    """
-    head, close, tail = svg.rpartition(SVG_ROOT_CLOSE)
-    if not close:
-        # render_svg が root の形を確かめてからここへ渡すので、通常は到達しない。
-        raise ValueError(f"SVG の root 終端 {SVG_ROOT_CLOSE} が無い")
-    marker = FINGERPRINT_TEMPLATE.format(
-        source=hashlib.sha256(source_text.encode("utf-8")).hexdigest(),
-        render=hashlib.sha256(svg.encode("utf-8")).hexdigest(),
-    )
-    return f"{head}{marker}{close}{tail}"
-
-
 def svg_root_violations(path: Path, svg: str, returncode: int, stderr: str) -> list[str]:
     """描画結果が SVG の root を持つかで成否を判定する (exit code は証拠にならない)。"""
     if SVG_ROOT_OPEN not in svg or SVG_ROOT_CLOSE not in svg:
@@ -262,7 +234,7 @@ def render_svg(path: Path, text: str) -> tuple[str | None, list[str]]:
     problems = svg_root_violations(path, completed.stdout, completed.returncode, completed.stderr)
     if problems:
         return None, problems
-    return fingerprinted(completed.stdout, text), []
+    return completed.stdout, []
 
 
 def main(args: argparse.Namespace) -> int:

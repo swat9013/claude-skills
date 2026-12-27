@@ -55,7 +55,8 @@ Claude Code 自身の設定 (CLAUDE.md / permission / skill / MCP) を実際の�
 | `agent-routing` | 自動 | 工程ごとの委譲の要否・担当・提供元・model・effort・起動方法を決める共通手順。 |
 | `claude-config-reference` | 自動 | Claude Code の Computational harness (settings / permission / hook script) の仕様・レビュー観点と、仕様を一次情報で確かめるときの情報源の順を持つ参照知識。 |
 | `dev-env-best-practices` | 自動 | 開発環境構築時に言語/FW 別のベストプラクティス reference と構築観点を引き出す。 |
-| `design-doc-conventions` | 自動 | 設計ドキュメント (設計 doc) の種類によらない様式 (判断基準・設計規則の表・番号・見直し条件・用語集・根拠と記録の置き場)、書いた経緯を知らない読み手に読ませる検証の手順、図の描画と検査の script を持つ。 |
+| `joint-cognitive-system` | 自動 | 人・AI・書かれたものを 1 つの系 (joint cognitive system) と捉え、AI と人の特徴ごとの書き方と渡し方を定める。 |
+| `design-doc-conventions` | 自動 | 設計意図を 1 枚で書く様式と予測の手順、設計を検査する script を持つ。 |
 | `issue-tracker-operations` | 自動 | issue tracker への操作 (本文の書き換え・状態の label の付け替え・close / reopen・親子の関係の記録・依存先の記録・人が決めた内容の書き写し) の手順と、issue 置き場・CL 置き場の解決順と、issue 本文の要素と、tracker ごとの issue の取得結果の鍵の正本と、起票しないとした欠陥 (軽微な不適合) を CL の説明文に残す形と集め方。 |
 | `opinion-material` | 自動 | 別の AI に相談する資料に含める判断材料、確かさの印、外へ出さない情報を決める。 |
 | `worklist` | 自動 | 人に宛てた問い・依頼・知らせを、会話の画面が流れた後も人が見つけて答えられるよう、会話に加えて Plannotator Inbox に出し、人の答えと応えを受ける呼び出し口と、人に見せる本文の書き方。 |
@@ -97,8 +98,8 @@ Claude Code 自身の設定 (CLAUDE.md / permission / skill / MCP) を実際の�
 
 | skill | 起動 | 用途 |
 | --- | --- | --- |
-| `ui-design` | コマンド / 自動 | UI 設計ドキュメント一式を 情報の構造 → 画面インベントリ → 画面遷移 → 領域/レイアウト → component 分解 → デザイントークン の順の対話的セッションで作成・更新する。 |
-| `sud-design` | コマンド / 自動 | 設計ドキュメント一式を目的 → システム関連図 → ユースケース → ドメインモデル図の順の 対話的セッションで作成・更新し、既存の設計 doc の読みやすさの確認も受ける。 |
+| `ui-design` | コマンド / 自動 | UI の設計意図を対話で 1 枚にまとめ、実装に渡す仕様を決める。 |
+| `sud-design` | コマンド / 自動 | ドメインの設計意図を対話で 1 枚にまとめ、挙動の予測で確かめる。 |
 | `grill-with-docs` | コマンド / 自動 | 計画・設計を共有理解に至るまで問い詰め、決まった用語を用語集に、戻しにくい決定を ADR に、同じ種類の判断で再び使える決定を規範に、設計を変える決定を設計 doc に、issue の深掘りで決めた本文を issue に書き残す。 |
 | `design-grilling` | コマンド / 自動 | 計画・設計を、人が変更を受け入れるときに判断する単位の設問だけで問い詰め、そこから導ける判断は agent が閉じて示し、決定を文書に書き残す。 |
 
@@ -151,6 +152,7 @@ Agent tool 経由で skill やメインの Claude から委譲される、専用
 | --- | --- |
 | `web-research` | WebSearch / WebFetch だけを持つ読み込み専用の Web 調査 subagent。 |
 | `adversarial-verifier` | 差分が宣言する主張 (仕様・要件・docstring・既存の契約・暗黙の主張) を、主張ごとに先に定めたオラクルに照らして壊しにいき、破れた主張を欠陥として返す攻撃役の subagent。 |
+| `design-judge` | 設計の相談で進行役から資料を受け取り、選択肢と前提の欠けを指摘してから、枝ごとに人に問うか閉じるかと、推奨か判断を返す。 |
 | `refuter` | レビュー指摘・欠陥候補を 1 件受け取り、実コードの読解で反証が成立するかを判定する読み取り専用 subagent。 |
 | `reviewer` | 対象を読み、指摘を返す読み取り専用 subagent。 |
 | `harness-component-reviewer` | Claude Code harness の component 1 種 (skill / CLAUDE.md / rules / hook / settings / agent 定義など) の file を、呼び出し元が渡す reference に照らして読み、違反と改善余地を findings の JSON で返す読み取り専用 subagent。 |

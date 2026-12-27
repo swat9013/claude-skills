@@ -13,6 +13,7 @@ from sources.base import TranscriptSource
 
 def config_dir() -> Path:
     """呼び出し時の Claude Code の利用者設定の置き場。"""
+    # --lake で指定した退避先の隣に記録時の設定があるとは限らないので、呼び出し時の設定を使う。
     configured = os.environ.get("CLAUDE_CONFIG_DIR")
     if configured:
         return Path(configured).absolute()

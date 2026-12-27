@@ -1,6 +1,6 @@
 """`invocations` の分母 (install 済みの skill / MCP server / plugin) の列挙。
 
-install 済みの一覧は観測窓を持たない今の状態で、lake の事実ではない (設計規則 (9))。呼ばれるたびに
+install 済みの一覧は観測窓を持たない今の状態で、lake の事実ではない。呼ばれるたびに
 Claude Code の標準の file だけを読み直す。
 
 invariant:

@@ -19,6 +19,8 @@ Inferential harness (CLAUDE.md / `.claude/rules/` / SKILL.md 指示文 / hook �
 
 ### 1. 対象を決める
 
+変更まで指定されたら、その変更だけを承認の範囲とする。人が file を名指して見直しを頼んだら、依頼を趣旨の承認とみなし、対象 file の中を直す。改善方針の登録は要らない。別の repo やホーム配下の file も同じ。
+
 | args | 対象 |
 |---|---|
 | path (相対 / 絶対 / `~/`) | その file。`~/` は `$HOME` へ展開する |
@@ -63,6 +65,8 @@ component が skill で、手順が subagent を起こすなら (新規作成を
 
 加えて文面規範 `${CLAUDE_SKILL_DIR}/references/writing.md` を Read する。
 
+読み手の AI と人の捉え方 `${CLAUDE_SKILL_DIR}/../joint-cognitive-system/SKILL.md` も Read する。書く文面をその 2 表に照らす。文面の規則が `writing.md` と食い違えば、`writing.md` に従う。
+
 続けて対象モデルの差分を読む。対象 file を次の script に渡し、`reference` 行の file を Read する。`判断` 行が出たときと、新規作成で file がまだ無いときは、`${CLAUDE_SKILL_DIR}/references/models.md` の「文面の基準モデル」節で対象モデルを決める。読む file は writing.md 末尾の表で引く。script が exit 非 0 で終わったときも、同じく models.md の節で決める。モデル選定そのもの (能力帯・単価比・モデル ID) も models.md が正本。
 
 ```bash
@@ -71,6 +75,8 @@ ${CLAUDE_SKILL_DIR}/scripts/resolve-target-model.py <対象 file>
 
 書く前に `${CLAUDE_SKILL_DIR}/references/patches.md` を Read し、変更をパッチ 7 種の候補から選ぶ。7 種は、追加 / 書き換え / 削除 / 統合 / 外出し / 分割 / Computational 化。パッチの診断と当て方は次の規則に従う。
 
+- **skill 本文の見直し**: 先に `scripts/check-instruction-text.py lint` を当てる。当たった行を語・字数・理由節の文面とともに候補に加える。矛盾・意味の反転・既定どおりの行は文脈で判断する。検査の当たりだけで採否やパッチを決めない。
+- **分岐の頻度**: ステップの外出しを判断するときは、`swat-skills:transcript-query` で実呼出を引く。`find-invocations` に `--param skill=<対象名> --consumer write-for-harness` を渡す。対象は main session の transcript なので、subagent の transcript での呼出しも ad-hoc の問いで引く。既に拾った呼出しは重ねて数えない。実呼出の総数と、分岐ごとにそこを通った呼出しの数を数える。判定は `references/components/skill.md` の「本文の行の種類」に従う。
 - **診断する行**: 依頼が名指しした変更と、その変更を吸収する行までにする — 呼び出し元が承認したのはその変更だけなので、file 全体の見直しを依頼されたときだけ全行を診断する
 - **節の書き直し**: 呼び出し元が invoke 直前の同じ turn で、本文の見直しとして節の書き直しを宣言したときだけ当てる。宣言が無ければ項目単位の差分にする
 - **報告に回すパッチ**: 次の 4 つは編集せず、手順 5 で報告する。
@@ -151,7 +157,7 @@ findings を 1 件ずつ次の区分に分け、Act on だけを対象ファイ�
 | Consider | 範囲内の指摘のうち Act on に当たらないもの (reference を引けない改善余地・info・誤検知か意図的な設計とみた指摘) | 反映せず、理由を添えて返す。直すかは呼び出し元が決める |
 | Noted | 範囲外の指摘と、不採用と宣言された指摘 | 反映せず、記録として返す |
 
-設計 doc の指摘 (category が `conformance` / `design drift`) は、範囲内なら手順 4 で Read した principle-design-conformance の区分で置く。同 leaf が agent が直すとする指摘は Act on (引く reference の行は設計 doc の行) にし、人へ返すとする指摘は Consider に「方針の変更 — 人へ返す」を理由に添えて置く — 設計 doc を変えるのは人の決定なので、本 skill も呼び出し元も、設計 doc を書き換えたことで解消したとしない (呼び出し元が設計 doc の直しを書くなら、人が変更を受け入れるかを決めるときに読む、判断を要する箇所として人へ返す)。設計 doc と他の規範が食い違う指摘は principle-norm-precedence で裁き、設計 doc が勝たなければ Consider に置いて、勝った規範の行か、優先順位で決まらないことを理由に添える。
+設計 doc の指摘 (category が `conformance` / `design drift`) は、範囲内なら手順 4 で Read した principle-design-conformance の区分で置く。同 leaf が人へ返す design drift は Consider (方針の変更 — 人へ返す) にする。ほかの指摘で対象 file の側を直せば沿うものは Act on (引く reference の行は設計 doc の行) にする。設計 doc を直さないと沿わない指摘は、本 skill の書き換える対象の外なので Consider に置き、同 leaf が人へ返すとする直しなら「方針の変更 — 人へ返す」を、agent が直すとする直しなら「設計 doc の直し — agent が決めてよい」を理由に添える。設計 doc と他の規範が食い違う指摘は principle-norm-precedence で裁き、設計 doc が勝たなければ Consider に置いて、勝った規範の行か、優先順位で決まらないことを理由に添える。
 
 指摘はどれもこの 3 区分のどれかに置き、外したい指摘も Consider に理由を添えて置く — 指摘を落とせるのは反証だけで、本 skill は反証の工程を持たない。
 
@@ -160,6 +166,7 @@ findings を 1 件ずつ次の区分に分け、Act on だけを対象ファイ�
 - diff
 - 区分名を付けて 1 件ずつ並べた findings
 - パッチごとの 1 行: 「種別・対象 file・対象 file の文字数の前後差」(例: `書き換え / skills/payment/SKILL.md / 15227→15305 (+78)`。数え方と数える対象は手順 3 の「文字数の計測」)。人間が指示文の増え方を採否の材料にできるようにするため。追加には、どの既存概念にも吸収できなかった理由を添える。報告だけにしたパッチは、前後差の代わりに案を書く。分割と Computational 化の案には、patches.md の種別表が報告に求めるものを含める
+- 分岐の頻度を判定できなかった場合は、本文に残したステップと理由。観測が返した理由は逐語で載せる
 - `検査の当たり:` の行: 直さなかった検査の当たりを 1 件ずつ
 - 契約の同節が挙げる、上に無い項目
 - 未レビューの file: `classify-review-reply.py` が `未レビュー` の行に出した file を、どちらのレビューで読めなかったかを添えて挙げる。findings や `structural_proposals` が 0 件でも、その file はそのレビューを通っていない

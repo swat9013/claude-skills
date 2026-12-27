@@ -9,6 +9,8 @@ envelope を stdout へ出す」を各自で綴っている。逐語重複その
 本 module は posture を**関数の選択**として表に出す: hook 冒頭 1 行が
 `read_payload_or_deny()` なら fail-closed、`read_payload_or_pass()` なら fail-open と読める。
 bool 引数にしないのは、既定値の側へ黙って倒れる余地を残さないため。
+allow-hook の fail-safe は、確証が無ければ許可せず後段に委ねることを指す。
+読み取りは素通しと同じなので、第三の posture を設けず `read_payload_or_pass()` を使う。
 
 配置と共有可否の基準は ADR 0013 (サブシステム内実装共有)。同 ADR の配置規約は
 `hooks/_prelude.py` と綴っているが、harness hook の subsystem root は `hooks/harness/` なので
@@ -16,7 +18,7 @@ bool 引数にしないのは、既定値の側へ黙って倒れる余地を残
 「script 単体の自己完結性低下」— hook を 1 本だけ他環境へコピーしても動かなくなる — は
 本 module にもそのまま効く。
 
-**この module は hook ではない** (shebang も実行権限も持たない)。消費側の hook は冒頭で
+**この module は hook ではない** (登録も shebang も実行権限も持たない)。消費側の hook は冒頭で
 `sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))` してから import する。
 `abspath` は symlink を解決しないので、`${CLAUDE_PLUGIN_ROOT}` 経由の symlink 起動でも
 同じディレクトリの本 module を掴む。
@@ -133,10 +135,10 @@ def _emit_pass_trace() -> NoReturn:
 def deny(reason: str) -> NoReturn:
     """判断を deny で確定して `judge` を抜ける (`Finished` を raise する)。
 
-    reason は逐語で出す — 既存 guard の理由は「git stash で退避してから操作してください」の
-    ように利用者への指示文になっており、hook 名を機械的に足すと全 guard の文面が変わる。
-    attribution が要るのは「なぜ止まったか分からない deny」= fail-closed 側だけなので、
-    そこは `read_payload_or_deny()` が自分で付ける。
+    reason は逐語で出す。既存の guard が返す利用者への指示文を保つため、
+    hook 名は機械的に足さない。hook 名を載せるときは呼び出し側が reason に書く。
+    たとえば payload の読み取りに失敗したときは、
+    `read_payload_or_deny()` が理由に hook 名を含める。
     """
     _emit(_envelope(permissionDecision="deny", permissionDecisionReason=reason))
 
@@ -145,7 +147,9 @@ def _passthrough_if_unsandboxed(payload: dict) -> None:
     """`dangerouslyDisableSandbox` が真の呼び出しなら、判断を出さずに `judge` を抜ける。
 
     allow は入力を書き換えないので key が残り、sandbox の外で走る呼び出しに hook の allow が付く。
-    sandbox の外で走るかは hook が列挙した文法の確証の外にあるので allow しない (設計規則 (10)、#2324)。
+    sandbox の外で走るかは hook が列挙した文法の確証の外にあるので allow しない (#2324)。
+    sandbox の有無を推測せず入力の key だけを見る。書き換え後もこの key が効くか未確認なので、
+    この分岐では rewrite にも回さず permission 層に委ねる。
     allow を出す関数が payload を受け取り、ここを必ず通す — 呼び出し側の hook ごとに書かせると、
     書き忘れた hook がそのまま sandbox の外の実行に allow を付ける。allow + rewrite (`updatedInput` を伴う allow) を
     返す hook を足すときも、envelope を hook に手書きせず、ここを通す `allow` で始まる名前の関数を本 module に足す

@@ -1,0 +1,41 @@
+@startuml supply-chain-role-statechart
+' 状態の主体は、plugin が抱える skill の、閉包の中での役割。遷移ラベルは <イベント> [<guard>]。
+' 上流の更新の取り込みは役割を変えないので遷移に描かない。取り込みで閉包の外への辺が増えたら、
+' その呼び出し先を vendor する遷移 (上流のみ → transitive dependency) として表れる。
+' 判断待ち・巻き戻す失敗・人が承認する HIGH は vendor 工程の区分で、状態にしない。
+' 自作の skill は job に載った時点から数える (初期遷移の 2 本目)。job に載らない自作の skill は閉包の外なので描かない。
+' 組合せの網羅は design-doc-conventions の check-statechart.py が検査する。未定義の組合せは下の uncovered 宣言に理由を書く。
+
+state "上流のみ" as UpstreamOnly
+state "job の実装" as JobImpl
+state "transitive dependency" as TransDep
+state "superseded implementation" as Superseded
+state "削除 (third) / deprecated (自作)" as Removed
+
+[*] --> UpstreamOnly
+[*] --> JobImpl
+UpstreamOnly --> JobImpl : vendor [job の実装として]
+UpstreamOnly --> TransDep : vendor [閉包の中の skill か自作の skill の呼び出し先として]
+TransDep --> JobImpl : swap [新実装として雇う]
+JobImpl --> Superseded : swap [名前の違う新実装へ替え、旧実装を plugin の skill のどれかが呼ぶ]
+JobImpl --> Removed : swap [同名の新実装へ替える (drop-in replacement) か、旧実装を誰も呼ばない]
+Superseded --> Removed : 外す
+TransDep --> Removed : vendorをやめる
+Removed --> [*]
+
+' uncovered: UpstreamOnly x swap — 上流にしか無い skill は、先に vendor してから新実装に雇う
+' uncovered: UpstreamOnly x 外す — 外すのは superseded implementation だけ
+' uncovered: UpstreamOnly x vendorをやめる — vendor していない
+' uncovered: JobImpl x vendor — vendor 済み
+' uncovered: JobImpl x 外す — job の実装は swap で job から外してから扱う (外すのは superseded implementation だけ)
+' uncovered: JobImpl x vendorをやめる — 1 job に実装は 1 つなので、job の実装は swap で job から外してからでないと vendor をやめられない
+' uncovered: TransDep x vendor — vendor 済み
+' uncovered: TransDep x 外す — 外すのは superseded implementation だけ。transitive dependency は呼ぶ skill が無くなったら vendor をやめる
+' uncovered: Superseded x vendor — vendor 済み (自作の superseded implementation は vendor の対象でない)
+' uncovered: Superseded x swap — superseded implementation は新実装に雇えず、job に載っていないので旧実装にもならない
+' uncovered: Superseded x vendorをやめる — superseded implementation は外すで扱う (登録の外し方が同じで、閉包内の依存の一覧からも消す)
+' uncovered: Removed x vendor — 外れた skill は扱わない。third を再び vendor するときは上流のみから数え直す
+' uncovered: Removed x swap — 外れた skill は扱わない。自作を deprecated から戻すときは job に載るところから数え直す
+' uncovered: Removed x 外す — 外れた skill は扱わない
+' uncovered: Removed x vendorをやめる — 外れた skill は扱わない
+@enduml

@@ -1,0 +1,180 @@
+@startuml review-statechart
+' 1 枚に 2 つの状態機械を置く: 指摘 (上半分) と 巡 (下半分)。
+' 遷移ラベルは <イベント> [<guard>]。担い手は役割で書く。
+' 指摘の区分を決めるのは呼び出し元だけ。反証者・攻撃役・reviewer 役は区分を決めない。
+' 2 つの状態機械はイベントを共有しないので、片方のイベントともう片方の状態の組合せは下の uncovered 宣言で未定義にする。
+' 組合せの網羅は design-doc-conventions の check-statechart.py が検査する。
+
+' ---- 指摘 ----
+state "生成済み" as Raised
+state "落とし候補" as DropCandidate
+state "実行待ち (攻撃役)" as AttackAwaitRun
+state "実行待ち (反証者)" as RefuteAwaitRun
+state "Act on" as ActOn
+state "Consider" as Consider
+state "Noted" as Noted
+state "Dismissed" as Dismissed
+state "解消" as Resolved
+
+[*] --> Raised
+Raised --> ActOn : 区分する [3 基準を満たし、人の判断も人手も要らない]
+Raised --> Consider : 区分する [成り立つが、直すかに人の判断か人手が要る。人が承認した文面を指す症状を除く]
+Raised --> Noted : 区分する [成り立つが軽微 / 差分の前から在る / 人が承認した文面を指す症状]
+Raised --> DropCandidate : 区分する [誤検知か意図的な設計とみる。実行で破れを示した指摘は除く]
+Raised --> AttackAwaitRun : 区分する [攻撃役が「実行すれば決まる」と書き、まだ実行していない — 実行の前には区分しない]
+DropCandidate --> Dismissed : 反証する [refuted かつ具体物あり]
+DropCandidate --> ActOn : 反証する [具体物なし / 反証者の名前が解決しない]
+DropCandidate --> DropCandidate : 反証する [反証者の起動が host の同時起動の上限で失敗した — 落とし候補のまま立て直す]
+DropCandidate --> RefuteAwaitRun : 反証する [反証者が「実行すれば決まる」と返した]
+AttackAwaitRun --> Dismissed : 実行して判定する [破れが出ない]
+AttackAwaitRun --> Raised : 実行して判定する [破れが出た / 作業ツリーを変えずには実行できない — 区分にかける]
+RefuteAwaitRun --> ActOn : 実行して判定する [破れが出た / 作業ツリーを変えずには実行できない]
+RefuteAwaitRun --> Dismissed : 実行して判定する [破れが出ない]
+ActOn --> Noted : 上限を超える [原則の症状で、反証の後の Act on が 5 件を超えた分]
+ActOn --> Resolved : 次巡で判定する [増分に直った箇所を具体物で挙げられる]
+ActOn --> ActOn : 次巡で判定する [具体物を挙げられない — 前巡持ち越し]
+ActOn --> [*]
+Consider --> [*]
+Noted --> [*]
+Dismissed --> [*]
+Resolved --> [*]
+
+' ---- 巡 ----
+state "初回の巡" as FirstRound
+state "要" as Needed
+state "不要 — Act on なし" as NoActOn
+state "不要 — 設計・要件の変更なし" as NoDesignChange
+state "不要 — docs 段階" as DocsStage
+state "停止" as Stopped
+state "再レビューの巡" as ReReview
+state "不要 — 再レビュー済み" as ReReviewed
+
+[*] --> FirstRound
+FirstRound --> Needed : 出力を返す [docs 以外の段階で、直すと設計か要件が変わる Act on がある]
+FirstRound --> NoDesignChange : 出力を返す [docs 以外の段階で、Act on があり、直すと設計か要件が変わるものは 0 件]
+FirstRound --> NoActOn : 出力を返す [docs 以外の段階で、Act on が 0 件]
+FirstRound --> DocsStage : 出力を返す [docs 段階]
+FirstRound --> Stopped : 出力を返す [未 commit / reviewer 未起動 / その他]
+Needed --> ReReview : 呼び直す [prev= に要の出力を渡す]
+Needed --> FirstRound : 呼び直す [prev= を渡さない]
+Stopped --> FirstRound : 呼び直す [原因を除いてから。停止の出力を prev= に渡しても初回になる]
+' 再レビューの上限は 1 巡。この上限の間、次の遷移は起きない
+ReReview --> Needed : 出力を返す [Act on があり、増分があり、再レビューが上限に達していない]
+ReReview --> ReReviewed : 出力を返す [Act on が 0 件 / 増分なし / 再レビューが上限に達した]
+ReReview --> Stopped : 出力を返す [未 commit / reviewer 未起動 / その他]
+NoActOn --> [*]
+NoDesignChange --> [*]
+DocsStage --> [*]
+Stopped --> [*]
+ReReviewed --> [*]
+
+' uncovered: Raised x 反証する — 反証にかけるのは落とし候補だけ
+' uncovered: Raised x 実行して判定する — 実行して判定するのは実行待ちの指摘だけ
+' uncovered: Raised x 上限を超える — 上限は区分と反証を終えた後の Act on に当てる
+' uncovered: Raised x 次巡で判定する — 次巡で判定するのは前巡の Act on だけ
+' uncovered: Raised x 出力を返す — 巡のイベントで、指摘の状態を変えない (巡の終端値は、区分と反証を終えた指摘から決まる)
+' uncovered: Raised x 呼び直す — 巡のイベントで、指摘の状態を変えない (巡の終端値は、区分と反証を終えた指摘から決まる)
+' uncovered: DropCandidate x 区分する — 区分は済んでいる。落とし候補を反証なしで他の区分へ倒さない
+' uncovered: DropCandidate x 実行して判定する — 実行待ちになるのは、反証者が「実行すれば決まる」と返した後
+' uncovered: DropCandidate x 上限を超える — 上限は反証を終えた後の Act on に当てる
+' uncovered: DropCandidate x 次巡で判定する — 落とし候補は巡の中で反証を経て行き先が決まり、次巡へ残らない
+' uncovered: DropCandidate x 出力を返す — 巡のイベントで、指摘の状態を変えない (巡の終端値は、区分と反証を終えた指摘から決まる)
+' uncovered: DropCandidate x 呼び直す — 巡のイベントで、指摘の状態を変えない (巡の終端値は、区分と反証を終えた指摘から決まる)
+' uncovered: AttackAwaitRun x 区分する — 実行の前には区分しない。実行の後に生成済みへ戻してから区分する
+' uncovered: AttackAwaitRun x 反証する — 実行待ちの指摘には反証者を立てない。区分で落とし候補になった後に反証する
+' uncovered: AttackAwaitRun x 上限を超える — 上限は Act on に当てる。実行の後に Act on へ区分してから数える
+' uncovered: AttackAwaitRun x 次巡で判定する — 実行待ちの指摘は巡の中で判定を終え、次巡へ残らない
+' uncovered: AttackAwaitRun x 出力を返す — 巡のイベントで、指摘の状態を変えない (巡の終端値は、区分と反証を終えた指摘から決まる)
+' uncovered: AttackAwaitRun x 呼び直す — 巡のイベントで、指摘の状態を変えない (巡の終端値は、区分と反証を終えた指摘から決まる)
+' uncovered: RefuteAwaitRun x 区分する — 反証者から戻った指摘は区分し直さず、実行の結果で Act on か Dismissed にする
+' uncovered: RefuteAwaitRun x 反証する — 反証は済んでいる。呼び出し元が実行して判定する
+' uncovered: RefuteAwaitRun x 上限を超える — 上限は Act on に当てる。実行の後に Act on になってから数える
+' uncovered: RefuteAwaitRun x 次巡で判定する — 実行待ちの指摘は巡の中で判定を終え、次巡へ残らない
+' uncovered: RefuteAwaitRun x 出力を返す — 巡のイベントで、指摘の状態を変えない (巡の終端値は、区分と反証を終えた指摘から決まる)
+' uncovered: RefuteAwaitRun x 呼び直す — 巡のイベントで、指摘の状態を変えない (巡の終端値は、区分と反証を終えた指摘から決まる)
+' uncovered: ActOn x 区分する — 区分は済んでいる
+' uncovered: ActOn x 反証する — 反証は落とし候補にだけ当てる。Act on は反証を要さない
+' uncovered: ActOn x 実行して判定する — 実行して判定するのは実行待ちの指摘だけ
+' uncovered: ActOn x 出力を返す — 巡のイベントで、指摘の状態を変えない (巡の終端値は、区分と反証を終えた指摘から決まる)
+' uncovered: ActOn x 呼び直す — 巡のイベントで、指摘の状態を変えない (巡の終端値は、区分と反証を終えた指摘から決まる)
+' uncovered: Consider x 区分する — 区分が決まった後は変わらない (次巡でも同じ見出しへそのまま引き継ぐ)
+' uncovered: Consider x 反証する — 区分が決まった後は変わらない (次巡でも同じ見出しへそのまま引き継ぐ)
+' uncovered: Consider x 実行して判定する — 区分が決まった後は変わらない (次巡でも同じ見出しへそのまま引き継ぐ)
+' uncovered: Consider x 上限を超える — 区分が決まった後は変わらない (次巡でも同じ見出しへそのまま引き継ぐ)
+' uncovered: Consider x 次巡で判定する — 区分が決まった後は変わらない (次巡でも同じ見出しへそのまま引き継ぐ)
+' uncovered: Consider x 出力を返す — 巡のイベントで、指摘の状態を変えない (巡の終端値は、区分と反証を終えた指摘から決まる)
+' uncovered: Consider x 呼び直す — 巡のイベントで、指摘の状態を変えない (巡の終端値は、区分と反証を終えた指摘から決まる)
+' uncovered: Noted x 区分する — 区分が決まった後は変わらない (次巡でも同じ見出しへそのまま引き継ぐ)
+' uncovered: Noted x 反証する — 区分が決まった後は変わらない (次巡でも同じ見出しへそのまま引き継ぐ)
+' uncovered: Noted x 実行して判定する — 区分が決まった後は変わらない (次巡でも同じ見出しへそのまま引き継ぐ)
+' uncovered: Noted x 上限を超える — 区分が決まった後は変わらない (次巡でも同じ見出しへそのまま引き継ぐ)
+' uncovered: Noted x 次巡で判定する — 区分が決まった後は変わらない (次巡でも同じ見出しへそのまま引き継ぐ)
+' uncovered: Noted x 出力を返す — 巡のイベントで、指摘の状態を変えない (巡の終端値は、区分と反証を終えた指摘から決まる)
+' uncovered: Noted x 呼び直す — 巡のイベントで、指摘の状態を変えない (巡の終端値は、区分と反証を終えた指摘から決まる)
+' uncovered: Dismissed x 区分する — 区分が決まった後は変わらない (次巡でも同じ見出しへそのまま引き継ぐ)
+' uncovered: Dismissed x 反証する — 区分が決まった後は変わらない (次巡でも同じ見出しへそのまま引き継ぐ)
+' uncovered: Dismissed x 実行して判定する — 区分が決まった後は変わらない (次巡でも同じ見出しへそのまま引き継ぐ)
+' uncovered: Dismissed x 上限を超える — 区分が決まった後は変わらない (次巡でも同じ見出しへそのまま引き継ぐ)
+' uncovered: Dismissed x 次巡で判定する — 区分が決まった後は変わらない (次巡でも同じ見出しへそのまま引き継ぐ)
+' uncovered: Dismissed x 出力を返す — 巡のイベントで、指摘の状態を変えない (巡の終端値は、区分と反証を終えた指摘から決まる)
+' uncovered: Dismissed x 呼び直す — 巡のイベントで、指摘の状態を変えない (巡の終端値は、区分と反証を終えた指摘から決まる)
+' uncovered: Resolved x 区分する — 解消と判定した指摘は終わっていて、次の巡へ引き継がない
+' uncovered: Resolved x 反証する — 解消と判定した指摘は終わっていて、次の巡へ引き継がない
+' uncovered: Resolved x 実行して判定する — 解消と判定した指摘は終わっていて、次の巡へ引き継がない
+' uncovered: Resolved x 上限を超える — 解消と判定した指摘は終わっていて、次の巡へ引き継がない
+' uncovered: Resolved x 次巡で判定する — 解消と判定した指摘は終わっていて、次の巡へ引き継がない
+' uncovered: Resolved x 出力を返す — 巡のイベントで、指摘の状態を変えない (巡の終端値は、区分と反証を終えた指摘から決まる)
+' uncovered: Resolved x 呼び直す — 巡のイベントで、指摘の状態を変えない (巡の終端値は、区分と反証を終えた指摘から決まる)
+' uncovered: FirstRound x 区分する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: FirstRound x 反証する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: FirstRound x 実行して判定する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: FirstRound x 上限を超える — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: FirstRound x 次巡で判定する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: FirstRound x 呼び直す — 呼び出し元は巡が出力を返してから呼び直す
+' uncovered: Needed x 区分する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: Needed x 反証する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: Needed x 実行して判定する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: Needed x 上限を超える — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: Needed x 次巡で判定する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: Needed x 出力を返す — 出力は返し終えている
+' uncovered: NoActOn x 区分する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: NoActOn x 反証する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: NoActOn x 実行して判定する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: NoActOn x 上限を超える — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: NoActOn x 次巡で判定する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: NoActOn x 出力を返す — 出力は返し終えている
+' uncovered: NoActOn x 呼び直す — 直す修正が無いので増分が生まれず、呼び直さない
+' uncovered: NoDesignChange x 区分する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: NoDesignChange x 反証する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: NoDesignChange x 実行して判定する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: NoDesignChange x 上限を超える — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: NoDesignChange x 次巡で判定する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: NoDesignChange x 出力を返す — 出力は返し終えている
+' uncovered: NoDesignChange x 呼び直す — 直す Act on が設計も要件も変えないので、再レビューを走らせない
+' uncovered: DocsStage x 区分する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: DocsStage x 反証する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: DocsStage x 実行して判定する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: DocsStage x 上限を超える — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: DocsStage x 次巡で判定する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: DocsStage x 出力を返す — 出力は返し終えている
+' uncovered: DocsStage x 呼び直す — docs 段階は再レビューを走らせない
+' uncovered: Stopped x 区分する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: Stopped x 反証する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: Stopped x 実行して判定する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: Stopped x 上限を超える — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: Stopped x 次巡で判定する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: Stopped x 出力を返す — 出力は返し終えている
+' uncovered: ReReview x 区分する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: ReReview x 反証する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: ReReview x 実行して判定する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: ReReview x 上限を超える — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: ReReview x 次巡で判定する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: ReReview x 呼び直す — 呼び出し元は巡が出力を返してから呼び直す
+' uncovered: ReReviewed x 区分する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: ReReviewed x 反証する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: ReReviewed x 実行して判定する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: ReReviewed x 上限を超える — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: ReReviewed x 次巡で判定する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: ReReviewed x 出力を返す — 出力は返し終えている
+' uncovered: ReReviewed x 呼び直す — Act on が無いか、増分が無いか、再レビューが上限に達している
+@enduml

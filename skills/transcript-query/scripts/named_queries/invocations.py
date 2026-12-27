@@ -545,7 +545,7 @@ def _rule_units(denoms: dict[str, list[dict]], units: dict[str, list[dict]], pre
 
 
 def _rule_candidates(run: QueryRun, rule_units: list[dict]) -> list[dict]:
-    """決定的ルールの view に unit の表を渡す。判定の述語は view だけが持つ (設計規則 (5))。"""
+    """決定的ルールの view に unit の表を渡す。判定の述語は view だけが持つ。"""
     run.con.execute(
         f"""CREATE TEMP TABLE {RULE_UNIT_TABLE} AS
         SELECT unnest(?::VARCHAR[]) AS unit, unnest(?::VARCHAR[]) AS unit_kind, unnest(?::BIGINT[]) AS "count",

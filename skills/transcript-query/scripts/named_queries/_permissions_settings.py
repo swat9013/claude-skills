@@ -1,7 +1,6 @@
 """設定側の分母 (permission entry / hook 設定) の列挙。
 
-設定は観測窓を持たない「現在の状態」(declared state) なので、view に混ぜず実行のたびに読み直す
-(設計規則 (9))。
+設定は観測窓を持たない現在の状態 (declared state) なので、実行のたびに view とは別に読み直す。
 
 汎用スキル制約により依存は Claude Code 標準ファイルのみ
 (`<config dir>/settings.json` / `<repo>/.claude/settings(.local).json` /

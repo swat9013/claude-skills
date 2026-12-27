@@ -10,9 +10,10 @@
         [--design-later | --design-doc <置き場> <索引 (無ければ '')> <照らす対象 (, 区切り)>...]
     build-review-prompts.py structure --target <path>...
 
-- verify: component 別 reference (`--agent-ref` で agent の reference も)・文面規範・`--model-ref` を参照に並べる。
+- verify: component 別 reference (`--agent-ref` で agent の reference も)・文面規範・人と AI の捉え方の skill・
+  原則 leaf `principle-ai-delegation-boundary`・`--model-ref` を参照に並べる。
   `--range` を渡した file だけを行範囲の行に並べ、渡さない file は全行を診断したものとして外す (どれにも渡さなければ
-  行ごと落とす)。`--design-later` か、`--design-doc` が 0 件なら、原則 leaf の行と「照らす設計 doc」の行から末尾までを
+  行ごと落とす)。`--design-later` か、`--design-doc` が 0 件なら、原則 leaf `principle-design-conformance` の行と「照らす設計 doc」の行から末尾までを
   落とす。パッチの diff は、snapshot-changes.py take の控え (`--keep` で控えた中身、無ければ控えた HEAD の中身) から
   今の file への unified diff を省かずに埋める
 - structure: 構造の reference と、list-harness-inventory.py --with-tracked に対象を渡した一覧を全件埋める
@@ -48,6 +49,12 @@ REFS = SKILL_DIR / "references"
 CONFORMANCE_LEAF = Path(os.path.normpath(
     SKILL_DIR / "scripts" / "../../principle-index/references/leaves/principle-design-conformance.md"
 ))
+JOINT_SYSTEM_SKILL = Path(os.path.normpath(
+    SKILL_DIR / "scripts" / "../../joint-cognitive-system/SKILL.md"
+))
+DELEGATION_LEAF = Path(os.path.normpath(
+    SKILL_DIR / "scripts" / "../../principle-index/references/leaves/principle-ai-delegation-boundary.md"
+))
 INVENTORY_SCRIPT = SKILL_DIR / "scripts" / "list-harness-inventory.py"
 RANGE = re.compile(r"^\d+(?:-\d+)?(?:,\s*\d+(?:-\d+)?)*$")
 
@@ -68,7 +75,7 @@ VERIFY_DESIGN = """照らす設計 doc (1 行に `<置き場> | <索引> | <照�
 レビュー対象に当てたパッチの diff (2 つの検査は、この diff が変えた箇所にだけ当てる):
 {patch_diff}
 
-各設計 doc を、その行に並べたレビュー対象にだけ照らし、reference の principle-design-conformance の 2 つの検査を当てる。その指摘は category を `conformance` か `design drift` にし、evidence に設計 doc の行を file:line で添える。
+各設計 doc を、その行に並べたレビュー対象にだけ照らし、reference の principle-design-conformance の 2 つの検査を当てる。category は `conformance` か `design drift`。evidence には設計 doc の該当行を file:line と逐語で添える。設計意図の 1 枚の `design drift` では予測の根拠の行を引き、予測と差分の挙動の対も添える。
 """
 STRUCTURE = """参照する reference (絶対 path):
 - 共通: {architecture}
@@ -149,7 +156,7 @@ def build_verify(args: argparse.Namespace) -> str:
     refs = [REFS / "components" / f"{args.component}.md"]
     if args.agent_ref:
         refs.append(REFS / "components" / "agent.md")
-    refs += [REFS / "writing.md", *map(_abs, args.model_ref)]
+    refs += [REFS / "writing.md", JOINT_SYSTEM_SKILL, DELEGATION_LEAF, *map(_abs, args.model_ref)]
     design_rows = [] if args.design_later else args.design_doc
     if design_rows:
         refs.append(CONFORMANCE_LEAF)

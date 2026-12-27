@@ -195,7 +195,7 @@ class NamedQuery:
     `build` は行の dict の list を返し、全行が同じ key を持つ。
     `contract` は成果物の読み方の注記 (data contract) で、成果物と一緒に書く。
     `params` は問いが定める条件の名前と既定値で、既定値が None の条件は必須にする。
-    `population` は条件から母集団を決める。母集団を選ばせる問いだけが差し替える (設計規則 (10))。
+    `population` の既定は main。subagent を含める選択肢は、それを使う呼び出し元がいる問いだけに公開する。
     `named_transcript` は transcript の path を受ける条件の名前で、読む範囲をその main の file と
     subagent の file に絞る。劣化の件数も同じ範囲で数え、schema snapshot の照合だけは lake 全体で行う。
     `named_agent` は subagent の agent id を受ける条件の名前で、読む範囲をその id の subagent の transcript 1 つに

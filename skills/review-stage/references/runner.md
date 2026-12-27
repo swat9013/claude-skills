@@ -89,13 +89,13 @@ Spec を走らせる巡では、取得が成功した Spec 源の応答を file 
 
 各条件の依存先が URL で指定されていれば、その URL の置き場と種別を使う。番号での参照は placement.md の「置き場をまたぐ参照の書き方」で解決する。tracker は「Spec 源」の規約・host・remote の順で決めて、置き場を明示してこの巡に照会する。種別が不明な GitHub の番号は Issues API を照会し、取得が成功した応答の `pull_request` の有無で見分ける。PR なら PR の情報を取る。GitLab は issue と MR を `#` と `!` で見分け、MR の `state`・`target_branch`・`merged_at` は Merge Requests API で確認する。古い clone の履歴や close の事実だけで merge の有無を判定しない。
 
-依存先の各照会は [JSON 取得](../../issue-tracker-operations/references/json-fetch.md) の「Spec 源の依存先」に従い、取得用 dir はこの巡の `dir` の下に作る。失敗時は標準エラーと終了コードを未確認の理由に使う。
+依存先はこの巡で 1 度だけ照会し、結果を証拠の file に残す。依存先の各照会は [JSON 取得](../../issue-tracker-operations/references/json-fetch.md) の「Spec 源の依存先」に従い、取得用 dir はこの巡の `dir` の下に作る。失敗時は標準エラーと終了コードを未確認の理由に使う。
 
 各依存先について、条件の原文と出典、置き場・種別・番号、照会時点、tracker が返した状態、条件の照合に必要な merge 先の branch・merge 日時を、この巡の `dir` 内に Spec 源ごとに別の file で記録する (例 `dependency-evidence-1.md`)。merge 済みと merge せず close を区別できる状態を残し、指定 branch と実際の merge 先を照合できるようにする。本文に依存条件があるが参照先を一意に特定できないときや、取得に失敗したとき、条件の判定に必要な値がないときは、該当する条件を理由付きで「未確認」と記す。依存条件がある Spec 源ごとに `--dependency-evidence '<ref>=<file>'` を 1 回渡す。ref は `--issue-result` / `--issue-file` と同じ表記にする。`prompts` は採用した本文の ref に対応する証拠だけを 1 つの file にまとめ、path を `dependency_evidence` に返す。
 
 ## 入力をそろえる
 
-設計の観点を走らせる巡 (「段階」の表) では、差分の file に当たる設計 doc を、principle-design-conformance の「設計 doc の置き場の引き方」で決める (差分が置き場の中の file を書き換えている行も、当たる行に数える)。
+設計の観点を走らせる巡 (「段階」の表) では、差分の file に当たる設計 doc を、principle-design-conformance の「設計 doc の置き場の引き方」で決める。置き場の中の file を変えた行も含める。
 
 ```bash
 ${CLAUDE_SKILL_DIR}/scripts/prepare-inputs.py prompts --dir <dir> --stage <docs|軽量|標準> \
@@ -106,7 +106,8 @@ ${CLAUDE_SKILL_DIR}/scripts/prepare-inputs.py prompts --dir <dir> --stage <docs|
 ```
 
 - `--design-doc` には差分に当たる行だけを渡す。設計の観点が読む設計 doc になる。例: 表の行の置き場が `docs/design/payment/`、索引が `README.md` なら `--design-doc 'docs/design/payment/ | docs/design/payment/README.md'`
-- `--design-place` には、`docs/agents/domain.md` の節「設計 doc の置き場」の表の全行の置き場を、差分に当たらない行も含めて渡す (`--design-doc` を渡す巡だけ)。設計の観点には渡らず、設計規則の番号がどの設計 doc のものかを script が見分けるのに使う
+- `--design-doc` を渡す巡は、宣言の表の全行の置き場を `--design-place` に渡す。script が設計規則の番号の所属を見分けるために使う
+- script は、変更後の README.md でコードフェンスの外の行頭 `## ` に続く見出しが設計意図の 5 節と順に一致する置き場を番号照合から外す。`設計規則の番号を引く行を照らす:` の注記と一覧は旧様式だけに付く
 - `--design-skip` は、設計を走らせる巡で当たる設計 doc が無いときに渡す。理由は、節が無い / 節が設計 doc を案内しない / 差分の file に当たる行が無い のどれか
 - `--critical-areas` は標準段階で重要領域に触れた巡だけ渡す (再レビューの巡は `start` の `prev_critical_areas`)
 

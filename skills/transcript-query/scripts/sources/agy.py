@@ -14,6 +14,7 @@ from sources.base import TranscriptSource
 
 
 def _default_lake() -> Path:
+    # lake の外を読まずに全文の記録と conversation_summaries.db の両方を読めるよう、アプリのデータの root を使う。
     return Path(os.environ.get("ANTIGRAVITY_APP_DATA_DIR") or Path.home() / ".gemini" / "antigravity-cli").expanduser()
 
 

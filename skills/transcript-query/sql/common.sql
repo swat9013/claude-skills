@@ -40,7 +40,7 @@ SELECT line_seq, session_id, cwd, ts_epoch
 FROM lake_port_session
 WHERE session_id <> '' AND cwd <> '';
 
--- 観測の劣化の件数 (設計規則 (20))。読んだ file・record・壊れた行は population の母集団で数える。
+-- 観測の劣化の件数。読んだ file・record・壊れた行は population の母集団で数える。
 -- 置き場の判定に当たらない file は main にも subagent にも属さないので母集団を問わず数え、
 -- workflow の進行ログは劣化ではないので別の件数に出す。
 -- 読んだ行が 1 つも残らなかった file も数えるので、file の一覧を起点にする。

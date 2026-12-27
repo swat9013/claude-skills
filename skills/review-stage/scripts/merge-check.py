@@ -6,7 +6,7 @@
 """merge 判定 (references/merge-check.md) の項目に当たるかを判定し、JSON で stdout へ出す。
 
 入力は、手順が tracker の CLI の出力をそのまま保存した CL の file と、cwd の repo の git の履歴と、既定 branch の
-`docs/agents/issue-tracker.md` の「auto-merge」の節 (以下、宣言) と、merge する側が渡す検査し直しの exit code だけ。
+`docs/agents/issue-tracker.md` の「auto-merge」の節 (以下、宣言) と、merge する側が渡す検査し直しの exit code・証拠・直前の状態と記録の ID。
 tracker を読み書きせず、merge もしない。項目 3 の人の答えの出典を記録から引き直す確かめは、記録が入力に
 無いので持たず、説明文に逐語で載るかの照合 (`listed_as_answered`) までを出す。
 
@@ -14,7 +14,8 @@ tracker を読み書きせず、merge もしない。項目 3 の人の答えの
 
 - `command --tracker gh|glab --number <N> --repo <CL の repo> --output <file>`: 標準出力だけを指定の file に保存する取得コマンドを 1 行で出す。標準エラーと終了コードは呼び出し元に返る
 - `check --cl <file> --remote <remote> --purpose delegated|ready|auto-merge [--recorded-head <SHA>]
-  [--explicit-request] [--pending-output <file>]... [--human-label <label>] [--recheck-exit <N>]`:
+  [--explicit-request] [--pending-output <file>]... [--human-label <label>] [--recheck-exit <N>]
+  [--evidence <file>] [--record-id <id> --state <file>]`:
   CL の file (gh の `pr view --json` の形か glab の `mr view --comments --output json` の形。glab のコメントは `Notes` と `Discussions` の両方を読み、note の `id` で重ねを除く) と、これから投稿する
   保存したレビュー出力 (投稿の順に渡す) を読み、項目ごとの結果を出す。`--recorded-head` を渡したときだけ項目 6 を判定する
 - `lint --cl <file> --remote <remote> [--pending-output <file>]... [--human-label <label>]`: merge の判定でなく、PR へ載せる
@@ -43,6 +44,9 @@ tracker を読み書きせず、merge もしない。項目 3 の人の答えの
 - `auto-merge`: 宣言が `入れる` で、CL の target が既定 branch で、CL のコメントと渡した出力のうち投稿の印を持つ出力の最後の判定の行が `人へ返す` でないときだけ、項目 1〜10 を当て (`--recorded-head` 必須)、
   `verdict`・`hits` と、merge してよいかの `merge` を出す。それ以外は項目を当てず、`merge` を false、
   `stop` に理由を出す
+  証拠が通り、ほかの項目にも当たらなければ、投稿前は `record` にコメント本文を出す (merge は false)。
+  投稿後はコメントの id と読み直した状態も要る。`stop_and_notify` が true なら監視の記録を確認できず、停止と知らせが要る。
+  入力と記録の形は references/auto-merge-evidence.md を参照。
 
 `ready` と `auto-merge` は `mode` (宣言の値。宣言が無ければ `入れない`) と `declaration` (宣言から読んだ値) も出す。宣言を読めない
 (既定 branch を引けない・値が読めない) ときは、stderr の 1 行目を `宣言を読めない:` で始めて exit 2 で止まる — 手順はこの頭で、
@@ -71,7 +75,7 @@ code span の backtick) を除くと見出し語が来て、次のどれかに�
 行末 (印も太字も無い行末は、散文の折り返しとして読む) / 行頭の印に太字の印 (`**`・`__`) を含み、太字の中身 (code span の印を除く) が
 見出し語で始まって見出し語そのものでない (太字の中に注記を足した行。`:` の後ろによらない) / 行頭の印に太字の印を含み、`:` か `：` で
 終わる (太字の後に注記を足した行)。
-同じ見出し語を 2 度書いても読めない。
+同じ見出し語を 2 度書いても読めない。任意の `停止と merge の入れ違い` も同じ。値が `受け入れる` のときだけ入れ違いを許す。
 path の並びの規則: path を挙げる見出し語の行の次から、次の見出し語の箇条か字下げの無い促しの箇条か節の終わりまでの行
 (字下げの無い、見出し語でない太字の箇条 `- **<語>**: …` は読まずに飛ばし、範囲を切らない) は、空行のほかは、どれも字下げした箇条で code span 1 つの path を持つ行でなければ読めない
 (code span が無いか 2 つ以上あるか、path が空白を含む行・段落・見出し・fence・字下げの無い箇条・印の無い字下げ行を含む。
@@ -111,7 +115,8 @@ path の並びの外の fence の中の行は例示として読まない。path 
 - 項目 7 (保護 path に触れる): CL 自身の変更の path が、宣言の `保護 path に足す path` の path か、宣言を持つ file
   (`docs/agents/issue-tracker.md`。宣言では外せない) に当たる
 - 項目 8 (repo の外へ出る変更を含む): CL 自身の変更の path が、宣言の `repo の外へ出る変更の path` の path に当たる
-- 項目 9 (検査し直しが通らない): 宣言の `検査し直すコマンド` が無いか `<root>` を含まないか、`--recheck-exit` が渡されないか 0 でない
+- 項目 9 (検査し直しが通らない): 宣言の `検査し直すコマンド` が無いか `<root>` を含まないか、`--recheck-exit` が渡されないか 0 でない。
+  または、投稿前のレビュー出力 (`--pending-output`) が渡されたか、下の invariant 8〜11 のどれかを確認できない
 - 項目 10 (人が判断する件が残る): CL に `--human-label` (既定 `ready-for-human`) の label が付いている
 
 invariant (破ると exit 非 0 にするか、項目に当てる条件。項目の基準は上の定義が持つ):
@@ -127,7 +132,11 @@ invariant (破ると exit 非 0 にするか、項目に当てる条件。項目
 6. `ready` と `auto-merge` で、`refs/remotes/<remote>/HEAD` が無いか指す先が commit に解決しないか、宣言の file を tree から読めないか、宣言の `auto-merge を入れるか` の値が
    3 つのどれでもないか、path の値が上の読み方で読めなければ exit 2 (読めない宣言を `入れない` と読まない)。判定を当てるときに CL の file が
    label の鍵を持たなくても exit 2
-7. `auto-merge` で `--recorded-head` が無ければ exit 2 (控えの無い head を merge へ進めない)
+7. `auto-merge` で `--recorded-head` が無いか、`--state` に `--record-id` が伴わなければ exit 2
+8. 証拠は既定 branch の先頭と head と全変更に一致し、有効期限内で、許可・検証・運用の各判定が真
+9. 接続が順序を保証するか、順序を保証しない接続なら宣言が入れ違いを受け入れる
+10. 停止しておらず、停止と解除を挟まず、直近の監視が正常で、正常な回の記録が時間内にある
+11. merge の直前に未取り消しの記録は今回の証拠と一致する 1 件だけで、取り消し先の不明なコメントが無く、その記録について状態を読み直している
 """
 
 from __future__ import annotations
@@ -141,6 +150,7 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+from time import time
 
 from markdown_it import MarkdownIt
 
@@ -165,7 +175,8 @@ KEY_MODE = "auto-merge を入れるか"
 KEY_PROTECTED = "保護 path に足す path"
 KEY_EXTERNAL = "repo の外へ出る変更の path"
 KEY_RECHECK = "検査し直すコマンド"
-DECL_KEYS = (KEY_MODE, KEY_PROTECTED, KEY_EXTERNAL, KEY_RECHECK)
+KEY_RACE = "停止と merge の入れ違い"
+DECL_KEYS = (KEY_MODE, KEY_PROTECTED, KEY_EXTERNAL, KEY_RECHECK, KEY_RACE)
 PATH_KEYS = (KEY_PROTECTED, KEY_EXTERNAL)  # 値を子の箇条に挙げる見出し語
 LIST_MARK = r"(?:[-*+]|\d+[.)])"  # 宣言の箇条の印 (記号か番号)
 PROMPT_PREFIX = "`検査し直すコマンド` が読む path"  # plugin が文面を固定する促しの箇条の頭
@@ -294,6 +305,7 @@ class Cl:
     body: str
     comments: list[str]  # 投稿の古い順
     labels: list[str] | None = None  # CL の file が label の鍵を持たなければ None
+    comment_ids: list[str] = field(default_factory=list)  # comments と同じ順。gh の id / glab の note id
 
 
 def read_cl(path: str) -> Cl:
@@ -309,7 +321,7 @@ def read_cl(path: str) -> Cl:
         notes = sorted(data["comments"] or [], key=lambda c: c.get("createdAt") or "")
         labels = [lb.get("name") or "" for lb in data["labels"] or []] if "labels" in data else None
         return Cl(bool(data["isDraft"]), data["headRefOid"], data["baseRefName"], data["body"] or "",
-                  [c.get("body") or "" for c in notes], labels)
+                  [c.get("body") or "" for c in notes], labels, [str(c.get("id") or "") for c in notes])
     if "sha" in data and "iid" in data:
         keys = ("draft", "sha", "target_branch", "description")
         missing = [k for k in keys if k not in data]
@@ -329,7 +341,7 @@ def read_cl(path: str) -> Cl:
         notes.sort(key=lambda n: n.get("created_at") or "")
         labels = list(data["labels"] or []) if "labels" in data else None
         return Cl(bool(data["draft"]), data["sha"], data["target_branch"], data["description"] or "",
-                  [n.get("body") or "" for n in notes], labels)
+                  [n.get("body") or "" for n in notes], labels, [str(n.get("id") or "") for n in notes])
     raise Fatal(f"{path}: gh (headRefOid) の形でも glab (iid と sha) の形でもない")
 
 
@@ -807,6 +819,7 @@ class Declaration:
     external: list[str] = field(default_factory=list)
     recheck_command: str = ""
     found: bool = False  # 節があったか
+    accepts_race: bool = False
 
     def as_dict(self) -> dict:
         return {"found": self.found, "mode": self.mode, "protected": self.protected, "external": self.external,
@@ -896,6 +909,7 @@ def parse_declaration(text: str) -> Declaration:
     if KEY_RECHECK in values:
         span = CODE_SPAN.search(values[KEY_RECHECK][0])
         decl.recheck_command = span.group(1).strip() if span else ""
+    decl.accepts_race = KEY_RACE in values and values[KEY_RACE][0] == "受け入れる"
     return decl
 
 
@@ -930,8 +944,136 @@ def _touched(paths: list[str], patterns: list[str]) -> list[dict]:
     return [{"path": _shown(p), "pattern": pat} for p in paths for pat in patterns if path_matches(p, pat)]
 
 
+REQUIRED_CHECKS = (
+    "policy_unchanged", "allowed", "low_impact", "reversible", "verified",
+    "health", "audit", "watchdog", "notification", "investigation", "recovery", "handoff", "resume", "abandoned",
+)
+RECORD_MARK = "auto-merge の記録"
+CANCEL_MARK = "auto-merge の取り消し"
+PUBLIC_FIELDS = frozenset({
+    "head", "base", "scope", "expires_at", "ordered", "stopped", "generation",
+    "latest_normal", "last_normal_at", "max_age_seconds", *REQUIRED_CHECKS,
+})
+
+
+def _unique_keys(pairs: list[tuple[str, object]]) -> dict:
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("JSON の鍵が重複している")
+    return obj
+
+
+def _read_object(path: str | None, option: str, errors: list[str]) -> dict:
+    if path is None:
+        errors.append(f"{option} が無い")
+        return {}
+    try:
+        obj = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=_unique_keys)
+        if not isinstance(obj, dict):
+            raise ValueError("JSON object でない")
+        return obj
+    except (OSError, ValueError, RecursionError) as e:
+        errors.append(f"{option} を読めない: {e}")
+        return {}
+
+
+def _check_state(state: dict, expected: dict, now: float, errors: list[str]) -> bool:
+    """停止と監視の記録を照合し、時間内の正常な回を確認できたかを返す。"""
+    mismatch = [key for key, value in expected.items() if state.get(key) != value]
+    if mismatch:
+        errors.append(f"対象が一致しない: {', '.join(mismatch)}")
+    if state.get("stopped") is not False:
+        errors.append("停止中か停止状態が不明 (stopped)")
+    if state.get("latest_normal") is not True:
+        errors.append("監視の直近の回が正常と確認できない (latest_normal)")
+    last, limit = state.get("last_normal_at"), state.get("max_age_seconds")
+    if not (type(last) is int and type(limit) is int and limit > 0 and last <= now <= last + limit):
+        errors.append(f"監視の正常な回が時間内に無い (last_normal_at={last!r}, max_age_seconds={limit!r})")
+        return False
+    return True
+
+
+def _check_record(cl: Cl, record_id: str, record: str, errors: list[str]) -> None:
+    posted = []
+    records: set[str] = set()
+    cancelled: set[str] = set()
+    for cid, body in zip(cl.comment_ids, cl.comments, strict=True):
+        lines = body.splitlines()
+        if cid == record_id:
+            posted.append(lines)
+        first = body.lstrip().partition("\n")[0].strip()
+        if first == RECORD_MARK:
+            records.add(cid)
+        # 印を装飾したり同じ行に id を添えたりした取り消しは、他の記録を消す根拠にも使わない。
+        if re.fullmatch(rf"[*_]*{CANCEL_MARK}[*_]*(?:\s*[:：].*)?", first):
+            if len(lines) != 2 or lines[0].strip() != CANCEL_MARK or not lines[1].strip():
+                errors.append("取り消し先の記録が不明")
+            else:
+                cancelled.add(lines[1].strip())
+    if not record_id.strip() or posted != [record.splitlines()]:
+        errors.append(f"投稿した記録 {record_id!r} を確認できない")
+    if cancelled - records:
+        errors.append(f"取り消し先の記録が不明: {sorted(cancelled - records)}")
+    if record_id in cancelled:
+        errors.append(f"記録 {record_id} に取り消しがある")
+    for other in sorted(records - cancelled - {record_id}):
+        errors.append(f"別の未取り消しの記録がある: {other!r}")
+
+
+@dataclass(frozen=True)
+class Recheck:
+    exit_code: int | None
+    evidence: str | None
+    record_id: str | None
+    state: str | None
+
+    def assess(self, decl: Declaration, cl: Cl, target: str, head: str, paths: list[str]) -> tuple[list[str], bool, str]:
+        errors = []
+        if "<root>" not in decl.recheck_command:
+            errors.append(f"宣言の {KEY_RECHECK} が無いか <root> を含まない: {decl.recheck_command!r}")
+        if self.exit_code is None:
+            return [*errors, "検査し直しの exit code が渡されていない (--recheck-exit)"], False, ""
+        if self.exit_code != 0:
+            errors.append(f"検査し直しが exit {self.exit_code}")
+
+        proof = _read_object(self.evidence, "--evidence", errors)
+        base = _commit(target)
+        if base is None or not _is_ancestor(base, head):
+            errors.append(f"検査した head が {target} の先頭を含まない")
+        expected = {"head": head, "base": base, "scope": paths}
+        now = time()
+        expires = proof.get("expires_at")
+        if type(expires) is not int or expires <= now:
+            errors.append(f"証拠の有効期限が不明か期限切れ (expires_at={expires!r})")
+        for key in REQUIRED_CHECKS:
+            if proof.get(key) is not True:
+                errors.append(f"証拠の {key} が true でない")
+        ordered = proof.get("ordered")
+        if type(ordered) is not bool or (not ordered and not decl.accepts_race):
+            errors.append(f"順序の保証が不明か {KEY_RACE} の受け入れが無い (ordered={ordered!r})")
+        generation = proof.get("generation")
+        if not isinstance(generation, str) or not generation.strip():
+            errors.append("停止の履歴の識別子 generation が無い")
+        recent = _check_state(proof, expected, now, errors)
+        payload = {"command": decl.recheck_command, "exit": self.exit_code,
+                   "evidence": {k: v for k, v in proof.items() if k in PUBLIC_FIELDS}}
+        record = RECORD_MARK + "\n" + json.dumps(payload, sort_keys=True, separators=(",", ":"))
+        if self.record_id is not None:
+            _check_record(cl, self.record_id, record, errors)
+            state = _read_object(self.state, "--state", errors)
+            recent = _check_state(state, {**expected, "record_id": self.record_id}, now, errors)
+            # 別の記録の読み直しでは、今回の監視の時刻を確認できない。
+            if state.get("record_id") != self.record_id:
+                recent = False
+            if state.get("generation") != generation:
+                errors.append("停止の履歴が変わった (generation)")
+            if state.get("max_age_seconds") != proof.get("max_age_seconds"):
+                errors.append("監視の許容時間が変わった (max_age_seconds)")
+        return errors, not recent, record
+
+
 def evaluate(cl_path: str, remote: str, purpose: str, recorded_head: str | None, pending: list[str],
-             human_label: str, recheck_exit: int | None, explicit_request: bool = False) -> dict:
+             human_label: str, recheck: Recheck, explicit_request: bool = False) -> dict:
     """宣言を先に読み、判定を当てないと決まったら CL の file と投稿の印を読まずに返す。"""
     if purpose == "delegated":
         if explicit_request and recorded_head is None:
@@ -941,6 +1083,8 @@ def evaluate(cl_path: str, remote: str, purpose: str, recorded_head: str | None,
                                             include_posted_review=recorded_head is not None and not explicit_request)}
     if explicit_request:
         raise Fatal("--explicit-request は --purpose delegated にだけ付ける")
+    if purpose == "auto-merge" and recheck.state is not None and recheck.record_id is None:
+        raise Fatal("--state には --record-id が要る")
     default = default_branch(remote)
     decl = read_declaration(f"{remote}/{default}")
     out = {"purpose": purpose, "mode": decl.mode, "declaration": decl.as_dict(), "default_branch": default,
@@ -984,15 +1128,10 @@ def evaluate(cl_path: str, remote: str, purpose: str, recorded_head: str | None,
     items[7] = {"number": 7, "hit": bool(protected), "evidence": protected}
     external = _touched(paths, decl.external)
     items[8] = {"number": 8, "hit": bool(external), "evidence": external}
-    if 9 in numbers:
-        if "<root>" not in decl.recheck_command:
-            evidence = [f"宣言の {KEY_RECHECK} が無いか <root> を含まない: {decl.recheck_command!r}"]
-        elif recheck_exit is None:
-            evidence = ["検査し直しの exit code が渡されていない (--recheck-exit)"]
-        elif recheck_exit != 0:
-            evidence = [f"検査し直しが exit {recheck_exit}"]
-        else:
-            evidence = []
+    if purpose == "auto-merge":
+        evidence, out["stop_and_notify"], record = recheck.assess(decl, cl, base["target"], base["head"], paths)
+        if pending:
+            evidence.append("auto-merge に投稿前のレビュー出力は使えない")
         items[9] = {"number": 9, "hit": bool(evidence), "evidence": evidence}
     labelled = human_label in cl.labels
     items[10] = {"number": 10, "hit": labelled, "evidence": [f"label {human_label}"] if labelled else []}
@@ -1005,8 +1144,11 @@ def evaluate(cl_path: str, remote: str, purpose: str, recorded_head: str | None,
     out["verdict"] = RETURN if hits else "pass"
     if purpose == "ready":
         out["line"] = VERDICT_PREFIX + (RETURN + " — " + "・".join(hits) if hits else "pass")
-    else:
-        out["merge"] = not hits
+    elif not hits:
+        if recheck.record_id is None:
+            out["record"] = record
+        else:
+            out["merge"] = True
     return out
 
 
@@ -1040,12 +1182,16 @@ def main(argv: list[str]) -> int:
     k.add_argument("--cl", required=True, help="取得コマンドの出力をそのまま保存した file")
     k.add_argument("--remote", required=True)
     k.add_argument("--recorded-head", help="控えた head の SHA。渡したときだけ項目 6 を判定する")
-    k.add_argument("--pending-output", action="append", default=[], help="これから投稿する保存したレビュー出力 (投稿の順)")
+    k.add_argument("--pending-output", action="append", default=[],
+                   help="これから投稿する保存したレビュー出力 (投稿の順)。auto-merge では項目 9 に当たる")
     k.add_argument("--purpose", choices=("delegated", "ready", "auto-merge"), required=True)
     k.add_argument("--explicit-request", action="store_true",
                    help="delegated で、人がその CL の merge を言葉で頼んだ依頼 (記録に挙がった commit を項目 4 に当てない)")
     k.add_argument("--human-label", default=DEFAULT_HUMAN_LABEL, help="ready-for-human の役の label の綴り")
     k.add_argument("--recheck-exit", type=int, help="auto-merge で、宣言のコマンドで検査し直した exit code")
+    k.add_argument("--evidence", help="auto-merge の検査し直しの証拠 (JSON file)")
+    k.add_argument("--record-id", help="今回投稿した auto-merge の記録のコメント id")
+    k.add_argument("--state", help="記録の投稿後に読み直した停止と監視の状態 (JSON file、--record-id が必要)")
     li = sub.add_parser("lint")
     li.add_argument("--cl", required=True, help="取得コマンドの出力をそのまま保存した file")
     li.add_argument("--remote", required=True)
@@ -1061,7 +1207,8 @@ def main(argv: list[str]) -> int:
             print(json.dumps({"errors": errors}, ensure_ascii=False, indent=2))
             return 1 if errors else 0
         result = evaluate(args.cl, args.remote, args.purpose, args.recorded_head, args.pending_output,
-                          args.human_label, args.recheck_exit, args.explicit_request)
+                          args.human_label, Recheck(args.recheck_exit, args.evidence, args.record_id, args.state),
+                          args.explicit_request)
     except Fatal as e:
         print(str(e), file=sys.stderr)
         return 2

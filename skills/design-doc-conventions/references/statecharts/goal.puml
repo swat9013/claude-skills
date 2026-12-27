@@ -1,0 +1,53 @@
+@startuml goal-statechart
+' goal の状態と遷移。遷移ラベルは <イベント> [<担い手>]。条件を持つ遷移は同じ括弧の中に条件も書く。
+' 担い手は役割で書く: [システム] = goal を進める役 / [人]。
+' 受け入れ済みと取り下げは final state。契約の欄を変えるときは、人が取り下げ、新しい goal を合意前から始める。
+' 判断待ちは状態にしない。
+' 今の証拠は最後に進行中へ入った時点と対象作業の最終変更の両方より後に書く。
+' 満たす道が無い条件は、その条件だけを問う問いに人が未達のまま進むと答えたときに限り「満たした」と同じに数える。
+' 組合せの網羅は design-doc-conventions の check-statechart.py が検査する。未定義の組合せは下の uncovered 宣言に理由を書く。
+
+state "合意前" as Draft
+state "進行中" as Running
+state "受け入れ待ち" as AwaitingAcceptance
+state "受け入れ済み" as Accepted
+state "取り下げ" as Withdrawn
+
+[*] --> Draft : 記録を作成する [システム]
+note left of Draft
+  案の作成前と撤回後を含む
+end note
+Draft --> Running : 合意する [人・有効な契約案があり、確認の扱いがすべて決まっている]
+Running --> AwaitingAcceptance : 証拠をそろえる [システム・引く issue がすべて片付いた後の確かめで、\n今の判定がすべて「満たした」か、未達のまま進む答えがあり、\n起票・登録の予定が残らず、契約外の確認の追跡先がそろっている]
+AwaitingAcceptance --> Accepted : 受け入れる [人・今の証拠と未達への答えを再確認し、\n契約外の確認の追跡先がそろっている]
+AwaitingAcceptance --> Running : 差し戻す [人]
+AwaitingAcceptance --> Running : 対象作業の変更を記録する [システム]
+Running --> Running : 対象作業の変更を記録する [システム]
+Draft --> Withdrawn : 取り下げる [人]
+Running --> Withdrawn : 取り下げる [人]
+AwaitingAcceptance --> Withdrawn : 取り下げる [人]
+Accepted --> [*]
+Withdrawn --> [*]
+
+' uncovered: Draft x 対象作業の変更を記録する — 初回の予定は契約案と一緒に記録する
+' uncovered: Accepted x 対象作業の変更を記録する — 終端。別の goal で作業する
+' uncovered: Withdrawn x 対象作業の変更を記録する — 終端。別の goal で作業する
+' uncovered: Accepted x 取り下げる — 終端。人が受け入れた goal はやめられない
+' uncovered: Accepted x 受け入れる — 終端。既に受け入れている
+' uncovered: Accepted x 合意する — 終端。契約を変えるなら新しい goal にする
+' uncovered: Accepted x 差し戻す — 終端。受け入れた後に直すなら新しい goal にする
+' uncovered: Accepted x 証拠をそろえる — 終端。受け入れた後は証拠を足さない
+' uncovered: Withdrawn x 取り下げる — 終端。既にやめている
+' uncovered: Withdrawn x 受け入れる — 終端。やめた goal は受け入れられない
+' uncovered: Withdrawn x 合意する — 終端。続けるなら新しい goal を合意前から始める
+' uncovered: Withdrawn x 差し戻す — 終端。やめた goal は進行中に戻らない
+' uncovered: Withdrawn x 証拠をそろえる — 終端。やめた goal に証拠を足さない
+' uncovered: Draft x 受け入れる — 合意していない契約には、受け入れる結果が無い
+' uncovered: Draft x 差し戻す — 差し戻す結果が無い。案を直すのは合意の前の対話で行う
+' uncovered: Draft x 証拠をそろえる — 合意していない契約では作業を割り当てない
+' uncovered: Running x 受け入れる — 証拠がそろう前に受け入れない。受け入れは受け入れ待ちから行う
+' uncovered: Running x 合意する — 既に合意している。契約は合意の後に書き換えない
+' uncovered: Running x 差し戻す — 差し戻すのは、そろえた証拠を人が見た後に限る
+' uncovered: AwaitingAcceptance x 合意する — 既に合意している。契約は合意の後に書き換えない
+' uncovered: AwaitingAcceptance x 証拠をそろえる — 証拠は既にそろっている。足すのは、人が差し戻して進行中に戻った後
+@enduml

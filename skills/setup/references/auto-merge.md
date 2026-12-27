@@ -29,6 +29,10 @@ agent が出した CL を、人がその都度頼まなくても merge するか
 - path は repo root 相対 (先頭に `/`・`./`・`../` を付けない) で、見出し語の箇条の下に子の箇条で 1 つずつ、code span 1 つで並べる (見出し語の行には書かない。後ろに注記を添えてよいが、注記に code span を使わない。空白を含む path は書けない)。末尾が `/` ならその下の path 全部に、`*` を含めば `/` をまたいで何文字にも当たる (両方を持てば `*` を展開した先の下の全部)。それ以外は同じ path にだけ当たる
 - `検査し直すコマンド` は、merge の前に CL の tree を検査し直すコマンドを code span で書く。CL の head の checkout の絶対 path を `<root>`、head の SHA を `<head>` と書く。merge する側はこの 2 語を置き換え、既定 branch の checkout を cwd にして実行する (例: `scripts/check.sh --root <root> --head <head>`)
 
+検査し直すコマンドを案内するときは [証拠と運用の契約](../../review-stage/references/auto-merge-evidence.md) を読み、共通の出力項目と repo が決める閾値・許容時間・通知先・証拠の取得方法を示す。状態の読み直し・停止の書き込み・通知と未送信分の保存と再送・merge の手順か参照先を、促しの箇条の後に節の補足として書くよう案内する。
+
+停止と merge の順序を保証する接続が無いときは、同書の「停止と merge」で入れ違いの影響と受け入れ方を示す。雛形の 4 つに加えて script が読む任意の見出し語は `停止と merge の入れ違い`。この箇条は雛形の突き合わせで補わない。書式と重複はほかの見出し語と同じに扱う。
+
 ## 保護 path の既定の値
 
 agent が判定する側 (`CLAUDE.md` と `.claude/` の設定・宣言・設計 doc と規約と用語集と決定記録) を書き換えた CL を auto-merge させないための既定。雛形の 4 つ (どの階層の `CLAUDE.md`・`.claude/`・`docs/agents/`) に、`docs/agents/domain.md` の「設計 doc の置き場」「規約の置き場」の表が名指す path と、同書が案内する用語集と ADR の置き場 (ディレクトリは末尾を `/` にする) を足す。`domain.md` か節が無ければ、その分は足さない。repo はどれも外せる — 外すと、その path を書き換えた CL が auto-merge されうる。

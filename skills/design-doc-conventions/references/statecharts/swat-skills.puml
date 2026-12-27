@@ -1,0 +1,127 @@
+@startuml swat-skills-issue-statechart
+' issue の状態を label の名前で表す。遷移ラベルは <イベント> [<担い手>]。
+' 担い手の欄には、遷移が起きる条件を担い手の前に書くことがある。担い手は役割で書く: [システム] = plugin / [呼び出し元] = plugin を起動した人か無人の呼び出し元 / [人]。
+' merge の担い手 [人] は、merge するかを決める人を指す。人が明示して代行を頼めるのは、名指した CL か、依頼時に open な CL 全件。依頼後に CL 自身の変更が増えたら人に返す。target の取り込みと conflict の解消は変更に数えない。[システム] が merge するのは、auto-merge の宣言がある repo で条件を満たした CL だけ。
+' triage (システムの裁定と、呼び出し元による付け替え) は、issue を閉じる open CL が無く tracking-issue の付いていない open issue のどれにも当たる (ready-for-agent も triage にかけ直せる)。
+' open の依存先を持つことは状態と併存する属性で、状態に数えない。前提の issue を待つ issue は、依存先を記録して needs-triage で待つ。
+' tracking-issue は状態と併存する属性で、状態に数えない。
+' issue を閉じる open CL がある issue は、状態の label が残っていても (open CL) の状態に数える (外すのは呼び出し元で、外す前に止まることがある)。
+' closed は final state。人が開き直した issue は、残っている label が表す状態から再開する。システムの close を人が覆して開き直すときは、反映する前の状態の label を付け直してから再開する (開き直しは遷移として描かない)。
+' 組合せの網羅は design-doc-conventions の check-statechart.py が検査する。未定義の組合せは下の uncovered 宣言に理由を書く。
+
+state "needs-triage" as NeedsTriage
+state "ready-for-agent" as ReadyForAgent
+state "(open CL)" as InReview
+state "needs-grilling" as NeedsGrilling
+state "needs-info" as NeedsInfo
+state "ready-for-human" as ReadyForHuman
+state "closed" as Closed
+
+[*] --> NeedsTriage : 起票 [人 / システム]
+NeedsTriage --> ReadyForAgent : 着手可と裁く [システム]
+NeedsTriage --> Closed : 閉じると裁く [システム]
+NeedsTriage --> NeedsGrilling : 深掘りへ回す [呼び出し元]
+NeedsTriage --> NeedsInfo : 報告者へ問う [呼び出し元]
+NeedsTriage --> ReadyForHuman : 人へ返す [呼び出し元]
+ReadyForAgent --> ReadyForAgent : 着手可と裁く [システム]
+ReadyForAgent --> Closed : 閉じると裁く [システム]
+ReadyForAgent --> NeedsGrilling : 深掘りへ回す [呼び出し元]
+ReadyForAgent --> NeedsInfo : 報告者へ問う [呼び出し元]
+ReadyForAgent --> ReadyForHuman : 人へ返す [呼び出し元]
+NeedsGrilling --> ReadyForAgent : 着手可と裁く [システム]
+NeedsGrilling --> Closed : 閉じると裁く [システム]
+NeedsGrilling --> NeedsGrilling : 深掘りへ回す [呼び出し元]
+NeedsGrilling --> NeedsInfo : 報告者へ問う [呼び出し元]
+NeedsGrilling --> ReadyForHuman : 人へ返す [呼び出し元]
+NeedsInfo --> ReadyForAgent : 着手可と裁く [システム]
+NeedsInfo --> Closed : 閉じると裁く [システム]
+NeedsInfo --> NeedsGrilling : 深掘りへ回す [呼び出し元]
+NeedsInfo --> NeedsInfo : 報告者へ問う [呼び出し元]
+NeedsInfo --> ReadyForHuman : 人へ返す [呼び出し元]
+ReadyForHuman --> ReadyForAgent : 着手可と裁く [システム]
+ReadyForHuman --> Closed : 閉じると裁く [システム]
+ReadyForHuman --> NeedsGrilling : 深掘りへ回す [呼び出し元]
+ReadyForHuman --> NeedsInfo : 報告者へ問う [呼び出し元]
+ReadyForHuman --> ReadyForHuman : 人へ返す [呼び出し元]
+NeedsTriage --> NeedsTriage : 前提待ちと裁く [システム]
+ReadyForAgent --> NeedsTriage : 前提待ちと裁く [システム]
+NeedsGrilling --> NeedsTriage : 前提待ちと裁く [システム]
+NeedsInfo --> NeedsTriage : 前提待ちと裁く [システム]
+ReadyForHuman --> NeedsTriage : 前提待ちと裁く [システム]
+ReadyForAgent --> InReview : CLをreadyにする [システムが CL を ready にし、呼び出し元が label を外す]
+NeedsTriage --> InReview : CLをreadyにする [goal の個別の許可があるとき: システムが CL を ready にし、呼び出し元が label を外す]
+NeedsGrilling --> InReview : CLをreadyにする [goal の個別の許可があるとき: システムが CL を ready にし、呼び出し元が label を外す]
+NeedsInfo --> InReview : CLをreadyにする [goal の個別の許可があるとき: システムが CL を ready にし、呼び出し元が label を外す]
+ReadyForHuman --> InReview : CLをreadyにする [goal の個別の許可があるとき: システムが CL を ready にし、呼び出し元が label を外す]
+InReview --> InReview : CLを仕上げる [システム]
+InReview --> InReview : CLをreadyにする [レビューの出力の無い CL か、target の付け替えで差分が増えた CL か、ready の後に人の依頼でない変更を足す CL のとき: システムが draft に戻し、通し直して ready に戻す]
+InReview --> Closed : merge [人 / auto-merge の条件を満たした CL のとき: システム]
+InReview --> NeedsTriage : CLがmergeされずに閉じる [人]
+NeedsGrilling --> NeedsTriage : triageへ戻す [人]
+NeedsInfo --> NeedsTriage : triageへ戻す [人]
+ReadyForHuman --> NeedsTriage : triageへ戻す [人]
+ReadyForAgent --> NeedsTriage : triageへ戻す [人]
+ReadyForHuman --> ReadyForAgent : 着手可にする [人]
+ReadyForAgent --> NeedsTriage : 覆して戻す [反映の前が needs-triage のとき: 人]
+ReadyForAgent --> NeedsGrilling : 覆して戻す [反映の前が needs-grilling のとき: 人]
+ReadyForAgent --> NeedsInfo : 覆して戻す [反映の前が needs-info のとき: 人]
+ReadyForAgent --> ReadyForHuman : 覆して戻す [反映の前が ready-for-human のとき: 人]
+NeedsTriage --> NeedsTriage : 覆して戻す [前提待ちの裁定の前が needs-triage か ready-for-agent のとき: 人]
+NeedsTriage --> NeedsGrilling : 覆して戻す [前提待ちの裁定の前が needs-grilling のとき: 人]
+NeedsTriage --> NeedsInfo : 覆して戻す [前提待ちの裁定の前が needs-info のとき: 人]
+NeedsTriage --> ReadyForHuman : 覆して戻す [前提待ちの裁定の前が ready-for-human のとき: 人]
+NeedsTriage --> Closed : 人が閉じる [人]
+ReadyForAgent --> Closed : 人が閉じる [人]
+InReview --> Closed : 人が閉じる [人]
+NeedsGrilling --> Closed : 人が閉じる [人]
+NeedsInfo --> Closed : 人が閉じる [人]
+ReadyForHuman --> Closed : 人が閉じる [人]
+Closed --> [*]
+
+' uncovered: NeedsTriage x CLを仕上げる — issue を閉じる open CL が無い状態では起きない
+' uncovered: NeedsTriage x merge — issue を閉じる open CL が無い状態では起きない
+' uncovered: NeedsTriage x CLがmergeされずに閉じる — issue を閉じる open CL が無い状態では起きない
+' uncovered: NeedsTriage x triageへ戻す — 既に needs-triage にある
+' uncovered: NeedsTriage x 着手可にする — 人が自分で着手可にするのは、人の判断を待っている ready-for-human からだけ。ほかの状態は triage が裁く
+' uncovered: ReadyForAgent x CLを仕上げる — ready-for-agent の issue に open CL が出たら、label が残っていても (open CL) の状態に数えるので、ここでは起きない
+' uncovered: ReadyForAgent x merge — ready-for-agent の issue に open CL が出たら、label が残っていても (open CL) の状態に数えるので、ここでは起きない
+' uncovered: ReadyForAgent x CLがmergeされずに閉じる — ready-for-agent の issue に open CL が出たら、label が残っていても (open CL) の状態に数えるので、ここでは起きない
+' uncovered: ReadyForAgent x 着手可にする — 人が自分で着手可にするのは、人の判断を待っている ready-for-human からだけ。ほかの状態は triage が裁く
+' uncovered: InReview x 着手可と裁く — open CL がある issue は triage にかけない (本文を書き換えない)
+' uncovered: InReview x 閉じると裁く — open CL がある issue は triage にかけない (本文を書き換えない)
+' uncovered: InReview x 深掘りへ回す — open CL がある issue は triage にかけない (本文を書き換えない)
+' uncovered: InReview x 報告者へ問う — open CL がある issue は triage にかけない (本文を書き換えない)
+' uncovered: InReview x 人へ返す — CL の上の判断は CL のコメントで人へ返し、issue の label は変えない
+' uncovered: InReview x triageへ戻す — 人が triage へ戻すのは、人の手番の状態 (needs-grilling・needs-info・ready-for-human) と、本文を書き換えた ready-for-agent からだけ
+' uncovered: InReview x 着手可にする — 人が自分で着手可にするのは、人の判断を待っている ready-for-human からだけ。ほかの状態は triage が裁く
+' uncovered: NeedsGrilling x CLを仕上げる — issue を閉じる open CL が無い状態では起きない
+' uncovered: NeedsGrilling x merge — issue を閉じる open CL が無い状態では起きない
+' uncovered: NeedsGrilling x CLがmergeされずに閉じる — issue を閉じる open CL が無い状態では起きない
+' uncovered: NeedsGrilling x 着手可にする — 人が自分で着手可にするのは、人の判断を待っている ready-for-human からだけ。ほかの状態は triage が裁く
+' uncovered: NeedsInfo x CLを仕上げる — issue を閉じる open CL が無い状態では起きない
+' uncovered: NeedsInfo x merge — issue を閉じる open CL が無い状態では起きない
+' uncovered: NeedsInfo x CLがmergeされずに閉じる — issue を閉じる open CL が無い状態では起きない
+' uncovered: NeedsInfo x 着手可にする — 人が自分で着手可にするのは、人の判断を待っている ready-for-human からだけ。ほかの状態は triage が裁く
+' uncovered: ReadyForHuman x CLを仕上げる — issue を閉じる open CL が無い状態では起きない
+' uncovered: ReadyForHuman x merge — issue を閉じる open CL が無い状態では起きない
+' uncovered: ReadyForHuman x CLがmergeされずに閉じる — issue を閉じる open CL が無い状態では起きない
+' uncovered: Closed x 着手可と裁く — closed の issue は、システムも呼び出し元も扱わない
+' uncovered: Closed x 閉じると裁く — closed の issue は、システムも呼び出し元も扱わない
+' uncovered: Closed x 深掘りへ回す — closed の issue は、システムも呼び出し元も扱わない
+' uncovered: Closed x 報告者へ問う — closed の issue は、システムも呼び出し元も扱わない
+' uncovered: Closed x 人へ返す — closed の issue は、システムも呼び出し元も扱わない
+' uncovered: Closed x CLをreadyにする — closed の issue は、システムも呼び出し元も扱わない
+' uncovered: Closed x CLを仕上げる — closed の issue は、システムも呼び出し元も扱わない
+' uncovered: Closed x merge — closed の issue は、システムも呼び出し元も扱わない
+' uncovered: Closed x CLがmergeされずに閉じる — closed の issue は、システムも呼び出し元も扱わない
+' uncovered: Closed x triageへ戻す — closed の issue は、システムも呼び出し元も扱わない
+' uncovered: Closed x 着手可にする — closed の issue は、システムも呼び出し元も扱わない
+' uncovered: Closed x 人が閉じる — closed の issue は、システムも呼び出し元も扱わない
+' uncovered: InReview x 前提待ちと裁く — open CL がある issue は triage にかけない (本文を書き換えない)
+' uncovered: Closed x 前提待ちと裁く — closed の issue は、システムも呼び出し元も扱わない
+' uncovered: NeedsGrilling x 覆して戻す — システムの反映が着く状態ではない (反映の行き先は ready-for-agent・needs-triage・closed)
+' uncovered: NeedsInfo x 覆して戻す — システムの反映が着く状態ではない (反映の行き先は ready-for-agent・needs-triage・closed)
+' uncovered: ReadyForHuman x 覆して戻す — システムの反映が着く状態ではない (反映の行き先は ready-for-agent・needs-triage・closed)
+' uncovered: InReview x 覆して戻す — CL が出た後の判断は、CL のコメントで人へ返す
+' uncovered: Closed x 覆して戻す — closed は final。覆した close は、人が開き直してから再開する (冒頭コメント)
+@enduml

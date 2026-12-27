@@ -1,6 +1,10 @@
 # Presets カタログ
 
-Prep phase の default (SKILL.md の「Default 選定」表が正本) から外れる preset を選ぶときに Read するカタログ。default のままなら本書は不要。すべて MIT/ISC/Apache 2.0 で商用利用可。
+対象のテーマと人が選んだ値を先に使う。残りは下の組み合わせを出発点に、画面の要求に沿って次を提案する。
+
+- 配色は対象 stack の候補から選ぶ。Radix Colors では落ち着きに Blue、温かさに Amber、爽やかさに Green、強さに Red を使う。迷うときは Blue を提案する。配色や icon を自作する案は既製品と比べる。
+- 本文は 16px 以上の system font を使う。見出しの比率は 1.25、4 階層以上なら 1.20、hero を強く見せるなら 1.333 を提案する。余白は [8pt grid](scale-templates/spacing-8pt.css) から始める。
+- palette、文字、余白、角丸は値と用途を決め、選んだ理由を添える。shadcn では下の 8 種の semantic token をそろえる。Tailwind CSS v4 では `@theme`、ほかは CSS custom properties を使う。
 
 ## Color palette
 

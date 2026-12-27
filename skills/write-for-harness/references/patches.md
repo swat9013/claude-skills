@@ -18,6 +18,8 @@
 
 新しく file を作るときは、診断する既存の行が無いので、追加と外出しの判断だけを当てる。
 
+削除もほかのパッチと同じ承認の範囲で扱う。消した行に起因する逸脱を投稿・merge 前の検査が拾わなかったら、追加の条件に従って戻す。
+
 ## 書き換えの粒度
 
 書き換えは、項目単位の差分 (削除・統合・1 文への言い換え) を既定にする。
@@ -39,6 +41,7 @@ skill の本文の行は、診断表より先に [components/skill.md](component
 | <a id="diag-weak-wording"></a>振る舞いの規範。既知の語彙だが、表記が弱い (定着していない音訳など) か、語そのものが弱い (thorough など) | 書き換え。原語、または強い語にする |
 | <a id="diag-repo-vocabulary"></a>振る舞いの規範。repo で作った語彙を使っている | 残す。<a id="diag-scattered-definition"></a>定義が散らばっていれば 1 箇所にまとめる (統合) |
 | <a id="diag-prohibition"></a>禁止の形で書かれた規範 | 書き換え。肯定の形にする。肯定の形で書けない hard guardrail は、目標の行動と対にして残す |
+| <a id="diag-unconditional-confirmation"></a>条件の無い人への確認 | 書き換え。原則 leaf `principle-ai-delegation-boundary` が人に返すとするものに当たるときだけ人に聞く、条件の形にする。条件の立て方と残す確認は [joint-cognitive-system](../../joint-cognitive-system/SKILL.md) の「人に返す判断と作業を絞る」に従う |
 | <a id="diag-procedure-list"></a>手順を並べることで作業量を決めている | 書き換え。完了条件にする |
 | <a id="diag-fact-every-branch"></a>事実で、どの分岐でも要る | 残す |
 | <a id="diag-fact-some-branches"></a>事実で、一部の分岐でしか要らない | 外出し (`references/` へ) |

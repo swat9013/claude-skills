@@ -1,22 +1,24 @@
 ---
 name: design-doc-conventions
 user-invocable: false
-description: 設計ドキュメント (設計 doc) の種類によらない様式 (判断基準・設計規則の表・番号・見直し条件・用語集・根拠と記録の置き場)、書いた経緯を知らない読み手に読ませる検証の手順、図の描画と検査の script を持つ。Use when「設計 doc の決定・規則・番号・見直し条件・根拠の書き方を引く」「設計 doc の `.puml` を描画する」「状態遷移図の網羅を検査する」「設計 doc の番号と見直し条件の有無を検査する」「設計 doc の変えた行の範囲を求める」.
+description: 設計意図を 1 枚で書く様式と予測の手順、設計を検査する script を持つ。Use when「設計 doc の雛形や字数の上限を引く」「予測の手順を引く」「決定記録を書く」「この plugin の状態遷移を引く」「状態遷移図を検査する」「PlantUML を描画する」.
 ---
 
 # design-doc-conventions
 
-設計 doc の種類によらず使う様式・検証の手順・script を持つ。設計 doc の種類別の様式・設計の手順・図の検査の違反の直し方は持たず、呼び出し元のフローに委ねる。
+設計の問いと細部の仕様を渡す先は、呼び出し元の設計手順で決める。
 
 | 文書 | いつ Read するか |
 |---|---|
-| [common-form.md](references/common-form.md) | 設計 doc に決定・規則・番号・見直し条件・根拠・用語・記録を書くか直すとき |
-| [reader-check.md](references/reader-check.md) | 設計 doc を書き始める前 (手順 1 の版の控え) と、書き終えたか直し終えたとき |
+| [common-form.md](references/common-form.md) | 新規・更新の前に様式、直す先、決定の残し方を引くとき |
+| [状態の定義](references/statecharts/) | この plugin の状態遷移を調べるとき。`swat-skills.puml` は issue、`goal.puml` は goal を扱う。`review.puml` はレビューの巡と指摘、`steering.puml` は改善候補、`supply-chain.puml` は skill の役割を扱う。各図に遷移と未定義の理由がある |
+| [reader-check.md](references/reader-check.md) | 1 枚を書いた後、直した後、検証だけのとき |
+
+`check-form.py` は初回に `uv` が network 経由で `markdown-it-py` と `mdurl`（計約 100 KB）を取得する。`uv` が無いか取得に失敗したら理由を返して止まる。
 
 | script | 何をするか | 起動 |
 |---|---|---|
-| [check-form.py](scripts/check-form.py) | 設計 doc の決まった位置に、規則の番号と見直し条件があるかを判定する | `uv run ${CLAUDE_SKILL_DIR}/scripts/check-form.py <設計 doc の置き場>` |
-| [changed-lines.py](scripts/changed-lines.py) | 書き始める前の版を控え、今の版と比べて変えた行の範囲を出す | 書き始める前に `uv run ${CLAUDE_SKILL_DIR}/scripts/changed-lines.py base`、書き終えた後に `uv run ${CLAUDE_SKILL_DIR}/scripts/changed-lines.py ranges --base <base の出力> <file>...` |
+| [check-form.py](scripts/check-form.py) | 必須の節と本文、文字の図、字数を検査する | `uv run ${CLAUDE_SKILL_DIR}/scripts/check-form.py <1 枚の path>` |
 | [check-statechart.py](scripts/check-statechart.py) | 状態遷移図の状態×イベントの組合せを網羅検査する | `uv run ${CLAUDE_SKILL_DIR}/scripts/check-statechart.py <図の .puml>` |
 | [render-puml.py](scripts/render-puml.py) | `.puml` を検査し、同じ名前の `.svg` へ描画する (`plantuml` が PATH に要る) | `uv run ${CLAUDE_SKILL_DIR}/scripts/render-puml.py <file.puml か dir>` |
 

@@ -1,0 +1,186 @@
+@startuml steering-candidate-statechart
+' candidate 1 件が 1 回の実行の中でたどる状態。実行をまたいで candidate の状態を持たない。
+' 実行をまたいで持つ改善方針・観測集計・採用した改善は entity で、状態にしない。
+' 遷移ラベルは <イベント> [<guard>]。
+' observation-driven の candidate は observed から入る。
+' request-driven は依頼そのものが approval なので approved から入る。方針の登録や file の所属 repo を問わず、ホーム配下でも同じ。
+' observation-driven の candidate が人の承認した改善方針の範囲に入るときは、人に問わず classified から approved に入る。承認は改善方針の承認である。
+' 範囲の外の candidate は presented に入り、人が採れば approved に入る。日次の起動は人に問わないので、範囲の外の candidate は undecided で終える。
+' patch の種別・near_misses・採用した改善の判定は candidate の属性や別の記録として扱う。
+' 組合せの網羅は design-doc-conventions の check-statechart.py が検査する。未定義の組合せは下の uncovered 宣言に理由を書く。
+
+state "observed" as Observed
+state "classified" as Classified
+state "presented" as Presented
+state "approved" as Approved
+state "applied" as Applied
+state "filed" as Filed
+state "proposed" as Proposed
+state "approved-not-applied" as ApprovedNotApplied
+state "no-placement" as NoPlacement
+state "rejected" as Rejected
+state "report-only" as ReportOnly
+state "not-editable" as NotEditable
+state "undecided" as Undecided
+
+[*] --> Observed : 挙がる [observation-driven]
+[*] --> Approved : 依頼を受ける [request-driven で名指しした file の見直しを頼むか、変更を指定する。変更を指定したらその変更に限る]
+Observed --> Classified : 分類する
+Classified --> ReportOnly : 報告に回す [報告だけの patch・規範があるのに繰り返す structures 層]
+Classified --> NotEditable : 編集可否を判定する [target が編集できない]
+Classified --> Approved : 方針で承認する [candidate が人の承認した改善方針の範囲に入る]
+Classified --> Presented : 人に示す [candidate が改善方針の範囲の外か、設計 doc の決定を足すか変える]
+Presented --> Approved : 承認する
+Presented --> Rejected : 却下する
+Classified --> Undecided : 打ち切る [人が提示を打ち切るか、日次の起動で範囲の外の candidate を人に問わずに終える]
+Presented --> Presented : 人に示す [答えから candidate ごとの採否を 1 つに決められず、問い直す]
+Presented --> Undecided : 打ち切る [人が提示を打ち切るか、候補に「保留」と答えるか、問い直しでも答えが出ないか、週次の起動が答えを待たずに終える]
+Approved --> Applied : 反映する [request-driven または実行中の repo 内の observation-driven で、反映先 file のすべてに書かれ、反映の操作がすべて終わり、変更された path が照合で合う]
+Approved --> ApprovedNotApplied : 反映する [書き手か書き手以外の操作が止まるか、承認された変更が書かれないか一部の file だけに書かれるか、変更された path が照合で合わない]
+Approved --> ApprovedNotApplied : 反映を止める [先の候補の照合で止まり、書き手に渡されなかった]
+Approved --> Filed : 起票する [反映せず起票で止まる種類で、tracker が起票を受ける]
+Approved --> ApprovedNotApplied : 起票する [反映せず起票で止まる種類で、起票が終わらない]
+Approved --> NoPlacement : 反映する [反映に要る材料が決まらない]
+Approved --> Proposed : 反映する [観測から挙げた repo 外への変更か、分割の candidate で、反映も起票もせずに具体案と検証方法か依頼文を人に示す]
+Applied --> [*]
+Filed --> [*]
+Proposed --> [*]
+ApprovedNotApplied --> [*]
+NoPlacement --> [*]
+Rejected --> [*]
+ReportOnly --> [*]
+NotEditable --> [*]
+Undecided --> [*]
+
+' uncovered: Observed x 報告に回す — 改善の種類と方針の範囲が決まる前は判定できない (先に分類する)
+' uncovered: Observed x 編集可否を判定する — 改善の種類と方針の範囲が決まる前は判定できない (先に分類する)
+' uncovered: Observed x 方針で承認する — 改善の種類と方針の範囲が決まる前は判定できない (先に分類する)
+' uncovered: Observed x 人に示す — 改善の種類と方針の範囲が決まる前は判定できない (先に分類する)
+' uncovered: Observed x 承認する — 人に示す前の candidate を、人は承認も却下もしない
+' uncovered: Observed x 却下する — 人に示す前の candidate を、人は承認も却下もしない
+' uncovered: Observed x 打ち切る — 打ち切りは、分類を終えた candidate を人に示す段でだけ起きる
+' uncovered: Observed x 反映する — approved を経ずに反映しない
+' uncovered: Observed x 反映を止める — approved を経ずに反映へ進まないので、止める反映が無い
+' uncovered: Observed x 起票する — approved を経ずに起票しない
+' uncovered: Classified x 分類する — 分類は 1 度だけ行い、分類し直さない
+' uncovered: Classified x 承認する — 人に示す前の candidate を、人は承認も却下もしない (方針の範囲に入る candidate は方針で承認する)
+' uncovered: Classified x 却下する — 人に示す前の candidate を、人は承認も却下もしない (方針の範囲に入る candidate は方針で承認する)
+' uncovered: Classified x 反映する — approved を経ずに反映しない
+' uncovered: Classified x 反映を止める — approved を経ずに反映へ進まないので、止める反映が無い
+' uncovered: Classified x 起票する — approved を経ずに起票しない
+' uncovered: Presented x 分類する — 分類は 1 度だけ行い、分類し直さない
+' uncovered: Presented x 報告に回す — 人に示した後の行き先は、人の承認・却下・「保留」の答え・問い直しか提示の打ち切りで決まる
+' uncovered: Presented x 編集可否を判定する — 人に示した後の行き先は、人の承認・却下・「保留」の答え・問い直しか提示の打ち切りで決まる
+' uncovered: Presented x 方針で承認する — 人に示した candidate は方針の範囲の外か設計 doc の決定になるので、方針では承認されず、人の答えで決まる
+' uncovered: Presented x 反映する — approved を経ずに反映しない
+' uncovered: Presented x 反映を止める — approved を経ずに反映へ進まないので、止める反映が無い
+' uncovered: Presented x 起票する — approved を経ずに起票しない
+' uncovered: Approved x 分類する — request-driven は依頼で承認の範囲が決まるので分類しない。承認後に分類し直すこともしない
+' uncovered: Approved x 報告に回す — 承認された candidate は、反映か起票へ進み、applied・filed・proposed か、そこへ届かなかった終端で終わる
+' uncovered: Approved x 編集可否を判定する — 編集できるかは書く前に判定する。承認を得てから適用できないと分かる順にしない
+' uncovered: Approved x 方針で承認する — 承認は candidate 1 件に 1 度だけ (approval は 0..1)
+' uncovered: Approved x 人に示す — 承認された candidate は、反映か起票へ進み、applied・filed・proposed か、そこへ届かなかった終端で終わる
+' uncovered: Approved x 承認する — 承認は candidate 1 件に 1 度だけ (approval は 0..1)
+' uncovered: Approved x 却下する — 承認した後に却下へ戻す遷移は持たない。反映しない理由は approved から出る終端で返す
+' uncovered: Approved x 打ち切る — 承認された candidate は、反映か起票へ進み、applied・filed・proposed か、そこへ届かなかった終端で終わる
+' uncovered: Applied x 分類する — applied は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Applied x 報告に回す — applied は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Applied x 編集可否を判定する — applied は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Applied x 方針で承認する — applied は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Applied x 人に示す — applied は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Applied x 承認する — applied は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Applied x 却下する — applied は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Applied x 打ち切る — applied は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Applied x 反映する — applied は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Applied x 反映を止める — applied は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Applied x 起票する — applied は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Filed x 分類する — filed は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Filed x 報告に回す — filed は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Filed x 編集可否を判定する — filed は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Filed x 方針で承認する — filed は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Filed x 人に示す — filed は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Filed x 承認する — filed は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Filed x 却下する — filed は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Filed x 打ち切る — filed は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Filed x 反映する — filed は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Filed x 反映を止める — filed は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Filed x 起票する — filed は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Proposed x 分類する — proposed は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Proposed x 報告に回す — proposed は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Proposed x 編集可否を判定する — proposed は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Proposed x 方針で承認する — proposed は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Proposed x 人に示す — proposed は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Proposed x 承認する — proposed は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Proposed x 却下する — proposed は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Proposed x 打ち切る — proposed は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Proposed x 反映する — proposed は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Proposed x 反映を止める — proposed は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Proposed x 起票する — proposed は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: ApprovedNotApplied x 分類する — approved-not-applied は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: ApprovedNotApplied x 報告に回す — approved-not-applied は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: ApprovedNotApplied x 編集可否を判定する — approved-not-applied は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: ApprovedNotApplied x 方針で承認する — approved-not-applied は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: ApprovedNotApplied x 人に示す — approved-not-applied は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: ApprovedNotApplied x 承認する — approved-not-applied は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: ApprovedNotApplied x 却下する — approved-not-applied は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: ApprovedNotApplied x 打ち切る — approved-not-applied は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: ApprovedNotApplied x 反映する — approved-not-applied は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: ApprovedNotApplied x 反映を止める — approved-not-applied は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: ApprovedNotApplied x 起票する — approved-not-applied は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: NoPlacement x 分類する — no-placement は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: NoPlacement x 報告に回す — no-placement は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: NoPlacement x 編集可否を判定する — no-placement は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: NoPlacement x 方針で承認する — no-placement は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: NoPlacement x 人に示す — no-placement は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: NoPlacement x 承認する — no-placement は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: NoPlacement x 却下する — no-placement は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: NoPlacement x 打ち切る — no-placement は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: NoPlacement x 反映する — no-placement は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: NoPlacement x 反映を止める — no-placement は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: NoPlacement x 起票する — no-placement は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Rejected x 分類する — rejected は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Rejected x 報告に回す — rejected は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Rejected x 編集可否を判定する — rejected は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Rejected x 方針で承認する — rejected は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Rejected x 人に示す — rejected は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Rejected x 承認する — rejected は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Rejected x 却下する — rejected は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Rejected x 打ち切る — rejected は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Rejected x 反映する — rejected は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Rejected x 反映を止める — rejected は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Rejected x 起票する — rejected は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: ReportOnly x 分類する — report-only は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: ReportOnly x 報告に回す — report-only は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: ReportOnly x 編集可否を判定する — report-only は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: ReportOnly x 方針で承認する — report-only は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: ReportOnly x 人に示す — report-only は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: ReportOnly x 承認する — report-only は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: ReportOnly x 却下する — report-only は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: ReportOnly x 打ち切る — report-only は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: ReportOnly x 反映する — report-only は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: ReportOnly x 反映を止める — report-only は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: ReportOnly x 起票する — report-only は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: NotEditable x 分類する — not-editable は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: NotEditable x 報告に回す — not-editable は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: NotEditable x 編集可否を判定する — not-editable は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: NotEditable x 方針で承認する — not-editable は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: NotEditable x 人に示す — not-editable は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: NotEditable x 承認する — not-editable は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: NotEditable x 却下する — not-editable は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: NotEditable x 打ち切る — not-editable は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: NotEditable x 反映する — not-editable は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: NotEditable x 反映を止める — not-editable は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: NotEditable x 起票する — not-editable は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Undecided x 分類する — undecided は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Undecided x 報告に回す — undecided は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Undecided x 編集可否を判定する — undecided は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Undecided x 方針で承認する — undecided は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Undecided x 人に示す — undecided は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Undecided x 承認する — undecided は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Undecided x 却下する — undecided は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Undecided x 打ち切る — undecided は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Undecided x 反映する — undecided は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Undecided x 反映を止める — undecided は終端で、candidate はその実行の中でそれ以上動かない
+' uncovered: Undecided x 起票する — undecided は終端で、candidate はその実行の中でそれ以上動かない
+
+@enduml

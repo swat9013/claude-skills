@@ -12,7 +12,7 @@ CREATE MACRO lake_line_session(line) AS
 CREATE MACRO lake_line_epoch(line) AS
     CASE WHEN json_valid(line) THEN lake_ts_epoch(json_extract_string(line, '$.timestamp')) END;
 
--- 置き場の判定 (設計規則 (8)): 何が subagent の transcript かはここの 1 本だけが決める。
+-- 置き場の判定: 何が subagent の transcript かはここの 1 本だけが決める。
 -- <project>/<session>/ の下は subagents/ の直下と subagents/workflows/<run>/ の直下の agent-<id>.jsonl だけが
 -- subagent の transcript で、workflow の進行ログは transcript でない。それ以外は読まずに件数に出す。
 CREATE MACRO lake_file_kind_of(rel) AS

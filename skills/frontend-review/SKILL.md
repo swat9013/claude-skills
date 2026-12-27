@@ -15,9 +15,9 @@ description: >-
 
 ## 実装中に使う (レビュー前)
 
-実装役が能動的に self-check するのは [references/tactics.md](references/tactics.md) の **[S] tactic のみ** (36 tactics 中 25 個)。実装が終わってから本 skill の「レビューする」へ進む。
+実装役は [references/tactics.md](references/tactics.md) の各 tactic を self-check する。実装のテーマで満たしていると確かめた `[T]` だけは省く。実装が終わってから本 skill の「レビューする」へ進む。
 
-原則 leaf `${CLAUDE_SKILL_DIR}/../principle-index/references/leaves/principle-design-conformance.md` の「設計 doc の置き場の引き方」を Read し、同節の引き方で実装する画面に適用される `ui-design` の成果物が引けるなら、実装前に `tokens.md` の semantic token を実装ファイルへ落とし、`components.md` の state 一覧を満たす。
+[設計への適合](../principle-index/references/leaves/principle-design-conformance.md) の「設計 doc の置き場の引き方」を Read し、同節の引き方で実装する画面に適用される設計 doc を読む。呼び出し元から UI の仕様の一覧を受け取ったら、その path を引き、実装前に semantic token をテーマに反映し、各 state を満たす。一覧がなければ、実装のテーマと component の型・テストから semantic token と各 state を確認し、不足分を未確認と明記する。
 
 ## レビューする
 

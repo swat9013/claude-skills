@@ -38,7 +38,8 @@ invariant (破ると巡を止める・exit 非 0 にする条件):
     前巡の head からその merge までが conflict の解消も手の変更も無い取り込みだけでなければ (CL の commit か
     conflict の解消を含めば)、増分に絞れなかった巡として起点 branch からの全差分へ広げる。`git merge-tree --write-tree`
     が使えず (exit 0・1 以外) 手の変更が無いかを確かめられないときも広げ、その理由を注記に残す。
-    first parent 以外の親が起点 branch の祖先でない merge は CL の変更として増分に残す
+    first parent 以外の親が起点 branch の祖先でない merge は CL の変更として増分に残す。
+    実在する commit の組で conflict の解消も含めるために範囲を広げる。初回に戻すと前巡の Act on の解消を判定できない
 """
 
 from __future__ import annotations

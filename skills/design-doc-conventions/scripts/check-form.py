@@ -1,45 +1,19 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.11"
-# dependencies = []
+# dependencies = ["markdown-it-py>=4,<5"]
 # ///
-"""設計 doc の読みやすさの基準のうち、形で決まるもの (番号の有無・見直し条件の有無) を判定する。
+"""check-form.py [--root REPO] FILE — 設計意図の 1 枚を検査する。
 
-基準の正本は同じ skill の references/common-form.md「読みやすさの基準」の基準 3・基準 5。本 script は、
-様式 (同 file) が位置と欄の名前を決めた箇所だけを見る。どの行が規則かを読んで決める箇所
-(system.md の規則・目的の優先順位と保証・記述規約が宣言した形) は見ない。
+1. UTF-8 で復号した全文を Unicode code point で数える。見出し・空白・図・末尾の改行も
+   含め、正規化しない (CRLF は 2 字)。上限ちょうどまで通す。既定は 2,000 字。
+2. 本文直下の H2 は雛形の 5 節を順に 1 回ずつ置く。図の中の文字列は見出しに数えない。
+   各節には見出し以外の本文を置き、メンタルモデルには空でない文字の図 (言語なし、または text の code fence) を置く。
+3. REPO (既定 cwd) の docs/agents/domain.md に H2「設計 doc の字数上限」があれば
+   次の本文直下の H1 または H2 までの本文を上限とする。重複と、正の十進整数だけの本文になっていない宣言は検査不能。
+4. 入力を読めなければ検査不能。宣言の file が無いときは既定の上限を使う。
 
-置き場の直下の .md をすべて読む (decision/・observations/ などの下の dir は読まない)。主題は、見出しの本文
-(次の見出しまで) に `- 目的:`・`- 完了条件:`・`- 制約:` の欄のどれかを持つ見出しで、file を問わない。
-
-UI の設計 doc の節と箇条の名前は、`ui-design` の references/artifacts.md が決めたもの。UI の file 名と節の名前の両方が一致した箇所だけを見るので、
-ほかの種類の設計 doc には当たらない。
-
-検査する invariant (1・2 の違反は exit 1、3 を欠けば exit 2):
-
-1. **基準 3: 位置で決まる規則に番号がある** — 次の欄の直下の子の箇条は、行頭にその番号を振る:
-   主題の `- 完了条件:` は `(K<n>)`、`- 制約:` は `(C<n>)`、usecases.md のユースケースの `- 成功保証:`
-   (`**成功保証**` も同じ) は `(UC<n>-<m>)`。番号の後ろの英小文字 1 字 (枝番) は許す。子の箇条の記号は
-   `-`・`*`・`+`・`1.`・`1)` のどれでもよい。行頭の欄の番号の後ろに番号の参照 (`(K1)`・`(UC1-M2)`・
-   `(3)`・`G1` など。語の順は問わない) と「を引く」を両方含む箇条 (ほかの規則の番号を引く行) は数えない。
-   README.md の `## 設計規則と検査` の節の表は、見出しの行と区切りの行を除くどの行も、1 列目を `(<n>)` にする。
-   screens.md の `## 情報の構造` の節の、名前が `括り方`・`label の語彙`・`折りたたみ` (`折りたたみの深さ` も同じ) の
-   箇条は、行頭に `(S<n>)` を振る (枝番も許す)
-2. **基準 5: 主題と節が見直し条件を持つ** — 主題、README.md の `## 目的` と `## 設計規則と検査`、system.md のすべての `## ` の節、
-   usecases.md の `## UC<n>` で始まる節と `## 共通の保証`・`## 共通の Extension` (`Extensions` も同じ) の節、
-   README.md の `## 画面遷移`、screens.md の `## 情報の構造` と `## 画面一覧`、components.md の `## component 一覧`、
-   tokens.md の `## 選定と理由` は、
-   `見直し条件` の欄か見出しの行 (`見直し条件:`・`- 見直し条件:`・`### 見直し条件 (…)` など、語の直後がコロンか括弧か行末) を
-   本文に持つ (主題は、下位の見出しの下も本文に数える。ただし主題の欄を持つ下位の見出しとその下位の見出しは、
-   その下位の主題の本文なので数えない)。置かない理由を書いた行もこれに当たる
-3. **前提が在る** — 置き場が dir で、直下に .md を 1 つ以上持ち、どれも UTF-8 で読める (でなければ判定せずに exit 2)
-
-fenced code block (``` で囲んだ行) の中は数えない。
-
-用法:
-    check-form.py <設計 doc の置き場>
-
-Exit 0 = 違反なし / 1 = 違反あり / 2 = 判定できない (置き場が dir でない・直下に .md が無い・読めない file がある)。
+正常は exit 0、違反は exit 1、検査不能は exit 2。エラーは stderr に出す。
 """
 
 from __future__ import annotations
@@ -49,217 +23,82 @@ import re
 import sys
 from pathlib import Path
 
-HEADING = re.compile(r"^(#+)\s+(.*?)\s*$")
-FIELD = re.compile(r"^- (?:\*\*)?(目的|完了条件|制約|見直し条件|成功保証)(?:\*\*)?\s*(?:[:：]|$)")
-SUBJECT_FIELDS = ("目的", "完了条件", "制約")
-CHILD_MARK = r"(?:[-*+]|\d+[.)])\s+"
-TOP_BULLET = re.compile(rf"^{CHILD_MARK}")
-CHILD_BULLET = re.compile(rf"^(\s+){CHILD_MARK}")
-REVIEW_LINE = re.compile(r"^\s*(?:#+\s+|[-*]\s+)?(?:\*\*)?見直し条件(?:\*\*)?\s*(?:[:：(（]|$)")
-FENCE = "```"
-NUMBER_OF_FIELD = {
-    "完了条件": re.compile(rf"^\s+{CHILD_MARK}\(K\d+[a-z]?\)"),
-    "制約": re.compile(rf"^\s+{CHILD_MARK}\(C\d+[a-z]?\)"),
-    "成功保証": re.compile(rf"^\s+{CHILD_MARK}\(UC\d+-\d+[a-z]?\)"),
-}
-LABEL_OF_FIELD = {"完了条件": "(K<n>)", "制約": "(C<n>)", "成功保証": "(UC<n>-<m>)"}
-REFERENCE = re.compile(r"[(（](?:[A-Z]+\d+(?:-[A-Z]*\d+)?[a-z]?|\d+)[)）]|\b[A-Z]+\d+(?:-[A-Z]*\d+)?[a-z]?\b")
-CITES = "を引く"
-COMMON_SECTION = re.compile(r"^共通の\s*(?:保証|Extensions?)$")
-RULE_TABLE_SECTION = "設計規則と検査"
-STRUCTURE_SECTION = "情報の構造"
-# 様式が見直し条件を置くと決めた、見出しの文が固定の節
-REVIEWED_SECTIONS = {
-    "README.md": ("目的", RULE_TABLE_SECTION, "画面遷移"),
-    "screens.md": (STRUCTURE_SECTION, "画面一覧"),
-    "components.md": ("component 一覧",),
-    "tokens.md": ("選定と理由",),
-}
-STRUCTURE_RULE = re.compile(
-    rf"^{CHILD_MARK}(?P<number>\(S\d+[a-z]?\)\s*)?(?:\*\*)?(?:括り方|label の語彙|折りたたみ(?:の深さ)?)(?:\*\*)?\s*[:：]"
-)
-TABLE_ROW = re.compile(r"^\s*\|")
-TABLE_SEPARATOR = re.compile(r"^\s*\|(?:\s*:?-+:?\s*\|)+\s*$")
-RULE_NUMBER_CELL = re.compile(r"^\s*\|\s*\(\d+\)\s*\|")
+from markdown_it import MarkdownIt
+from markdown_it.token import Token
 
-Lines = list[tuple[int, str]]
+DEFAULT_LIMIT = 2000
+
+SECTIONS = ["目的", "大事にすること", "メンタルモデル", "構造", "選んだやり方"]
+LIMIT_HEADING = "設計 doc の字数上限"
 
 
-def visible_lines(path: Path) -> Lines:
-    """fenced code block の外の行を (行番号, 行) で返す。"""
-    lines: Lines = []
-    fenced = False
-    for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-        if line.lstrip().startswith(FENCE):
-            fenced = not fenced
-            continue
-        if not fenced:
-            lines.append((lineno, line))
-    return lines
-
-
-Heading = tuple[int, int, str, int]  # (lines の中の位置, 深さ, 見出しの文, 行番号)
-
-
-def headings(lines: Lines) -> list[Heading]:
-    found: list[Heading] = []
-    for index, (lineno, line) in enumerate(lines):
-        if match := HEADING.match(line):
-            found.append((index, len(match.group(1)), match.group(2), lineno))
-    return found
-
-
-def body_until(lines: Lines, heads: list[Heading], k: int, stops) -> Lines:
-    """heads[k] の見出しの次の行から、stops(j) が真になる後の見出し heads[j] の手前までの行を返す。"""
-    end = next((heads[j][0] for j in range(k + 1, len(heads)) if stops(j)), len(lines))
-    return lines[heads[k][0] + 1 : end]
-
-
-def sections(lines: Lines) -> list[tuple[str, int, Lines]]:
-    """`## ` の節ごとに (見出しの文, 見出しの行番号, 本文の行) を返す。本文は次の `# ` か `## ` の見出しまで。"""
-    heads = headings(lines)
-    return [
-        (title, lineno, body_until(lines, heads, k, lambda j: heads[j][1] <= 2))
-        for k, (_, depth, title, lineno) in enumerate(heads)
-        if depth == 2
+def sections(text: str) -> list[tuple[str, str, list[Token]]]:
+    """本文直下の H2 ごとに節名、元の本文、本文のトークンを返す。"""
+    tokens = MarkdownIt().parse(text)
+    lines = text.split("\n")
+    headings = [
+        i for i, t in enumerate(tokens)
+        if t.type == "heading_open" and t.tag in {"h1", "h2"} and t.level == 0
     ]
+    result = []
+    for i, end in zip(headings, headings[1:] + [len(tokens)]):
+        if tokens[i].tag == "h2":
+            stop = tokens[end].map[0] if end < len(tokens) else len(lines)
+            body = "\n".join(lines[tokens[i].map[1]:stop]).strip()
+            # heading_open, inline, heading_close の次からが本文
+            result.append((tokens[i + 1].content, body, tokens[i + 3:end]))
+    return result
 
 
-def subject_fields(body: Lines) -> set[str]:
-    return {match.group(1) for _, line in body if (match := FIELD.match(line))} & set(SUBJECT_FIELDS)
-
-
-def subjects(lines: Lines) -> list[tuple[str, int, Lines, Lines]]:
-    """主題ごとに (見出しの文, 行番号, 直下の本文, 見直し条件を探す本文) を返す。
-
-    主題は直下の本文 (次の見出しまで) の欄で見分ける。見直し条件は下位の見出し (`#### 見直し条件` など) の下に
-    あってもよいが、主題の欄を持つ下位の見出しから先はその下位の主題の本文なので含めない。
-    """
-    heads = headings(lines)
-    direct = [body_until(lines, heads, k, lambda j: True) for k in range(len(heads))]
-    subtree = [body_until(lines, heads, k, lambda j, d=heads[k][1]: heads[j][1] <= d) for k in range(len(heads))]
-    is_subject = [bool(subject_fields(body)) for body in direct]
-    found = []
-    for k, (index, _, title, lineno) in enumerate(heads):
-        if not is_subject[k]:
-            continue
-        end = index + 1 + len(subtree[k])
-        # 下位の主題の見出しとその部分木 (lines の中の位置の範囲) を除く
-        lower = [range(heads[j][0], heads[j][0] + 1 + len(subtree[j]))
-                 for j in range(k + 1, len(heads)) if heads[j][0] < end and is_subject[j]]
-        own = [lines[i] for i in range(index + 1, end) if not any(i in span for span in lower)]
-        found.append((title, lineno, direct[k], own))
-    return found
-
-
-def unnumbered_children(path: Path, body: Lines, fields: tuple[str, ...]) -> list[str]:
-    """fields の欄の直下の子の箇条のうち、欄の番号を振っていない行を返す (基準 3)。"""
-    violations: list[str] = []
-    field: str | None = None
-    indent: str | None = None
-    for lineno, line in body:
-        if HEADING.match(line) or TOP_BULLET.match(line):
-            match = FIELD.match(line)
-            field = match.group(1) if match and match.group(1) in fields else None
-            indent = None
-            continue
-        child = CHILD_BULLET.match(line)
-        if field is None or not child:
-            continue
-        indent = indent if indent is not None else child.group(1)
-        if child.group(1) != indent or cites(line, field):
-            continue
-        if not NUMBER_OF_FIELD[field].match(line):
-            violations.append(
-                f"{path}:{lineno}: [基準 3] {field}の箇条の行頭に {LABEL_OF_FIELD[field]} の番号が無い: {line.strip()}"
-            )
-    return violations
-
-
-def cites(line: str, field: str) -> bool:
-    """行頭の欄の番号の後ろに、番号の参照と「を引く」を両方持つ (ほかの規則の番号を引く行) か。語の順は問わない。
-
-    行頭の別の種類の番号 (完了条件の `(UC1-2) を引く` など) は参照に数える。
-    """
-    own = NUMBER_OF_FIELD[field].match(line)
-    rest = line[own.end() :] if own else line
-    return CITES in rest and REFERENCE.search(rest) is not None
-
-
-def unnumbered_rule_rows(path: Path, body: Lines) -> list[str]:
-    """設計規則の表の行のうち、1 列目に (<n>) の番号を振っていない行を返す (基準 3)。見出しの行と区切りの行は除く。"""
-    rows = [(lineno, line) for lineno, line in body if TABLE_ROW.match(line)]
-    headers = {rows[i - 1][0] for i, (_, line) in enumerate(rows) if i and TABLE_SEPARATOR.match(line)}
-    return [
-        f"{path}:{lineno}: [基準 3] 設計規則の表の行の 1 列目に (<n>) の番号が無い: {line.strip()}"
-        for lineno, line in rows
-        if lineno not in headers and not TABLE_SEPARATOR.match(line) and not RULE_NUMBER_CELL.match(line)
-    ]
-
-
-def unnumbered_structure_rules(path: Path, body: Lines) -> list[str]:
-    """情報の構造の規則の箇条のうち、行頭に (S<n>) の番号を振っていない行を返す (基準 3)。"""
-    return [
-        f"{path}:{lineno}: [基準 3] 情報の構造の規則の行頭に (S<n>) の番号が無い: {line.strip()}"
-        for lineno, line in body
-        if (match := STRUCTURE_RULE.match(line)) and not match["number"]
-    ]
-
-
-def has_review(body: Lines) -> bool:
-    return any(REVIEW_LINE.match(line) for _, line in body)
-
-
-def missing_review(path: Path, kind: str, title: str, lineno: int) -> str:
-    return f"{path}:{lineno}: [基準 5] {kind}「{title}」に見直し条件 (か置かない理由) が無い"
-
-
-def is_usecase(name: str, title: str) -> bool:
-    return name == "usecases.md" and re.match(r"UC\d", title) is not None
-
-
-def needs_review(name: str, title: str) -> bool:
-    """様式が見直し条件を置くと決めた節か。"""
-    if name == "usecases.md":
-        return is_usecase(name, title) or COMMON_SECTION.match(title) is not None
-    return name == "system.md" or title in REVIEWED_SECTIONS.get(name, ())
-
-
-def file_violations(path: Path) -> list[str]:
-    lines = visible_lines(path)
-    violations: list[str] = []
-    for title, lineno, body in sections(lines):
-        if needs_review(path.name, title) and not has_review(body):
-            violations.append(missing_review(path, "節", title, lineno))
-        if is_usecase(path.name, title):
-            violations += unnumbered_children(path, body, ("成功保証",))
-        if path.name == "README.md" and title == RULE_TABLE_SECTION:
-            violations += unnumbered_rule_rows(path, body)
-        if path.name == "screens.md" and title == STRUCTURE_SECTION:
-            violations += unnumbered_structure_rules(path, body)
-    for title, lineno, body, own in subjects(lines):
-        if not has_review(own):
-            violations.append(missing_review(path, "主題", title, lineno))
-        violations += unnumbered_children(path, body, ("完了条件", "制約"))
-    return violations
+def read_limit(root: Path) -> int:
+    path = root / "docs/agents/domain.md"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return DEFAULT_LIMIT
+    values = [body for name, body, _ in sections(text) if name == LIMIT_HEADING]
+    if not values:
+        return DEFAULT_LIMIT
+    if len(values) != 1 or not re.fullmatch(r"[1-9][0-9]*", values[0]):
+        raise ValueError(f"{path}: 「{LIMIT_HEADING}」は 1 節に正の整数だけを書く")
+    return int(values[0])
 
 
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(description="設計 doc の形で決まる読みやすさの基準 (番号・見直し条件) を判定する")
-    parser.add_argument("design_dir", type=Path, help="設計 doc の置き場 (直下の .md を読む)")
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("file", type=Path)
+    parser.add_argument("--root", type=Path, default=Path.cwd())
     args = parser.parse_args(argv)
-    files = sorted(args.design_dir.glob("*.md")) if args.design_dir.is_dir() else []
-    if not files:
-        print(f"{args.design_dir}: 設計 doc の置き場でない (dir でないか、直下に .md が無い)", file=sys.stderr)
-        return 2
     try:
-        violations = [line for path in files for line in file_violations(path)]
-    except (OSError, UnicodeDecodeError) as exc:
-        print(f"{args.design_dir}: 読めない file がある: {exc}", file=sys.stderr)
+        limit = read_limit(args.root)
+        text = args.file.read_bytes().decode("utf-8")
+    except (OSError, ValueError) as exc:
+        print(f"{args.file}: 検査不能: {exc}", file=sys.stderr)
         return 2
-    for line in violations:
-        print(line)
-    return 1 if violations else 0
+    failed = False
+    if len(text) > limit:
+        print(f"{args.file}: {len(text)} 字 (上限 {limit} 字)。図と文を描き直す", file=sys.stderr)
+        failed = True
+    parts = sections(text)
+    actual = [name for name, _, _ in parts]
+    if actual != SECTIONS:
+        print(f"{args.file}: 必須の節 (H2) は {SECTIONS} の順。実際は {actual}", file=sys.stderr)
+        failed = True
+    for name, _, tokens in parts:
+        if not any(
+            t.type in {"inline", "fence", "code_block"}
+            and t.content.strip()
+            and not (i > 0 and tokens[i - 1].type == "heading_open")
+            for i, t in enumerate(tokens)
+        ):
+            print(f"{args.file}: 「{name}」に本文が無い", file=sys.stderr)
+            failed = True
+        if name == "メンタルモデル" and not any(
+            t.type == "fence" and t.info.strip() in {"", "text"} and t.content.strip() for t in tokens
+        ):
+            print(f"{args.file}: メンタルモデルに文字の図が無い。code fence の言語指定は text か無しにする", file=sys.stderr)
+            failed = True
+    return int(failed)
 
 
 if __name__ == "__main__":
