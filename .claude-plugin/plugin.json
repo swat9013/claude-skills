@@ -22,6 +22,7 @@
     "./skills/dialogue",
     "./skills/explainer",
     "./skills/second-opinion-brief",
+    "./skills/usage-analysis",
     "./skills/fitness-function-audit",
     "./skills/playbook-diagnosis",
     "./skills/playbook-implementation",

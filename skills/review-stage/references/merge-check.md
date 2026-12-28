@@ -45,7 +45,7 @@ ready 化の前提として、必須の独立レビューがそろったかを�
 - 項目 6 は初回と merge の直前に当てる。直前は remote を fetch し直し、CL の file を取り直して script を走らせ直す。今の head が控えた head を含まない履歴の巻き戻しや書き換えでも当たる。当たらなければ、控えを項目 6 の `recorded_head` へ更新する
 - 項目 11 は、項目 6 の後に当てる。remote を fetch し直し、CL の head が target の先頭を含まなければ (`git merge-base --is-ancestor <remote>/<target> <今の head>` が偽)、target を CL の branch へ取り込み、CL の repo の commit と push の検査を通して push する。検査が落ちれば当たる。依頼で最初に merge する CL にも当てる — git が conflict を出さない CL の組み合わせでも、取り込んだ木で検査が落ちうる
   - 取り込みは `git merge --no-commit <remote>/<target>` に続けて `git commit --no-edit` で commit する — conflict の無い `git merge` は commit の hook を走らせない。commit と push に hook を飛ばす option (`--no-verify` など) を付けない。conflict したら解消してから commit する
-  - 検査が落ちたら push しない。push したら、控えを push した head へ更新する。この merge commit は、target を取り込む merge commit として項目 4 と 6 に数えない
+  - 検査が落ちたら push しない。秘密が branch に乗りうるので、検査を通すために ignore 済みの file を作業ツリーへ写さない。push したら、控えを push した head へ更新する。この merge commit は、target を取り込む merge commit として項目 4 と 6 に数えない
   - 取り込みの後にレビューを通し直さない。全差分のレビューを通し直すのは、項目 5 に当たるときだけ
   - 検査の外の操作 (fetch・取り込み・push) のどれかが失敗したときと、CL の repo の commit にも push にも検査が無い (hook が走らない) ときは、検査を通さずに当たったとする
 

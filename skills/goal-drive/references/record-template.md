@@ -86,6 +86,7 @@ SKILL.md の「goal の記録」で記録を作るときと、記録を書き直
 ### CL の作業
 
 - 計画の記録: <path>
+- <行の名前> — 計画に最後に反映した取得結果: <issue ごとの参照と path>
 - <行の名前>: <用件> — 役: <cl-author | cl-babysitter> — branch: <branch> — worktree: <path> — 報告: <agent id か原本の path> (<実行中 | 報告済み>)
 - 記録の補完: <CL の URL> — 試した回数: <回数>/<上限> — <足りない範囲・理由・保存した出力の path>
 - 答えを渡す前の head: <CL の URL> <SHA>

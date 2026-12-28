@@ -20,7 +20,8 @@ invariant (破ると巡を止める・exit 非 0 にする条件):
 3. 渡された範囲が解決しなければ止まり、reviewed を `未解決: <要求>` にする
 4. 起点 branch を決められなければ止まり、detail で base= を促す — remote が無い / remote が複数あり
    branch.<b>.remote・checkout.defaultRemote・origin のどれでも決められない / `<remote>/HEAD` が無い / 起点 ref が commit に解決しない。
-   origin へ倒したときは推定として注記に残す
+   origin へ倒したときは推定として注記に残す。明示した base= が上流より遅れているだけの
+   local branch なら、初回も再レビューも上流を起点にして注記に残す
 5. HEAD が commit を指さなければ止まる
 6. 前巡の出力 file が読めなければ止まる
 7. 前巡が再レビュー `要` なのに reviewed 行の SHA が無ければ止まる
@@ -55,13 +56,8 @@ from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from typing import NamedTuple
 
-# 停止理由の token。playbook はこの値で commit して呼び直すか止まるかを分ける。SKILL.md の
-# 停止テンプレートとも playbook とも機械では照合しない — 食い違っても playbook は「user へ報告して
-# 止まる」側へ倒れ、取り消せない被害が無いため
-# (`reviewer 未起動` は reviewer を立てる側が出すので本 script は出さない)
+# 停止理由も出力を組む側の定数を使う。playbook との突合は test_render_output.py が持つ。
 RENDER_OUTPUT = Path(__file__).resolve().parent / "render-output.py"
-STOP_UNCOMMITTED = "未 commit"
-STOP_OTHER = "その他"
 
 STAGES = ("docs", "軽量", "標準")
 
@@ -75,9 +71,11 @@ NOTE_GUESSED_REMOTE = "起点 remote を推定:"
 NOTE_LOCAL_UPSTREAM = "起点を local branch に:"
 NOTE_LOCAL_UPSTREAM_UNUSABLE = "local の追跡先を使えず:"
 NOTE_TRACKED_UPSTREAM = "起点を追跡先の upstream に:"
-# base= を省いた巡の起点の決め方を示す注記。停止した巡は notes を出さないので、これだけは detail へ写す
+NOTE_BEHIND_UPSTREAM = "起点を指定 branch の upstream に:"
+# 起点の決め方を示す注記。停止した巡は notes を出さないので、これだけは detail へ写す
 START_POINT_NOTE_PREFIXES = (
     NOTE_GUESSED_REMOTE, NOTE_LOCAL_UPSTREAM, NOTE_LOCAL_UPSTREAM_UNUSABLE, NOTE_TRACKED_UPSTREAM,
+    NOTE_BEHIND_UPSTREAM,
 )
 
 PREV_REREVIEW_LINE = re.compile(r"^再レビュー: (.*)$", re.MULTILINE)
@@ -100,7 +98,7 @@ class Stop(Exception):
 
 
 def _other(summary: str, detail: str) -> Stop:
-    return Stop(f"{STOP_OTHER}: {summary}", detail)
+    return Stop(f"{_render_output().STOP_OTHER}: {summary}", detail)
 
 
 @dataclass
@@ -190,6 +188,11 @@ def _config(key: str) -> str:
     return _git("config", key).stdout.strip()
 
 
+def _upstream_ref(local_ref: str) -> str:
+    # `<full ref>@{upstream}` は解決しないので、for-each-ref で full ref の upstream を引く
+    return _git_out("for-each-ref", "--format=%(upstream)", local_ref)
+
+
 def _start_branch_ref(notes: list[str]) -> str:
     """base= を省いた巡の起点 branch の ref。現在 branch の upstream が local branch なら、その local branch (その local branch に upstream があれば、その upstream)。
     それ以外は既定の remote の既定ブランチ (remote-tracking ref)。remote 名も branch 名も repo から引く。"""
@@ -208,8 +211,7 @@ def _start_branch_ref(notes: list[str]) -> str:
         if tracked and _commit_sha(tracked) is not None:
             # 追跡先の local branch に upstream があれば、PR が向かう先はその upstream なので、そちらを起点にする。
             # 遅れた local main を起点にすると、merge 済みの他の PR の変更が範囲に混ざる (#2369)
-            # `<full ref>@{upstream}` は解決しないので、for-each-ref で full ref の upstream を引く
-            upstream = _git("for-each-ref", "--format=%(upstream)", tracked).stdout.strip()
+            upstream = _upstream_ref(tracked)
             if upstream and _commit_sha(upstream) is not None:
                 notes.append(
                     f"{NOTE_TRACKED_UPSTREAM} {upstream} ({tracked} の upstream) — 違うなら base=<branch> で起点 branch を渡す"
@@ -274,6 +276,14 @@ def _start_branch_sha(base_branch: str | None, notes: list[str]) -> str:
     sha = _commit_sha(ref)
     if sha is None:
         raise _other("起点 branch を解決できない", f"{ref} が commit に解決しない")
+    if base_branch:
+        local = _git_out("rev-parse", "--verify", "--symbolic-full-name", "--end-of-options", ref)
+        if local.startswith("refs/heads/") and ref in (local, local.removeprefix("refs/"), local.removeprefix("refs/heads/")):
+            upstream = _upstream_ref(local)
+            tip = _commit_sha(upstream) if upstream else None
+            if tip and sha != tip and _is_ancestor(sha, tip):
+                notes.append(f"{NOTE_BEHIND_UPSTREAM} {ref} は {upstream} より遅れているため {sha} → {tip}")
+                return tip
     return sha
 
 
@@ -330,7 +340,7 @@ def _check_worktree(r: Round) -> None:
         if "R" in state or "C" in state:
             next(records, None)
     if tracked:
-        raise Stop(STOP_UNCOMMITTED, f"tracked file に未 commit の変更がある: {', '.join(tracked)}")
+        raise Stop(_render_output().STOP_UNCOMMITTED, f"tracked file に未 commit の変更がある: {', '.join(tracked)}")
     if untracked:
         r.notes.append(f"未追跡: {', '.join(untracked)}")
 

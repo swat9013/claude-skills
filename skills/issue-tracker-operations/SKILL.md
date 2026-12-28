@@ -6,7 +6,7 @@ description: issue tracker への操作 (本文の書き換え・状態の label
 
 # issue-tracker-operations
 
-skill の手順が issue tracker に行う操作の手順と、操作を撃つ先 (置き場) の解決順と、issue 本文の要素と、軽微な不適合を CL の説明文に残す形と集め方。どの skill から操作するときも、操作ごとに下の file を Read して従う。手順は、呼び出し元の判定で決まる値 (裁いた行き先の label と付け替えで外す label・止めたときの宛先) を受ける形で書いてあり、呼び出し元はその値だけを持つ。
+skill の手順が issue tracker に行う操作の手順と、操作を撃つ先 (置き場) の解決順と、issue 本文の要素と、軽微な不適合を CL の説明文に残す形と集め方。どの skill から操作するときも、操作ごとに下の file を Read して従う。手順は、呼び出し元の判定で決まる値 (裁いた行き先の label と付け替えで外す label・止めたときの宛先) を受ける形で書いてあり、呼び出し元はその値だけを持つ。対象 repo が案内する CLI を実行側が呼ぶ。GitHub・GitLab で script に渡す取得コマンドと鍵はこの skill が決める。
 
 | file | いつ Read するか |
 |---|---|

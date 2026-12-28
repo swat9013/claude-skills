@@ -25,7 +25,7 @@ allow-hook の fail-safe は、確証が無ければ許可せず後段に委ね�
 
 判断を出す関数 (`deny()` / `allow()` / `rewrite()` / `passthrough()` 等) は stdout にも exit にも
 触らず、出力する本文を `Finished` に載せて raise する。消費側の hook は判定を `judge(stdin_text)` に
-書き、`main(stdin_text)` で `decide(judge, stdin_text)` を返す — これが `.claude/rules/hook-tests.md`
+書き、`main(stdin_text)` で `decide(judge, stdin_text)` を返す — これが `docs/reference/test-strategy.md「テストの書き方」`
 が python hook に求める `main(stdin_text) -> (exit_code, stdout_text)` の形で、テストは hook を
 import して in-process で呼べる (#1690)。process 境界 (stdin の読み取り・stdout への書き出し・exit) に
 触るのは hook 末尾の `if __name__ == "__main__":` だけにする:

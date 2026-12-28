@@ -113,6 +113,7 @@ worktree 環境や並列セッションの起動など、作業の進め方そ�
 | `dialogue` | コマンド | 安易な解決に走らない・sycophancy 禁止の対話モード。 |
 | `explainer` | コマンド | 会話の現在の話題 (事象・状態・概念) を、結論を最初に置き図を中心にした使い捨ての HTML 1 file で説明して開く。 |
 | `second-opinion-brief` | コマンド / 自動 | 会話の論点を、web 検索はできるが会話・repo・社内情報を参照できない外部 AI に相談するための、自己完結した markdown 資料 1 枚にまとめる。 |
+| `usage-analysis` | コマンド / 自動 | Claude Code などの coding agent の週の利用枠を何が消費しているかを応答の記録と重い session のログから分析し、根拠つきの改善案を出して、承認された案を起票する。 |
 | `task-router` | コマンド | 依頼を分類し、作業種別が当たる playbook か、設計の相談なら設計を詰める skill を 1 本選んで通す入口。 |
 | `worktree-setup` | コマンド | 対象リポジトリに Claude Code の worktree 並列セッション環境 (settings の worktree キー / .worktreeinclude / 初期化 hook) をセットアップする。 |
 | `isolated-env-setup` | コマンド | AI coding agent に作業させる隔離環境 (Docker Sandboxes の microVM。 |

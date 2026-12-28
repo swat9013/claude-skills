@@ -20,7 +20,7 @@ tracker を読み書きせず、merge もしない。項目 3 の人の答えの
   保存したレビュー出力 (投稿の順に渡す) を読み、項目ごとの結果を出す。`--recorded-head` を渡したときだけ項目 6 を判定する
 - `lint --cl <file> --remote <remote> [--pending-output <file>]... [--human-label <label>]`: merge の判定でなく、PR へ載せる
   記録の形を検査する。宣言を読まない。CL の file・巡・記録・Consider は check と同じ定義で読む。stdout に
-  `{"errors": [{"kind", "message", "evidence"}]}` を出し、errors が 1 件以上なら exit 1、0 件なら exit 0。`message` は直す側への指示。kind は次の 4 つ:
+  `{"errors": [{"kind", "message", "evidence"}]}` を出し、errors が 1 件以上なら exit 1、0 件なら exit 0。`message` は直す側への指示。kind は次のとおり:
   - `no-round`: 項目 2 に当たる
   - `unrecorded-commit`: 全差分の巡があればその巡の、無ければ最後の巡の `reviewed:` の右側から head までの CL 自身の commit
     のうち、target を取り込む merge commit でも、確かめる巡のどれかがレビューした範囲の commit でもないもの (項目 4 と同じ範囲) が、
@@ -29,6 +29,11 @@ tracker を読み書きせず、merge もしない。項目 3 の人の答えの
   - `consider-without-human-judgment`: 確かめる巡に `listed_as_answered` が false の Consider の行があるのに、CL の説明文に
     `## 人が判断すること` の見出し (段 2、fence の外) が無いか、CL に `--human-label` の label が無い (足りないものごとに 1 件)。
     このとき CL の file が label の鍵を持たなければ exit 2
+  - `missing-judgment-classification`: `## 人が判断すること` の件 (`### 人が答えた件` を含む) が番号付きリストに
+    なっていないか、件の分類行が 1 行でない。分類行は `設計・規範の変更: 該当` か `設計・規範の変更: 非該当` と書く。
+    分類の妥当性はレビューで確かめる
+  - `missing-judgment-sketch`: 該当の件に diff の fence が無い、閉じていない、または同じ fence に前 (-) と後 (+) の行がそろわない。
+    ファイル名の行 (`--- `・`+++ `) は数えない
 
 `--purpose` ごとに当てる項目と出すもの:
 
@@ -149,10 +154,12 @@ import shlex
 import subprocess
 import sys
 from dataclasses import dataclass, field
+from itertools import pairwise
 from pathlib import Path
 from time import time
 
 from markdown_it import MarkdownIt
+from markdown_it.tree import SyntaxTreeNode
 
 SKILL_MD = Path(__file__).resolve().parent.parent / "SKILL.md"
 MARKER_PARAGRAPH = "**観点が走った巡の印**"
@@ -764,6 +771,68 @@ def check(cl: Cl, remote: str, recorded_head: str | None, pending: list[str], ma
 
 
 JUDGMENT_HEADING = "人が判断すること"
+JUDGMENT_TITLE = re.compile(rf"{JUDGMENT_HEADING}(?:\s*[(（]\s*\d+\s*件\s*[)）])?")
+CLASSIFICATION = "設計・規範の変更:"
+
+
+def _has_before_and_after(fence: SyntaxTreeNode) -> bool:
+    lines = fence.content.splitlines()
+    # CommonMark は閉じていない fence もブロックの末尾までを内容として返す。
+    start, end = fence.map
+    return end - start == len(lines) + 2 and all(
+        any(line.startswith(sign) and not line.startswith(sign * 3 + " ") and line[1:].strip() for line in lines)
+        for sign in "-+"
+    )
+
+
+def _judgment_error(item: SyntaxTreeNode) -> dict | None:
+    evidence = {"number": int(item.info), "line": item.map[0] + 1}
+    fields = [
+        line.strip()
+        for child in item.walk() if child.type == "paragraph"
+        for line in child.children[0].content.splitlines() if line.strip().startswith(CLASSIFICATION)
+    ]
+    if fields == [f"{CLASSIFICATION} 非該当"]:
+        return None
+    if fields != [f"{CLASSIFICATION} 該当"]:
+        return {"kind": "missing-judgment-classification", "evidence": evidence,
+                "message": f"件の中に字下げして「{CLASSIFICATION} 該当」か「{CLASSIFICATION} 非該当」を 1 行書く"}
+    sketches = [child for child in item.walk() if child.type == "fence" and child.info.strip() == "diff"]
+    if not sketches or not all(_has_before_and_after(fence) for fence in sketches):
+        return {"kind": "missing-judgment-sketch", "evidence": evidence,
+                "message": "件の中に字下げして diff の fence を置き、各 fence を閉じる。"
+                           "ファイル名を除き、変更前 (-) と変更後 (+) の行を書く。"
+                           "新設なら「- (規定なし)」、削除なら「+ (規定なし)」を使う"}
+    return None
+
+
+def _judgment_errors(body: str) -> list[dict]:
+    errors = []
+    blocks = SyntaxTreeNode(COMMONMARK.parse(body)).children
+    boundaries = [i for i, b in enumerate(blocks) if b.type == "heading" and b.tag in ("h1", "h2")]
+    for start, end in pairwise([*boundaries, len(blocks)]):
+        heading = blocks[start]
+        if heading.tag != "h2" or not JUDGMENT_TITLE.fullmatch(heading.children[0].content):
+            continue
+        section = blocks[start + 1:end]
+        lists = [b for b in section if b.type == "ordered_list"]
+        misplaced = [b for b in section if b.type == "heading"
+                     and re.match(r"(?:\d+[.)]|件\s*\d+)", b.children[0].content)]
+        if not lists and not misplaced:
+            prose = [b.children[0].content for b in section if b.type == "paragraph"]
+            absent = r"(?:該当)?なし(?:[。 、]|$)|.*(?:判断|件|残り)[はが](?:ない|無い|残っていない)(?:。|$)"
+            if not any(b.type == "bullet_list" for b in section) and any(re.match(absent, p) for p in prose):
+                continue
+            misplaced.append(heading)
+        for block in misplaced:
+            errors.append({"kind": "missing-judgment-classification", "evidence": {"line": block.map[0] + 1},
+                           "message": f"「{JUDGMENT_HEADING}」の各件を番号付きリストにし、分類と素描を件の中に字下げする。"
+                                      "件が無ければ「なし」と書く"})
+        for block in lists:
+            for item in block.children:
+                if error := _judgment_error(item):
+                    errors.append(error)
+    return errors
 
 
 def lint(cl_path: str, remote: str, pending: list[str], human_label: str) -> list[dict]:
@@ -797,7 +866,7 @@ def lint(cl_path: str, remote: str, pending: list[str], human_label: str) -> lis
 
     open_considers = [c for c in rs.considers(cl.body) if not c["listed_as_answered"]]
     if open_considers:
-        if not any(level == 2 and name == JUDGMENT_HEADING for _, level, name in _headings(cl.body)):
+        if not any(level == 2 and JUDGMENT_TITLE.fullmatch(name) for _, level, name in _headings(cl.body)):
             errors.append({"kind": "consider-without-human-judgment", "evidence": open_considers, "message":
                            f"答えのない Consider が残るのに、説明文の先頭に「## {JUDGMENT_HEADING}」の節が無い。"
                            "件を番号つきで挙げる (指摘・選択肢・推奨・人に委ねる理由)"})
@@ -806,6 +875,7 @@ def lint(cl_path: str, remote: str, pending: list[str], human_label: str) -> lis
         if human_label not in cl.labels:
             errors.append({"kind": "consider-without-human-judgment", "evidence": open_considers, "message":
                            f"答えのない Consider が残るのに、CL に label {human_label} が無い。付けてから CL の file を取り直す"})
+    errors.extend(_judgment_errors(cl.body))
     return errors
 
 
