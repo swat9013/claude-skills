@@ -129,12 +129,11 @@ DERIVED_VIEW_SEMANTICS = {
 # hook 観測の限界を mart に同梱する。**`nonzero_exit_count: 0` を「失敗していない」と
 # 読ませないための注記**で、matcher_confidence と同じ役割 (観測の確度を数値の隣に置く)。
 HOOK_OBSERVABILITY = {
-    "exit_code_source": "hook_success の記録のみ (他 3 種は終了コードを持たない)",
-    "duration_source": "hook_success / hook_cancelled の記録の所要",
+    "exit_code_source": "hook_success と hook_non_blocking_error に記録された終了コード",
+    "duration_source": "hook_success / hook_cancelled / hook_non_blocking_error に記録された所要",
     "failure_confidence": "approx",
     "notes": [
-        "nonzero_exit_count は「観測窓内に非 0 終了が記録されなかった」であって"
-        "「hook が失敗していない」ではない。実測で hook_success の終了コードは全件 0",
+        "nonzero_exit_count が 0 でも、終了コードのない hook_blocking_error などの失敗はありうる",
         "timeout による打ち切りは hook_cancelled の記録にしか出ない",
         "Stop hook の要約の記録は command と所要だけで、hook の名前も終了コードも持たないため、"
         "Stop hook の帰属には使えない",
@@ -146,7 +145,7 @@ HOOK_OBSERVABILITY = {
         "unit だけ。observed_unlisted は fire した attachment からしか作られない",
         "key_collision: true の unit は fire_count を同 key の他 unit と共有する。"
         "「fire していない」は主張できるが「n 回動いた」は主張できない",
-        "command を持たない attachment (hook_additional_context / hook_system_message) は"
+        "command を持たない attachment (hook_additional_context / hook_system_message / hook_blocking_error など) は"
         "hook の名前でしか引けず、matcher が `*` の設定には帰属しない (observed_unlisted に残る)",
         "pre_tool_use_per_call は 1 回の tool 呼び出しごとに PreToolUse hook の "
         "所要の max を取った分布 (並列に走るので和ではなく max)。PostToolUse は含まない"
@@ -274,8 +273,9 @@ META_NOTES = (
     "bucket 判定は観測では行わない (責務境界: 判定は呼び出し元の手順の LLM 段階)。",
     "part hooks は section (cwd scope) で絞らない — 「30 日どこでも fire していない」"
     "が「fire していない hook」の主張になるため、分母を窓全体に取る。",
-    "観測窓は record の timestamp だけで切る。"
-    "timestamp を持たない record は保守的に窓内へ倒す。件数は返り値の `degradation` の "
+    "観測窓は record の timestamp で切る。--since を渡すと、更新時刻が --since より 1 秒を超えて前の file は読まない "
+    "(返り値の files_outside_window)。読む file の中の"
+    " timestamp を持たない record は保守的に窓内へ倒す。件数は返り値の `degradation` の "
     "`ts_missing_records` が持つ。",
     "meta.settings_denominator が分母 path の全量。read: false の行が「存在するのに"
     "読まなかった層」で、reason (out_of_section / absent / unparsed / cross_layer_match / "
@@ -316,7 +316,8 @@ META_NOTES = (
     "hard_deny_share を載せる** (near-miss 行を含む) ので、view に該当行が無ければ "
     "part axis_a の outcome_breakdown_early / _late を直接見る。",
     "観測の劣化は成果物ではなく返り値の `degradation` が持つ。`broken_lines` / `undecodable_files` / "
-    "`unreadable_files` / `unreadable_dirs` は観測の欠け、`unrecognized_nested_files` は置き場の判定に"
+    "`unreadable_files` / `unreadable_dirs` は観測の欠け。Claude Code の `unread_records` があれば"
+    "返り値の読み方に従い、tool の実行や hook の発火の欠けを疑う。`unrecognized_nested_files` は置き場の判定に"
     "当たらず読まなかった file の数で、transcript ならその分の観測が欠けている。`ts_missing_records` は"
     "時刻を持たない record の数で、この mart はその実行を保守的に窓内へ倒すので、窓の外の実行が混ざりうる。"
     "窓内へ倒した実行は前後半の内訳 early / late のどちらにも入らない。件数は tool 実行に限らず record の"

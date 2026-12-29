@@ -135,10 +135,8 @@ def _emit_pass_trace() -> NoReturn:
 def deny(reason: str) -> NoReturn:
     """判断を deny で確定して `judge` を抜ける (`Finished` を raise する)。
 
-    reason は逐語で出す。既存の guard が返す利用者への指示文を保つため、
-    hook 名は機械的に足さない。hook 名を載せるときは呼び出し側が reason に書く。
-    たとえば payload の読み取りに失敗したときは、
-    `read_payload_or_deny()` が理由に hook 名を含める。
+    reason は逐語で出す。すべての deny で呼び出し側が reason の末尾に
+    `[{hook_name()}]` を書き、どの hook が止めたかを示す。
     """
     _emit(_envelope(permissionDecision="deny", permissionDecisionReason=reason))
 

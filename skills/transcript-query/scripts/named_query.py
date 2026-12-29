@@ -109,6 +109,7 @@ class QueryRun:
     _execute: Callable[[str, Mapping[str, Any]], tuple[list[str], list[tuple]]]
     resolve_repo: Callable[[str], Mapping[str, str | None]]
     meta: dict[str, Any] = dataclasses.field(default_factory=dict)
+    degradation: Mapping[str, int] = dataclasses.field(default_factory=dict)
 
     def select(self, sql: str, **binds: Any) -> list[dict]:
         columns, rows = self._execute(sql, binds)
@@ -202,6 +203,12 @@ class NamedQuery:
     絞る。当たる transcript が 1 つに決まらなければ答えずに止まる。劣化の件数と照合の範囲は `named_transcript` と同じ。
     `named_session_id` は session id を受ける条件の名前。Claude Code はその id の main と配下の transcript を、
     Codex は問いの母集団に含まれるその id の rollout だけを読む。当たる transcript が 1 つに決まらなければ答えずに止まる。
+    `prunes_by_window` は行を record の時刻で観測窓に絞る問いに立てる。窓の始まりより前に更新を終えた transcript を
+    読まず、劣化の件数も残りで数える。窓の外の record を答えに使う問い (窓で絞る前に file をまたいで 1 件を選ぶ
+    `lake_assistant_usage` を読む問いを含む) と、`lake_subagent_origin` を読む問い (読まない transcript の meta が残り、
+    meta だけの体に見える) には立てない。
+    `check_window_from_session` は session を名指し、行を窓で絞らない問いに立てる。窓が渡されなければ、形式の照合を
+    名指した session の最初と最後の発話の間の record で行う。
     """
 
     sql: str = ""
@@ -212,3 +219,5 @@ class NamedQuery:
     named_transcript: str | None = None
     named_agent: str | None = None
     named_session_id: str | None = None
+    prunes_by_window: bool = False
+    check_window_from_session: bool = False

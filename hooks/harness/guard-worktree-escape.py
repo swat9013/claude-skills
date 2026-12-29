@@ -134,7 +134,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _prelude import common_dir, git_location  # noqa: E402
+from _prelude import common_dir, git_location, hook_name  # noqa: E402
 
 STATE_DIR_ENV = "WORKTREE_GUARD_STATE_DIR"
 STATE_TTL_SECONDS = 7 * 24 * 3600
@@ -206,7 +206,7 @@ def emit_deny(tool: str, target: str, main_root: str, session_root: str) -> None
         {"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
-            "permissionDecisionReason": reason,
+            "permissionDecisionReason": f"{reason} [{hook_name()}]",
         }},
         ensure_ascii=True,
     ))

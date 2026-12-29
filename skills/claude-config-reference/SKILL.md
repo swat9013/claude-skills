@@ -18,6 +18,6 @@ Inferential 側 (CLAUDE.md / rules / SKILL.md 指示文 / hook 注入文 / agent
 | コンポーネント | [hook](references/hook.md) | hook の登録・script を新設 / 変更する前、hook をどの event に置くか判断するとき |
 | 共通 | [list-matching-rules](scripts/list-matching-rules.py) | Read せず実行する。repo root と path の列から、`paths` が当たる `.claude/rules/**/*.md` を列挙するとき (`${CLAUDE_SKILL_DIR}/scripts/list-matching-rules.py --root <repo root> <repo root 相対の path>...` の stdout の `rules`。`paths` を持たない rules は全 path に当たる) |
 | 共通 | [sources](references/sources.md) | 仕様が不明・古い・矛盾しているとき、公式のベストプラクティスと照らすとき (一次情報源とエスカレーション順) |
-| 共通 | [wait-for-report](references/wait-for-report.md) | 報告が後から届く subagent などを起動する前 (使える tool ごとの起動の引数と待ち方) |
+| 共通 | [wait-for-report](references/wait-for-report.md) | 報告が後から届く subagent などを起動する前と、4 分を超えうるコマンドを走らせる前 (使える tool ごとの起動の引数と待ち方) |
 
 プロジェクト固有の価値観文書 (CLAUDE.md と、対象 repo の `docs/agents/domain.md` が案内する用語集・ADR) があれば併用し、食い違ったらプロジェクト側を優先する。

@@ -52,9 +52,10 @@ ${CLAUDE_SKILL_DIR}/scripts/transcript_query.py redact-reply --consumer <出力 
 | `overhead` | cwd の repo の session に載った静的コンテキストの量と、memory file が注入された session 数と、compaction で捨てた token |
 | `last-reply` | 名指しした subagent の最後の返答の本文は何か (条件: `agent_id` — Agent tool の結果が返した agent id。本文は行の `reply` が整形せずに持ち、既知の形の秘密は `***` に伏せてある) |
 | `review-execution` | Claude Code で検査用 dir を受けた Skill 起動と同じ実行記録に、読み取り・コマンド・対応する結果があるか (条件: `session_id` — 親 session、`skill` — 起動時の skill 名、`run_dir` — 起動ごとの絶対 path) |
-| `human-words` | 名指しした main の session で、人が手入力した発話と、AskUserQuestion への答えと、Plannotator Inbox からの返信の本文は何か (条件: `session_id` — 読む main の session の id。行は読み順で、`ref` が行を指し、本文は `text` が整形せずに持つ。人の言葉として逐語で写す本文なので、秘密の形も伏せない。`shown=1` を足すと、直前の人の言葉より後に agent が人に向けて書いた本文を、秘密の形を伏せて `shown` に載せる) |
+| `human-words` | 名指しした main の session で、人が手入力した発話と、AskUserQuestion への答えと、Plannotator Inbox からの返信の本文は何か (条件: `session_id` — 読む main の session の id。行は読み順で、`ref` が行を指し、本文は `text` が整形せずに持つ。人の言葉として逐語で写す本文なので、秘密の形も伏せない。自動の通知として除いた発話は行にせず、件数と、元の record を指す `ref` の並びを `meta.excluded_notices` に返す。人が通知を引用した発話もここに入るので、探す言葉が行に無ければ見る。`shown=1` を足すと、直前の人の言葉より後に agent が人に向けて書いた本文を、秘密の形を伏せて `shown` に載せる。観測窓を渡さなければ、名指しした session の最初の発話から最後の発話までを窓にして、lake の main の record で形式を照合する) |
 | `session-reads` | 名指しした session で読めた file はどれか (条件: `session_id`。対象範囲と読み取りの判定は入力元の契約が持つ) |
 | `read-sessions` | 名指しした repo 内の文書ごとに、cwd の repo の session のうち窓の中でその文書を Read した session はいくつか (条件: `paths` — repo root からの相対 path のカンマ区切り) |
+| `playbook-events` | Claude Code の親子の記録に、playbook の起動・読み取り・手順の実行・不採用と PR 作成のどの証拠があるか。`repo` は所有者名/repo 名で必須。`host` は既定の `github.com` のみ。`worker_prompt` は最初の発話に当てる RE2 正規表現。`worker_branch` は branch の接頭辞。`worker_path` は cwd の部分文字列。空の条件は使わず、一つでも一致すれば無人起動として除く。 |
 
 ```bash
 ${CLAUDE_SKILL_DIR}/scripts/transcript_query.py named <名前> [--since <ISO 8601>] [--until <ISO 8601>] --consumer <出力 dir 名> [--param <条件の名前>=<値> ...]
@@ -83,8 +84,10 @@ ${CLAUDE_SKILL_DIR}/scripts/transcript_query.py ad-hoc --limit <行数の上限>
 ## 返り値の読み方
 
 - named query・ad-hoc の問い・`current-reads` は、探索先の決定後に `lake` でその絶対 path を返す。成功・該当 0 件・停止のいずれも同じ欄を使う。成果物の出力先は `path` に載る。`read-mode` と `redact-reply` は lake を探索しない
-- `degradation` の `broken_lines`・`ts_missing_records`・`undecodable_files`・`unreadable_files`・`unreadable_dirs`・`unrecognized_nested_files` は観測の劣化の件数で、0 でない値があれば、その成果物の 0 件を「使われていない」の証拠に使わず、件数を添えて呼び出し元へ返す。`files_read`・`records`・`workflow_journal_files` は劣化ではない
-- 劣化の件数は窓で絞らない。named query では成果物の母集団全体の値で、`unrecognized_nested_files` は母集団を問わない。ad-hoc では SQL の絞り込みに連動しない
+- `degradation` のうち `files_read`・`records`・`workflow_journal_files` は劣化ではない。ほかの項目は観測の劣化を示す。どれかが 1 件以上なら、該当 0 件でも不使用の判断を保留し、件数を添えて呼び出し元へ返す
+  - Claude Code の `unread_records` は、種類や本文の形を読み取れなかった記録の件数。1 件以上なら、その記録の内容が欠けた可能性を伝える。他の入力元はこの項目を返さない。停止時も `degradation` があれば添える。項目が無いことを 0 件と読まない
+- 返り値に `files_outside_window` があれば、その問いは更新時刻が `--since` より 1 秒を超えて前の `.jsonl` を読んでいない。値は lake 全体で外した通常の file の数で、母集団に入らない file と読めない file も含む。外した file は劣化に数えず、その record は時刻の欠けたものも答えに入らない。外した file の更新時刻が実際の書き込みより古ければ (時計のずれ・古い更新時刻での復元)、窓の中の record も答えに入らない
+- 劣化の件数は、期間と母集団で範囲が決まる。期間は、`files_outside_window` があれば file を外した後で数え、無ければ (ad-hoc は常に) 観測窓で絞らない。`unreadable_dirs` は常に期間で絞らない。母集団は、named query なら成果物の母集団、ad-hoc なら main と subagent の全部で、SQL の絞り込みに連動しない。`unrecognized_nested_files` は母集団を問わない
 - `undecodable_files` は読めない行を含む file の数で、その file の行の番号は読めない行の分だけずれる
 - `absent_optional_paths` は窓で形式を確かめられなかった path を並べる。並ぶのは、現れるはずの record (親) が窓に無かったので確かめなかった path と、その機能を使ったときだけ現れ、無いのが正常な path のうち窓に現れなかったものである。問いが読む path がここにあれば、その 0 件は機能の不使用と形式の変化を区別できない。subagent の meta の path は窓を問わず全 meta で見るので、窓の外の meta が持てばここに並ばない
 - `absent_counted_paths` は、窓で形式を確かめられなかった path のうち、その問いの数え方が読むものを並べる。数え方を宣言した問いの返り値にだけあり、どの件数を覆うかは成果物の `contract` が持つ。この key を返す問いでは、空なら `absent_optional_paths` の path はその件数を変えないので、path がどの問いに効くかを呼び出し元で突き合わせず、この値で読む

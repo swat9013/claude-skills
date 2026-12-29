@@ -187,7 +187,7 @@ FROM (
 
 -- 結果は成否を持たないので outcome_base は unknown。
 CREATE VIEW lake_port_tool_result AS
-SELECT path, line_seq, 0::BIGINT AS block_no, coalesce(json_extract_string(p, '$.call_id'), '') AS tool_use_id,
+SELECT path, line_seq, ts_epoch, 0::BIGINT AS block_no, coalesce(json_extract_string(p, '$.call_id'), '') AS tool_use_id,
        NULL::VARCHAR AS denial_kind, lake_flatten_result_text(p -> '$.output') AS full_text, NULL::JSON AS structured_result,
        'unknown' AS outcome_base, false AS is_permission_denial
 FROM lake_codex_event

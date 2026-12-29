@@ -1,7 +1,7 @@
 """人間が手入力した prompt だけの mart。全 project を横断し、repo での絞り込みは持たない。
 
 invariant:
-1. totality — 走査した user record の数は、採用の数と除外の理由ごとの件数の和に一致する
+1. totality — 走査した発話の数は、採用の数と除外の理由ごとの件数の和に一致する
 2. 除外 — `EXCLUSION_REASONS` の各理由に落ち、人間の手入力だけが残る
 3. anchor — 採用した prompt は session_id・repo・timestamp の key を持ち、解決できない repo は null で repo_resolution に数える
 4. 母集団 — main の transcript だけを読む
@@ -22,12 +22,16 @@ CONTRACT = {
         "mart は全 project 横断で作る。repo での絞り込みは select-prompt-candidates の領分",
         "meta の excluded.no_prompt_source が急増していたら、CLI の schema の変更で観測が劣化した疑いがある"
         " (黙った 0 件にはならない)。急増の判定には前回の mart が要る",
+        "meta の excluded.logbook_notice は、発話の全体が logbook の到着の通知 (`logbook <相手>:<番号>`。相手は英小文字で始まる"
+        "英小文字・数字・`_`) の形で除いた件数",
         "母集団は main session の transcript だけ。subagent の transcript は走査せず、scanned_user_records にも"
         " excluded にも入らない。excluded.sidechain は main の transcript の中で sidechain と印された user record のうち、"
         "excluded の key の順で sidechain より前の理由に当たらなかったものの件数",
-        "時刻の欠けた record は保守的に窓の中へ倒すので、返り値の degradation.ts_missing_records は"
+        "時刻の欠けた record は保守的に窓の中へ倒す (files_outside_window に数えた file の record は読まないので入らない)。"
+        "返り値の degradation.ts_missing_records は"
         "窓の外の prompt が混ざりうる上限として読む",
-        "record は dedup しない。session の再開で写った record は出現回数と定型の件数を水増ししうる",
+        "scanned_user_records は Claude Code の作業中の割り込みも含む。同じ入力が同じ記録ファイルの通常の発話にも"
+        "残れば通常の発話だけを数える。session の再開で別ファイルへ写った発話は出現回数と定型の件数を水増ししうる",
         "prompt の text は text_limit の字数で切り、切れたことを truncated に残す。slice の候補は切らない",
     ],
 }
@@ -77,4 +81,4 @@ def _build(run: QueryRun) -> list[dict]:
             *(_prompts.section("prompt", _prompt_body(row)) for row in accepted)]
 
 
-QUERY = NamedQuery(contract=CONTRACT, build=_build)
+QUERY = NamedQuery(contract=CONTRACT, build=_build, prunes_by_window=True)

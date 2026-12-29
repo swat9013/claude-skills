@@ -180,13 +180,13 @@ FROM (
 -- 一致しない曖昧なケースは tool_use_id を空にして未対応とし、成功扱いにしない。
 CREATE VIEW lake_port_tool_result AS
 WITH generics AS (
-    SELECT path, line_seq, turn_group, line, rec_status,
+    SELECT path, line_seq, ts_epoch, turn_group, line, rec_status,
            row_number() OVER (PARTITION BY path, turn_group ORDER BY line_seq) - 1 AS result_pos,
            count(*) OVER (PARTITION BY path, turn_group) AS result_count
     FROM lake_agy_event
     WHERE rec_type = 'GENERIC'
 ), paired AS (
-    SELECT g.path, g.line_seq, g.line, g.rec_status,
+    SELECT g.path, g.line_seq, g.ts_epoch, g.line, g.rec_status,
            CASE WHEN p.call_count IS NOT NULL AND g.result_count = p.call_count
                 THEN p.planner_key || ':' || g.result_pos
                 ELSE '' END AS tool_use_id,
@@ -198,7 +198,7 @@ WITH generics AS (
     LEFT JOIN lake_agy_planner_calls p
            ON p.path = g.path AND p.turn_group = g.turn_group
 )
-SELECT path, line_seq, 0::BIGINT AS block_no, tool_use_id,
+SELECT path, line_seq, ts_epoch, 0::BIGINT AS block_no, tool_use_id,
        NULL::VARCHAR AS denial_kind, full_text, NULL::JSON AS structured_result,
        CASE WHEN rec_status = 'ERROR' OR has_error THEN 'error'
             WHEN rec_status = 'DONE' AND NOT has_error THEN 'success'

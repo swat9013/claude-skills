@@ -25,6 +25,10 @@ HUMAN_ORIGIN_KIND = "human"
 # 入力欄に残っていた字が前に付くことがあるので、位置によらず探す。host はこの record も人の入力と記録する。host が送り手を
 # 記録するようになったら、この照合を外す
 MULTIPLEXER_MESSAGE = re.compile(r"<hc(?: from=[^>]*)?>")
+# 退役した agent 間の道具 logbook が端末へ打ち込んだ到着の通知。包みが無いので、発話の全体がこの形のときだけ当てる。
+# 名前の文字種は logbook が受け付けた形に限る。`\S+` は区切りの後の説明や `path:行番号` まで名前に取り込む。
+# 残る記録の観測からこの形が消えたら外す
+LOGBOOK_NOTICE = re.compile(r"logbook [a-z][a-z0-9_]*:[0-9]+")
 
 ACCEPTED = "accepted"
 # record ごとに 1 理由へ確定させるので順序が仕様。`verdict` がこの順に評価する
@@ -39,8 +43,11 @@ EXCLUSION_REASONS = (
     "non_human_prompt_source",
     "non_human_origin",
     "agent_message",
+    "logbook_notice",
     "empty_text",
 )
+# 除外のうち自動の通知。人の言葉を引く問いは、引用した発話が黙って消えないよう、この理由で除いた行を知らせる
+NOTICE_REASONS = frozenset({"agent_message", "logbook_notice"})
 
 # 捕捉の hook は撤去済みだが、撤去の前後で観測帯を揺らさないよう除外を保つ (ADR 0018)
 RULE_PREFIX = "#rule "
@@ -118,6 +125,8 @@ def verdict(row: dict) -> str:
         return "non_human_origin"
     if MULTIPLEXER_MESSAGE.search(row["text"]):
         return "agent_message"
+    if LOGBOOK_NOTICE.fullmatch(row["text"]):
+        return "logbook_notice"
     if not row["text"]:
         return "empty_text"
     return ACCEPTED
@@ -174,7 +183,7 @@ def _repo_of(run: QueryRun, cwd: str) -> tuple[str | None, str | None]:
 def read_prompts(run: QueryRun) -> tuple[list[dict], collections.Counter]:
     """窓の中の user record を採用と除外の理由へ確定させる。返すのは読み順に並べた採用分と理由ごとの件数。
 
-    時刻の欠けた record は窓の中へ倒す。
+    読んだ file の中の時刻の欠けた record は窓の中へ倒す。
     """
     verdicts: collections.Counter = collections.Counter()
     accepted: list[dict] = []

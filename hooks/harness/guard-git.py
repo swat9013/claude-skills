@@ -31,6 +31,7 @@ from _prelude import (  # noqa: E402
     continues_on_another_line,
     decide,
     deny,
+    hook_name,
     matches_any_line,
     normalized_command,
     passthrough,
@@ -200,7 +201,7 @@ def resets_hard(command: str) -> bool:
 def judge_destructive_operations(command: str) -> None:
     """deny に当たる操作を探す。当たらなければ return する。`reset --hard` の後は前置 option を剥がした写しで見る。"""
     if resets_hard(command):
-        deny(f"破壊的git操作は禁止。{RESTORE_GUIDE}")
+        deny(f"破壊的git操作は禁止。{RESTORE_GUIDE} [{hook_name()}]")
 
     subject = strip_git_global_options(command)
 
@@ -211,7 +212,7 @@ def judge_destructive_operations(command: str) -> None:
         and matches_any_line(_FORCE_PUSH_FLAG, subject)
         and "--force-with-lease" not in subject
     ):
-        deny("force pushは禁止。ユーザーに確認を求めてください")
+        deny(f"force pushは禁止。ユーザーに確認を求めてください [{hook_name()}]")
 
 
 def is_enumerated_push(command: str) -> bool:

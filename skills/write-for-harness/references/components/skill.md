@@ -23,11 +23,13 @@ skill 本文は以下 4 点を前提に書く。前提そのものを本文へ�
 3. **本 plugin の hooks が有効** — plugin 同梱なので skill が動く時点で成立する
 4. **変更の届け方は実行 repo の CLAUDE.md / rules が決める** — 無ければ現在の作業ツリーにそのまま書く (silent 既定)
 
-④ の未充足は検知しない。silent 既定でも、skill 固有の保証 (人間承認なし write ゼロ / 反映後の diff 提示) で人間が反映を必ず目にし、version control が全量を追跡するので回復できる。
+④ の未充足は検知しない。反映後の diff で変更を確認できる。変更前の状態が version control に残っていれば、そこから戻せる。未追跡や管理外の file の復元には、変更前の控えなどが要る。
 
 ### 届け方を書かない判定基準
 
-配布 skill (`skills/`) は変更の届け方 (作業ツリーを分ける / branch を切る / commit する / PR を作る) を**指示しない**。書くのは「変更の届け方は実行 project の運用に従う」の 1 行と、skill 固有の保証 (人間承認なし write ゼロ / 反映後の diff 提示) だけ。対象外: worktree や PR を**主題**とする skill (worktree-setup / orchestrator 等)、git の**事実**の記述 (「commit 済みの worktree では diff が空」等)、対象 repo の規約へ委譲する文。
+配布 skill (`skills/`) は変更の届け方 (作業ツリーを分ける / branch を切る / commit する / PR を作る) を**指示しない**。書くのは「変更の届け方は実行 project の運用に従う」の 1 行と、skill 固有の保証 (変更は依頼の範囲か、人が承認した方針の範囲に限る / 反映後の diff 提示) だけ。対象外: worktree や PR を**主題**とする skill (worktree-setup / orchestrator 等)、git の**事実**の記述 (「commit 済みの worktree では diff が空」等)、対象 repo の規約へ委譲する文。
+
+保証の範囲内で行う変更には、承認の取り直しを書かない。人に返す判断と、規範が別に承認を求める操作の確認は、[writing](../writing.md)「エージェントとして動かす指示」の条件の形で書く。
 
 `.claude/skills/` (本 repo 専用) は対象外 — 規則の根拠 (他 project で invoke される) が及ばない。
 

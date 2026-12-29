@@ -7,7 +7,7 @@ section: project (cwd × 当該 repo 実績) / global (利用者の settings.jso
 
 invariant:
 1. 不正な `section` と `transcript_kind` は lake を読む前に止める。窓の片側が欠けたら答えを返さない
-2. 観測窓は record の時刻だけで判定し、時刻の無い実行は窓内へ倒す
+2. 観測窓は record の時刻で判定し、時刻の無い実行は窓内へ倒す (期間の前に更新を終えて読まない file の実行は入らない)
 3. project section は repo root 配下の実行だけを数える
 4. 照合対象を持たない entry の 0 件は `unmatchable` とし、未使用の証拠にしない
 5. `unmatchable` の entry は必ず `match_count == 0` を伴う
@@ -852,4 +852,4 @@ def build(run: QueryRun) -> list[dict]:
 
 QUERY = NamedQuery(contract=contract.CONTRACT,
                    params={"section": "project", "transcript_kind": "main", "repo_root": ""},
-                   population=_population, build=build)
+                   population=_population, build=build, prunes_by_window=True)

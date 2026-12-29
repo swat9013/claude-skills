@@ -13,7 +13,7 @@ invariant:
 2. DuckDB は lake の外を読めず、どこにも書けない。設定は lake の中への書き出しを塞がないので、
    問いは 1 本の SELECT に限る
 3. 成果物の本体を stdout に出さない。出力 dir は 0700 で、他人の dir や symlink には書かない
-4. 劣化の件数は成果物と同じ母集団で数える
+4. 劣化の件数は成果物と同じ母集団で数える。期間で file を絞る問いは、絞った後の file で数え、読まなかった数を別の欄で返す
 5. 失敗の本文に lake の値を載せない (値を引用しない種類の失敗だけ DuckDB の文言を返す)
 6. lake に読める transcript が無ければ、理由を返して止まる
 7. named query は問いが宣言した条件だけを受け、宣言の無い名前と必須の条件の欠けは lake を読む前に止める
@@ -55,12 +55,12 @@ PRELUDE_SQL = SQL_DIR / "prelude.sql"
 COMMON_SQL = SQL_DIR / "common.sql"
 
 OUTPUT_ROOT = Path("/tmp")
-# JSON の解釈は chunk ごとに thread の数だけ領域を積むので、巨大な行が続く chunk を読める値にする。
 # spill を無効にするので、超えた問いは失敗する
 MEMORY_LIMIT = "4GB"
-THREADS = 4
 # 問いの途中で読む file が消えたときの試行の回数 (最初の 1 回を含む)。掃除が続いても止まり方が決まる
 LAKE_CHANGE_ATTEMPTS = 3
+# mtime を秒に丸める file system や複写がある。丸めた mtime でも、その秒に書いた record を期間の外にしない
+MTIME_ROUNDING_SECONDS = 1
 
 
 def _load_named_queries() -> dict[str, NamedQuery]:
@@ -98,9 +98,19 @@ def _walk_lake(lake: Path) -> tuple[list[dict], list[str]]:
                 "rel": os.path.relpath(path, lake),
                 "readable": info is not None and stat.S_ISREG(info.st_mode) and os.access(path, os.R_OK),
                 "size_bytes": info.st_size if info else 0,
-                "mtime": info.st_mtime if info else 0.0,
+                # symlink など通常の file でないものの mtime は、中身の更新を表さない
+                "mtime": info.st_mtime if info and stat.S_ISREG(info.st_mode) else None,
             })
     return entries, [os.path.relpath(path, lake) for path in unreadable_dirs]
+
+
+def _ended_before(entry: dict, since: float) -> bool:
+    """transcript が期間の始まりより前に更新を終えたか。その後に書いた record は無いので、時刻の欠けた record も期間の外。
+
+    subagent の meta は除かない — 形式の照合は窓を問わず全 meta で見る。
+    """
+    return (entry["path"].endswith(".jsonl") and entry["mtime"] is not None
+            and entry["mtime"] < since - MTIME_ROUNDING_SECONDS)
 
 
 def _sql_string(value: str) -> str:
@@ -211,10 +221,11 @@ class _LakeSelection:
 
 def open_lake(selection: Path | _LakeSelection, population: tuple[str, ...], transcript: str | None = None,
               agent: str | None = None, session: str | None = None,
-              source: TranscriptSource = claude.SOURCE) -> tuple[duckdb.DuckDBPyConnection, list[dict], int]:
+              source: TranscriptSource = claude.SOURCE, since: float | None = None) -> tuple[duckdb.DuckDBPyConnection, list[dict], int]:
     """読み取り専用で固めた接続に view を載せる。母集団は接続ごとに決め、`transcript` はそれを 1 session に、
     `agent` は 1 つの subagent の transcript に絞る。`session` は session id で、`transcript` の代わりに 1 session に絞る。
-    `selection` は呼び出し元が選んだ探索先。"""
+    `selection` は呼び出し元が選んだ探索先。`since` を渡すと、それより前に更新を終えた transcript を一覧から外し、
+    外した数を変数 `files_outside_window` に置く。"""
     adapter = source
     if isinstance(selection, Path):
         selection = _LakeSelection.capture(selection, source)
@@ -224,12 +235,17 @@ def open_lake(selection: Path | _LakeSelection, population: tuple[str, ...], tra
     selection.verify()
     if "." in dirs:
         raise _lake_unreadable(lake)
+    outside = None
+    if since is not None:
+        listed = len(entries)
+        entries = [e for e in entries if not _ended_before(e, since)]
+        outside = listed - len(entries)
     if session is not None:
         transcript = adapter.resolve_session(lake, session) or transcript
     if agent is not None and not re.fullmatch(r"[^/\s]+", agent):
         raise Stopped("bad_argument", "agent id は Agent tool の結果が返した agentId を空白と / を含めずに渡してください")
     named_session = None if transcript is None else _named_session(lake, transcript)
-    con = duckdb.connect(config={"memory_limit": MEMORY_LIMIT, "threads": str(THREADS)})
+    con = duckdb.connect(config={"memory_limit": MEMORY_LIMIT, "threads": str(adapter.threads)})
     _lock_down(con, lake)
     con.execute(
         "CREATE TEMP TABLE lake_entry AS "
@@ -242,6 +258,7 @@ def open_lake(selection: Path | _LakeSelection, population: tuple[str, ...], tra
     con.execute("SET VARIABLE named_agent = ?::VARCHAR", [agent])
     con.execute("SET VARIABLE lake_root_length = ?", [len(str(lake))])
     con.execute("SET VARIABLE unreadable_lake_dirs = ?::VARCHAR[]", [dirs])
+    con.execute("SET VARIABLE files_outside_window = ?::BIGINT", [outside])
     for name, value in adapter.variables().items():
         con.execute(f"SET VARIABLE {name} = ?", [value])
     adapter.prepare_connection(con, lake)
@@ -262,6 +279,10 @@ def open_lake(selection: Path | _LakeSelection, population: tuple[str, ...], tra
         if "lake_empty" not in str(error):
             raise
         if named_session is None and agent is None:
+            if outside:
+                # 期間で外さなくても読める transcript が無ければ、この呼び出しが lake_empty で止まる
+                open_lake(selection, population, transcript, agent, session, source)[0].close()
+                raise _empty_window() from error
             raise Stopped("lake_empty", f"{lake} に母集団 {list(population)} の読める {adapter.transcript_noun} がありません") from error
     if named_session is not None and con.execute(
             "SELECT 1 FROM lake_file WHERE readable AND transcript_kind = 'main' AND rel = ?",
@@ -272,6 +293,10 @@ def open_lake(selection: Path | _LakeSelection, population: tuple[str, ...], tra
     if agent is not None:
         _check_named_agent(con, unreadable_dirs)
     return con, entries, unreadable_dirs
+
+
+def _empty_window() -> Stopped:
+    return Stopped("empty_window", "観測窓に record がありません。窓を広げて呼び直してください")
 
 
 def _json_path(path: str) -> str:
@@ -366,6 +391,11 @@ def _lines_match(con: duckdb.DuckDBPyConnection, words: list[str], condition: st
         f"THEN {condition} AND {_window_condition(window)} ELSE false END LIMIT 1").fetchone() is not None
 
 
+def _holds_window_record(con: duckdb.DuckDBPyConnection, path: str, window: Window) -> bool:
+    con.execute("SET VARIABLE snapshot_paths = ?", [[path]])
+    return _lines_match(con, [], "true", window)
+
+
 def _meta_path_appears(con: duckdb.DuckDBPyConnection, entry: dict) -> bool:
     """subagent の meta に path が現れるか。meta が 1 つも無い lake では現れない。"""
     return con.execute(
@@ -391,14 +421,21 @@ def check_snapshot(con: duckdb.DuckDBPyConnection, entries: list[dict], window: 
     transcript を名指す問いも lake 全体で照らす。1 件の transcript には使わなかった機能の path が現れない。
     """
     # main と subagent は同じ形式を前提とする。子まで一律に照合すると読む量が数倍になる。
-    snapshot_files = {row[0] for row in con.execute(
-        "SELECT path FROM lake_entry WHERE readable AND "
-        "(lake_file_kind_of(rel) = 'main' OR rel = getvariable('named_session') || '.jsonl')").fetchall()}
-    recent = sorted((e for e in entries if e["path"] in snapshot_files and (window.since is None or e["mtime"] >= window.since)),
-                    key=lambda e: e["mtime"], reverse=True)
-    con.execute("SET VARIABLE snapshot_paths = ?", [[e["path"] for e in recent]])
-    if not recent or not _lines_match(con, [], "true", window):
-        raise Stopped("empty_window", "観測窓に record がありません。窓を広げて呼び直してください")
+    # path → 名指しした session の file か
+    snapshot_files = dict(con.execute(
+        "SELECT path, coalesce(rel = getvariable('named_session') || '.jsonl', false) FROM lake_entry WHERE readable AND "
+        "(lake_file_kind_of(rel) = 'main' OR rel = getvariable('named_session') || '.jsonl')").fetchall())
+    # 窓を session から決める問いは、mtime が発話より前でも名指しした file を照らす
+    named_query = NAMED_QUERIES.get(query)
+    keeps_named = named_query is not None and named_query.check_window_from_session
+    recent = sorted((e for e in entries if e["path"] in snapshot_files and (
+        window.since is None or e["mtime"] >= window.since or keeps_named and snapshot_files[e["path"]])),
+        key=lambda e: e["mtime"], reverse=True)
+    # 窓の中の record が無い file はどの条件にも当たらない。path ごとに走査を繰り返す前に 1 度で外す
+    paths = [e["path"] for e in recent if _holds_window_record(con, e["path"], window)]
+    if not paths:
+        raise _empty_window()
+    con.execute("SET VARIABLE snapshot_paths = ?", [paths])
     snapshot = source.schema()
     missing: list[str] = []
     unchecked_meta = [entry for entry in snapshot.get("subagent_meta", []) if not _meta_path_appears(con, entry)]
@@ -666,10 +703,28 @@ def _run_named_query_once(selection: _LakeSelection, population: tuple[str, ...]
                           params: dict[str, str], transcript: str | None, agent: str | None, session: str | None,
                           window: Window, consumer: str, source: TranscriptSource,
                           current_read_paths: tuple[str, ...] | None = None) -> dict:
-    con, entries, unreadable_dirs = open_lake(selection, population, transcript, agent, session, source)
+    con, entries, unreadable_dirs = open_lake(selection, population, transcript, agent, session, source,
+                                              since=window.since if query.prunes_by_window else None)
     meta: dict[str, Any] = {}
     try:
-        absent_optional, absent_counted = check_snapshot(con, entries, window, name, source)
+        outside = con.execute("SELECT getvariable('files_outside_window')").fetchone()[0]
+        pruned = {} if outside is None else {"files_outside_window": outside}
+        check = window
+        if query.check_window_from_session and window == Window():
+            check = Window(*con.execute("SELECT min(ts_epoch), max(ts_epoch) FROM lake_port_message").fetchone())
+        try:
+            absent_optional, absent_counted = check_snapshot(con, entries, check, name, source)
+        except Stopped as stopped:
+            if stopped.kind == "schema_mismatch":
+                try:
+                    counts = _degradation(con, unreadable_dirs)
+                except duckdb.Error:
+                    # 補足の集計に失敗しても、照合で特定した欠落と復旧方法を返す。
+                    pass
+                else:
+                    if counts.get("unread_records"):
+                        stopped.detail.update(degradation=counts, **pruned)
+            raise
         degradation = _degradation(con, unreadable_dirs)
         contract = query.contract
         if current_read_paths is not None or (
@@ -683,7 +738,7 @@ def _run_named_query_once(selection: _LakeSelection, population: tuple[str, ...]
         else:
             built = query.build(QueryRun(con, window, params,
                                          lambda sql, binds: _run_sql(con, sql, window, params, binds),
-                                         _resolve_repo, meta))
+                                         _resolve_repo, meta, degradation))
             columns = list(built[0]) if built else []
             rows = [tuple(row[column] for column in columns) for row in built]
         # 成果物は最後に書く。後の工程が止まると、path を返せない file が残る
@@ -691,7 +746,7 @@ def _run_named_query_once(selection: _LakeSelection, population: tuple[str, ...]
         path = _write_result(consumer, name, columns, rows, contract, meta)
         counted = {} if absent_counted is None else {"absent_counted_paths": absent_counted}
         return {"path": str(path), "rows": len(rows), "absent_optional_paths": absent_optional, **counted,
-                "degradation": degradation, **({"meta": meta} if meta else {})}
+                "degradation": degradation, **pruned, **({"meta": meta} if meta else {})}
     except duckdb.Error as error:
         raise _lake_change(error, con) or _stop_on_named_query_failure(error) from error
 

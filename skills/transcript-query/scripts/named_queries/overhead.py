@@ -239,4 +239,4 @@ CONTRACT: Mapping[str, object] = {
     ],
 }
 
-QUERY = NamedQuery(contract=CONTRACT, build=_build)
+QUERY = NamedQuery(contract=CONTRACT, build=_build, prunes_by_window=True)

@@ -112,7 +112,7 @@ ${CLAUDE_SKILL_DIR}/scripts/check-instruction-text.py lint <対象 file>
 
 呼び出し元が invoke 直前の同じ turn で `省く` と宣言していれば、どちらも起動せずに手順 5 へ進み、手順 5 の報告に `検証省略: 呼び出し元の宣言` と書く。宣言が無ければ、下の各 subagent の条件で起動する。
 
-各役から独立した最終報告を受け取る。Agent tool で起動する場合、結果を受け取るだけの役に `name` を付けない。
+各役から独立した最終報告を受け取る。Agent tool がないときは、同じ提供元の独立した担当に役の定義を渡す条件と手順を [agent-routing の「担当が替わっても守る条件」](../agent-routing/SKILL.md#担当が替わっても守る条件) で確認する。Agent tool で起動する場合、結果を受け取るだけの役に `name` を付けない。
 
 - **検証 subagent**: 書いた file の文面を component 別 reference に照らし、当たる設計 doc があれば (`設計 doc は後段` の宣言が無いとき) その設計 doc にも照らす。条件なしで起動する。`swat-skills:harness-component-reviewer` の役に頼む
 - **構造 reviewer**: 書いた内容の**配置**が正しいかを harness 全体の中で見る。この invoke が新規作成か、当てたパッチに追加・外出しがあれば、対象が 1 ファイルでも 1 つ起動する。無ければ起動せず、手順 5 の報告に `構造レビュー省略: 配置が新しく決まるパッチなし` と書く — 書き換え・削除・統合と、報告だけにしたパッチ (分割を含む) は既存の行の置き場を変えないので、配置を見る対象が無い。`swat-skills:harness-structure-reviewer` の役に頼む

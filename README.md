@@ -159,7 +159,7 @@ Agent tool 経由で skill やメインの Claude から委譲される、専用
 | `harness-component-reviewer` | Claude Code harness の component 1 種 (skill / CLAUDE.md / rules / hook / settings / agent 定義など) の file を、呼び出し元が渡す reference に照らして読み、違反と改善余地を findings の JSON で返す読み取り専用 subagent。 |
 | `harness-structure-reviewer` | Claude Code harness に書いた file の配置・統廃合・統治構造を、呼び出し元が渡す reference と harness 全体の一覧に照らして読み、構造提案を JSON で返す読み取り専用 subagent。 |
 | `cl-author` | 並列 CL 実装の CL 計画の 1 行を受け、その行の CL を出し、レビューの出力を CL へ投稿するまでを受け持つ subagent。 |
-| `cl-babysitter` | 並列 CL 実装で既に出た CL への用件を 1 つ受け、その用件を CL に反映するまでを受け持つ subagent。 |
+| `cl-babysitter` | 並列 CL 実装で既に出た CL への用件をまとめて受け、CL に反映するまでを受け持つ subagent。 |
 | `implementer` | 渡された担当範囲の変更を委ねる側の作業ツリーに書いて commit し、受け入れ条件ごとの判定と証拠を返す subagent。 |
 | `transcript-auditor` | skill の実呼出 transcript 1 件を読み、渡された監査基準 checklist に照らした逸脱と、工程ごとの境界 (最初と最後の record の uuid) と手戻りを決まった形式で報告する subagent。 |
 <!-- /generated:agents -->

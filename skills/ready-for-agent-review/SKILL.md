@@ -21,9 +21,9 @@ issue N 件 (1 件以上) の本文と triage コメントを、対象 repo の�
 
 - **検査者の入力**。手順 1 で実際に検査に使う本文を `<N>.body` に置く。案の file があればそのバイト列を複製し、案がなければこの回で保存した正規化結果から `jq -j '.body'` で書き出す。この回の絶対 path を指定して `jq -Rs . <本文の file>` を Bash で実行し、その出力を本文として検査する。JSON の文字列を読み戻せば末尾の改行も比較できる。手順 2〜4 に渡す本文も同じものを使う。
 - **規範の確認と反証の振り分け**。手順 2 の確認に渡す prepared file と手順 4 の manifest は今回の dir 内に作る。それぞれ絶対 path を引数にして Bash の別の呼出しで実行し、その stdout を tool の結果に出す。file にも残す場合は `set -o pipefail` の下で `tee` を使う。再照合や振り分けのやり直しでは、最後に有効になった各結果を使う。手順 4 は空の候補一覧でも同じ。
-- **返答**。手順 5 の issue 別ブロックは既存の書式で返す。判定役は受け取った返答を逐語で保存する。
+- **返答**。手順 5 の issue 別ブロックは既存の書式で返す。返答の全文は逐語のまま今回の dir に残す。
 
-取りまとめ役は `swat-skills:transcript-query` の named query `review-execution` に、判定役を起こした親 session の id、起動時の skill 名、その回に割り当てた dir の絶対 path を渡す。判定役が置いた成果物だけで実行を判断しない。出力の `transcript` がこの判定役の実行先を指し、`invocation` が一つに決まることを確かめる。実行記録上の Skill 引数から置き場・番号・入力参照を確認する。同じ起動の後に、当該 issue の本文を読んだ Bash の成功出力、規範確認と振り分けを実際に起動した Bash の成功出力がこの順で揃うことを確認する。コマンドには今回の入力の絶対 path が必要。本文は実行出力の JSON 文字列から `jq -j .` で復元し、その回の実入力として返す。規範の未確認項目が空であり、振り分けの件数・節が実際に受けた返答と対応することを確かめる。伏せ字、切り詰め、記録の欠落や読み取り失敗で照合できない場合は、回・issue・照合できない箇所を返す。
+取りまとめ役は `swat-skills:transcript-query` の named query `review-execution` に、判定役を起こした親 session の id、起動時の skill 名、その回に割り当てた dir の絶対 path を渡す。dir に置かれた成果物だけで実行を判断しない。出力の `transcript` が、判定役がその回に Skill を invoke した担当として返した者 (判定役自身か、判定役が検査のために起こした担当の agent id) の実行先を指し、`invocation` が一つに決まることを確かめる。実行記録上の Skill 引数から置き場・番号・入力参照を確認する。同じ起動の後に、当該 issue の本文を読んだ Bash の成功出力、規範確認と振り分けを実際に起動した Bash の成功出力がこの順で揃うことを確認する。コマンドには今回の入力の絶対 path が必要。本文は実行出力の JSON 文字列から `jq -j .` で復元し、その回の実入力として返す。規範の未確認項目が空であり、振り分けの件数・節が dir に残した返答と対応することを確かめる。伏せ字、切り詰め、記録の欠落や読み取り失敗で照合できない場合は、回・issue・照合できない箇所を返す。
 
 ## 1. issue を読む
 
@@ -92,6 +92,8 @@ script が決めるのは機械で決まる分だけで、次は読んで決め�
 
 ## 4. 全候補に反証を当てる
 
+反証者を起こす前に `${CLAUDE_SKILL_DIR}/../claude-config-reference/references/wait-for-report.md` を Read し (同じ context で Read 済みなら読み直さない)、そのとおりに起こして待つ。反証者の待ちには、同書の「待つ時間の上限」を当てる。
+
 反証の返答は、手順の後半で `swat-skills:transcript-query` が取り出す。手順 2 で規範の読み取りを確認できた issue の候補だけを反証に回す。
 
 手順 3 で全 issue から出た候補すべてに、1 件につき独立した `refuter` に反証を頼む。対象 repo が許し、要求性能・読み取り専用の権限・定義の手順と出力を守る別の担当も使える。自身で代行しない。全件に当てるのは、提案がそのまま issue 本文へ反映されうるため。反証を経ない指摘が混ざると、誤った修正が本文に入るか、承認する人が指摘ごとに確からしさを確かめ直すことになる。
@@ -142,6 +144,7 @@ refuted: <true / false>
 3. 返った成果物の path を `${CLAUDE_SKILL_DIR}/scripts/save-refuter-reply.py <返答の dir> --artifact <成果物の path> --candidate <候補の id>` に通す。`redact-reply` の成果物には必ず `--refuter-id <起動前に割り当てた担当の識別子>` を付ける。script は `<候補の id>.json` を書き、既にある file は上書きしない。呼び出しの誤り (file が既にある・候補の id の形・`--refuter-id` の過不足・返答の dir が無い) で exit 1 になったら、`reply_error` にせず、stderr の理由を直して保存し直す
 4. 次のどれかに当たった候補は、返答を写さずに、manifest の `reply_error` に括弧の中の理由を書く — 返答の代わりを作らない
    - 担当が error を返したか、原本の取得・伏せ字処理が失敗した (実際の理由)
+   - 返答を待つ時間が `wait-for-report.md` の上限に達した (経過時間と反証者の識別子。終了を確かめるまで当て直さない)
    - named query が `reply_unfinished` で止まった、または `transcript_unreadable` 以外の `cause` の `agent_transcript_unavailable` で止まった (`stopped` と、あれば `cause`)
    - named query が `stopped` の JSON なしに 0 以外で終えたか、保存の script が呼び出しの誤りでない理由で exit 1 になった (stderr)
    - named query がほかの `stopped` で止まり、transcript-query の返り値の読み方に従って直して問い直しても答えが無い (`stopped`)
@@ -187,7 +190,7 @@ issue 置き場: <置き場> (<呼び出し元の指定 / 宣言 / 宣言が指�
 #### <軸番号> <指摘の 1 文>
 - issue 側 / 規範: <指摘と同じ形>
 - 反証の結果を得られなかった理由: <error の要旨、または返った形>
-- 次の手順: 同じ issue でこの skill を invoke し直す (反証は全候補にやり直される)
+- 次の手順: 同じ issue でこの skill を invoke し直す (反証は全候補にやり直される。理由が待つ上限なら、反証者 <識別子> の終了を確かめてから)
 ```
 
 ヘッダの 3 つの件数は `sort-refutations.py` の最後の出力の `counts` を写し、節は `sections` に並んだ見出しだけを置く。人の決定を照合した候補には、置いた節で根拠の file の絶対 path も返す。指摘が 0 件なら `### 指摘` に「該当なし」と書く。

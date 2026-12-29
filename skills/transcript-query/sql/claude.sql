@@ -120,17 +120,263 @@ SELECT path, lake_file_kind_of(substr(path, getvariable('lake_root_length') + 2)
 FROM lake_parsed
 WHERE is_record;
 
+-- 窓のどこかで path を確認できても、同じ窓に別の形が混ざりうる。本文が空なら、既知の付随情報の
+-- ほかに値が残るかを見る。JSON Pointer で key を 1 段だけ引き、未知の値自体は返さない。
+CREATE MACRO lake_extra_value(payload, known) AS
+    coalesce(len(list_filter(list_filter(json_keys(payload), lambda key: NOT list_contains(known, key)), lambda k:
+        json_extract_string(payload, '/' || replace(replace(k, '~', '~0'), '/', '~1')) NOT IN ('', '[]', '{}'))) > 0, false);
+
+CREATE MACRO lake_unread_text(item) AS
+    json_type(item, '$.text') IS DISTINCT FROM 'VARCHAR'
+    OR CASE WHEN json_extract_string(item, '$.text') = '' THEN lake_extra_value(item, ['type', 'text', 'citations']) ELSE false END;
+
+CREATE MACRO lake_unread_result_parts(parts) AS
+    len(list_filter(parts, lambda part:
+        CASE coalesce(json_extract_string(part, '$.type'), 'text')
+            WHEN 'text' THEN lake_unread_text(part)
+            WHEN 'image' THEN false
+            WHEN 'document' THEN false
+            WHEN 'tool_reference' THEN false
+            ELSE true END)) > 0;
+
+-- REPL の結果がどの呼出しに属するかは、同じ記録にある結果が 1 つのときだけ分かる。
+CREATE MACRO lake_result_fallback(result) AS
+    CASE WHEN json_type(result) = 'VARCHAR' THEN json_extract_string(result, '$')
+         WHEN json_type(result, '$.stdout') = 'VARCHAR' THEN json_extract_string(result, '$.stdout')
+         WHEN json_type(result, '$.file.content') = 'VARCHAR' THEN json_extract_string(result, '$.file.content')
+    END;
+
+-- 出力を返す問いに影響しない欄。content や message は、それだけでは tool を特定できない。
+-- 同じ形に未知の欄が増えた場合も検出するため、組を確認してから既知の欄だけを除く。
+CREATE MACRO lake_result_fields(fields) AS
+    CASE
+        WHEN list_has_all(fields, ['file', 'type']) THEN ['type', 'file']
+        WHEN list_has_all(fields, ['filePath', 'userModified']) THEN
+            ['filePath', 'type', 'content', 'userModified', 'structuredPatch', 'originalFile', 'oldString',
+             'newString', 'replaceAll', 'contentNotInModelContext', 'staleRecovered', 'staysPartialView']
+        WHEN list_contains(fields, 'numFiles') AND list_has_any(fields, ['mode', 'filenames', 'countIsComplete']) THEN
+            ['mode', 'numFiles', 'content', 'numLines', 'totalLines', 'numMatches', 'filenames', 'totalFiles',
+             'totalMatches', 'countIsComplete', 'truncated', 'appliedLimit', 'appliedOffset', 'timedOut', 'durationMs']
+        WHEN list_has_all(fields, ['agentId', 'status']) THEN
+            ['agentId', 'status', 'isAsync', 'outputFile', 'resolvedModel', 'prompt', 'description', 'canContinueAgent',
+             'canReadOutputFile', 'agentType', 'content', 'adviceNotes', 'handback', 'harnessNoteCount',
+             'harnessSectionHash', 'harnessTailCount', 'pageCounts', 'reportPointer', 'savedFilesNote', 'toolStats',
+             'toolsUsed', 'totalDurationMs', 'totalTokens', 'totalToolUseCount', 'usage', 'agent_id', 'agent_type',
+             'color', 'is_splitpane', 'model', 'name', 'plan_mode_required', 'team_name', 'teammate_id',
+             'tmux_pane_id', 'tmux_session_name', 'tmux_window_name']
+        WHEN list_has_all(fields, ['inputSchema', 'name']) THEN ['description', 'inputSchema', 'name', 'call']
+        WHEN list_has_all(fields, ['url', 'code']) THEN ['bytes', 'code', 'codeText', 'durationMs', 'result', 'url']
+        WHEN list_has_all(fields, ['query', 'searchCount']) THEN ['durationSeconds', 'query', 'results', 'searchCount']
+        WHEN list_has_all(fields, ['results', 'total']) THEN ['results', 'total']
+        WHEN list_has_all(fields, ['task_id', 'task_type']) THEN ['command', 'message', 'task_id', 'task_type']
+        WHEN list_has_all(fields, ['worktreeBranch', 'worktreePath']) THEN
+            ['action', 'message', 'originalCwd', 'originalCwdMissing', 'restoredCwd', 'worktreeBranch', 'worktreePath', 'sandboxNote']
+        WHEN list_has_all(fields, ['message', 'pin']) THEN ['message', 'pin', 'resumedAgentId', 'revivedAgentId', 'queuedForAgent']
+        WHEN list_has_all(fields, ['message', 'success']) THEN ['message', 'msg_id', 'routing']
+        WHEN list_has_all(fields, ['commandName', 'success']) THEN ['commandName', 'allowedTools']
+        WHEN list_has_all(fields, ['listing', 'sections']) THEN ['listing', 'notes', 'sections']
+        WHEN list_has_all(fields, ['confirmationId', 'confirmationUrl']) THEN ['confirmationId', 'confirmationUrl', 'expiresAt']
+        WHEN list_has_all(fields, ['humanSchedule', 'nextFireAt']) THEN
+            ['durable', 'humanSchedule', 'id', 'nextFireAt', 'otherOneShots', 'recurring']
+        ELSE []
+    END;
+
+-- MCP の data と messages は中の key の組まで照合する。
+CREATE MACRO lake_mcp_data_fields(fields) AS
+    CASE WHEN list_has_all(fields, ['body', 'commentId']) THEN
+             ['appliedContentFormat', 'body', 'commentId', 'jsmCommentType', 'message']
+         WHEN list_has_all(fields, ['comments', 'startAt', 'total']) THEN
+             ['appliedContentFormat', 'comments', 'isLast', 'maxResults', 'startAt', 'total']
+         ELSE ['transitions'] END;
+
+CREATE MACRO lake_mcp_result_fields(result, fields) AS
+    CASE WHEN list_contains(fields, 'data') AND json_type(result, '$.data') = 'OBJECT'
+              AND NOT lake_extra_value(json_extract(result, '$.data'), lake_mcp_data_fields(json_keys(result, '$.data')))
+         THEN ['data']
+         WHEN list_contains(fields, 'messages') AND json_type(result, '$.messages') = 'ARRAY'
+              AND len(list_filter(json_transform(json_extract(result, '$.messages'), '["JSON"]'), lambda msg:
+                  NOT coalesce(list_has_all(json_keys(msg), ['text', 'ts', 'user']), false)
+                  OR lake_extra_value(msg, ['text', 'thread_ts', 'ts', 'user']))) = 0
+         THEN ['messages']
+         ELSE [] END;
+
+-- fields を lambda に束縛し、形の候補ごと・key ごとに大きな JSON を解釈し直さない。
+CREATE MACRO lake_extra_result_value(result) AS
+    list_transform([json_keys(result)], lambda fields:
+        lake_extra_value(result, list_concat(lake_result_fields(fields),
+            CASE WHEN list_has_any(fields, ['data', 'messages']) THEN lake_mcp_result_fields(result, fields) ELSE [] END,
+            ['stdout', 'interrupted', 'success', 'is_error', 'answers', 'runId', 'commandName',
+             'isImage', 'noOutputExpected', 'exitCode', 'gitOperation', 'dangerouslyDisableSandbox',
+             'returnCodeInterpretation', 'exitMeaning', 'backgroundTaskId', 'backgroundOutputPath',
+             'bashEditDiff', 'timedOutAfterMs', 'backgroundCwdHint', 'staleReadFileStateHint'])))[1];
+
+CREATE MACRO lake_unread_structured(result) AS
+    CASE json_type(result)
+        WHEN 'ARRAY' THEN len(list_filter(json_transform(result, '["JSON"]'), lambda tool:
+            NOT coalesce(list_has_all(json_keys(tool), ['about', 'input', 'name']), false)
+            OR lake_extra_value(tool, ['about', 'input', 'name', 'call']))) > 0
+        WHEN 'OBJECT' THEN
+            json_type(result, '$.stdout') NOT IN ('VARCHAR', 'NULL')
+            OR json_type(result, '$.file.content') NOT IN ('VARCHAR', 'NULL')
+            OR lake_extra_value(json_extract(result, '$.file'),
+                 ['content', 'filePath', 'numLines', 'startLine', 'totalLines', 'notText',
+                  'base64', 'dimensions', 'originalSize', 'type'])
+            OR lake_extra_result_value(result)
+        ELSE json_type(result) NOT IN ('NULL', 'VARCHAR')
+    END;
+
+CREATE MACRO lake_unread_result(item, result, result_count, extra_body) AS
+    CASE
+        WHEN json_type(item, '$.tool_use_id') IS DISTINCT FROM 'VARCHAR' THEN true
+        WHEN json_type(item, '$.content') = 'VARCHAR' AND json_extract_string(item, '$.content') <> '' THEN false
+        WHEN json_type(item, '$.content') = 'ARRAY' AND lake_unread_result_parts(
+            json_transform(item -> '$.content', '["JSON"]')) THEN true
+        WHEN json_type(item, '$.content') NOT IN ('VARCHAR', 'ARRAY', 'NULL') THEN true
+        WHEN json_type(item, '$.content') = 'ARRAY' AND
+             list_has_any(json_extract_string(item, '$.content[*].type'), ['image', 'document', 'tool_reference']) THEN false
+        WHEN lake_flatten_result_text(item -> '$.content') <> '' THEN false
+        WHEN lake_result_fallback(result) <> '' THEN result_count <> 1
+        ELSE extra_body OR lake_extra_value(item, ['type', 'tool_use_id', 'content', 'is_error'])
+             OR lake_unread_structured(result)
+    END;
+
+CREATE MACRO lake_unread_blocks(blocks, result, extra_body) AS
+    len(list_filter(blocks, lambda item:
+        CASE json_extract_string(item, '$.type')
+            WHEN 'text' THEN lake_unread_text(item)
+            WHEN 'tool_result' THEN lake_unread_result(item, result,
+                len(list_filter(blocks, lambda b: json_extract_string(b, '$.type') = 'tool_result')), extra_body)
+            WHEN 'tool_use' THEN json_type(item, '$.input') IS DISTINCT FROM 'OBJECT'
+                              OR json_type(item, '$.name') IS DISTINCT FROM 'VARCHAR'
+                              OR json_type(item, '$.id') IS DISTINCT FROM 'VARCHAR'
+            WHEN 'image' THEN false
+            WHEN 'document' THEN false
+            WHEN 'tool_reference' THEN false
+            WHEN 'thinking' THEN false
+            WHEN 'redacted_thinking' THEN false
+            ELSE true END)) > 0;
+
+CREATE MACRO lake_unread_body(body, result, extra_body) AS
+    CASE json_type(body)
+        WHEN 'VARCHAR' THEN CASE WHEN json_extract_string(body, '$') = '' THEN extra_body ELSE false END
+        WHEN 'ARRAY' THEN CASE WHEN json_array_length(body) = 0 THEN extra_body
+                               ELSE lake_unread_blocks(json_transform(body, '["JSON"]'), result, extra_body) END
+        ELSE true
+    END;
+
+-- 実行環境の印は出力ではない。既知の key を先に除き、大きな本文を key の数だけ取り出さずに済ませる。
+CREATE MACRO lake_other_body(doc, raw_line) AS
+    lake_extra_value(doc.message, ['content', 'role', 'id', 'model', 'type', 'usage', 'stop_reason', 'stop_sequence'])
+    OR lake_extra_value(raw_line, list_concat(json_keys(getvariable('record_structure')::JSON),
+        ['userType', 'permissionMode', 'slug', 'requestId', 'agentId', 'promptId', 'isApiErrorMessage',
+         'entrypoint', 'isVirtual', 'turnCompanion', 'sandboxed', 'permissionDecision', 'remoteToolResult',
+         'toolResultScreened', 'visibleToRemoteClients', 'toolLimits', 'sourceToolAssistantUUID', 'isHelpersRead',
+         'toolUseResultStripped', 'hiddenToolUseIds', 'nestedSession', 'outsideTextTurn', 'rowSource', 'sentAtMs',
+         'turnOrigin', 'turnPosition', 'turnPromptId']));
+
+CREATE MACRO lake_hook_kind(kind) AS
+    kind IN ('hook_success', 'hook_additional_context', 'hook_cancelled', 'hook_system_message',
+             'hook_non_blocking_error', 'hook_blocking_error');
+
+CREATE MACRO lake_observed_attachment(kind) AS
+    lake_hook_kind(kind) OR kind IN ('queued_command', 'skill_listing', 'mcp_instructions_delta',
+                                   'agent_listing_delta', 'deferred_tools_delta', 'nested_memory');
+
+-- 提示名と注入量のどちらかが空なら、別の欄へ移った可能性を調べる。
+CREATE MACRO lake_empty_field(payload, field) AS
+    coalesce(json_extract_string(payload, field) IN ('', '[]', '{}'), true);
+
+CREATE MACRO lake_unread_attachment(a) AS
+    CASE json_extract_string(a, '$.type')
+        WHEN 'queued_command' THEN lake_unread_body(json_extract(a, '$.prompt'), NULL::JSON, true)
+        WHEN 'skill_listing' THEN
+            (lake_empty_field(a, '$.names') OR lake_empty_field(a, '$.content'))
+            AND lake_extra_value(a, ['type', 'names', 'content', 'digests', 'isInitial', 'skillCount'])
+        WHEN 'mcp_instructions_delta' THEN
+            (lake_empty_field(a, '$.addedNames') OR lake_empty_field(a, '$.addedBlocks'))
+            AND lake_extra_value(a, ['type', 'addedNames', 'addedBlocks', 'removedNames'])
+        WHEN 'agent_listing_delta' THEN
+            (lake_empty_field(a, '$.addedTypes') OR lake_empty_field(a, '$.addedLines'))
+            AND lake_extra_value(a, ['type', 'addedLines', 'addedTypes', 'builtInPluginTypes', 'builtInTypes',
+                                     'isInitial', 'removedTypes', 'showConcurrencyNote'])
+        WHEN 'deferred_tools_delta' THEN
+            (lake_empty_field(a, '$.addedNames') OR lake_empty_field(a, '$.readdedNames') OR lake_empty_field(a, '$.addedLines'))
+            AND lake_extra_value(a, ['type', 'addedNames', 'readdedNames', 'addedLines', 'removedNames', 'failedMcpServers',
+                                     'pendingMcpServers', 'wireHiddenNames', 'needsAuthMcpServers', 'needsAuthRedials',
+                                     'surfacedDefinitions', 'surfacedNames', 'searchMayBeAbsent', 'retractedTools',
+                                     'tellsReplacedAreGone'])
+        WHEN 'nested_memory' THEN lake_empty_field(a, '$.content.content') AND (
+            json_type(a, '$.content') IS DISTINCT FROM 'OBJECT'
+            OR lake_extra_value(a, ['type', 'path', 'displayPath', 'content'])
+            OR lake_extra_value(json_extract(a, '$.content'), ['content', 'contentDiffersFromDisk', 'path', 'type', 'globs', 'isRule', 'parent']))
+        ELSE lake_empty_field(a, '$.hookEvent') OR lake_empty_field(a, '$.hookName')
+             OR (json_extract_string(a, '$.type') IN ('hook_success', 'hook_non_blocking_error')
+                 AND (lake_empty_field(a, '$.command') OR lake_empty_field(a, '$.exitCode') OR lake_empty_field(a, '$.durationMs')))
+    END;
+
+-- 問いが読む種類と、答えに影響しない種類だけを既知とする。新しい種類は宣言するまで未確認。
+CREATE MACRO lake_unread_record(doc, raw_line) AS
+    CASE
+        WHEN doc."type" IN ('user', 'assistant') THEN
+            lake_unread_body(doc.message -> '$.content', doc.toolUseResult, lake_other_body(doc, raw_line))
+        WHEN doc."type" = 'attachment' THEN
+            CASE WHEN lake_observed_attachment(json_extract_string(doc.attachment, '$.type'))
+                 THEN lake_unread_attachment(doc.attachment)
+                 ELSE coalesce(json_extract_string(doc.attachment, '$.type'), '') NOT IN (
+                    -- 表示・設定・通知
+                    'output_style', 'poll_events', 'task_reminder', 'prompt_snapshot', 'compact_file_reference',
+                    'silent_turn_reminder', 'auto_mode', 'repl_mcp_servers', 'environment', 'date', 'model', 'language',
+                    'session_context', 'output_style_instructions', 'credential_org', 'remote_session_change',
+                    'instructions', 'auto_mode_rules', 'repl_mcp_needs_auth', 'command_permissions', 'edited_text_file',
+                    'invoked_skills', 'thinking_drop', 'deferred_tools_record', 'total_tokens_reminder', 'task_status',
+                    'critical_system_reminder', 'sandbox_instructions',
+                    'session_cron_carry', 'read_truncation_notice', 'plugin_note', 'skill_mention') END
+        WHEN doc."type" = 'system' THEN coalesce(doc.subtype, '') NOT IN (
+            'compact_boundary', 'local_command', 'stop_hook_summary', 'turn_duration', 'informational', 'api_error', 'permission_retry')
+        ELSE coalesce(doc."type", '') NOT IN (
+            'queue-operation',
+            -- 管理用の記録・設定・履歴の写し
+            'api-request-route', 'last-prompt', 'session-owner', 'atis-latch', 'mode', 'permission-mode', 'repl-mode',
+            'api-request-blob', 'ai-title', 'api-request', 'call-started', 'pr-link', 'file-history-delta', 'custom-title',
+            'agent-name', 'tools-used', 'file-history-snapshot', 'worktree-state', 'cost-state', 'api-request-shape',
+            'relocated', 'declined-call', 'progress', 'summary')
+    END;
+
+-- 未読の内訳。本文・引数を出さず、形式を直す手掛かりになる種類と照合先だけを残す。
+CREATE MACRO lake_type_label(value) AS
+    CASE WHEN regexp_full_match(value, '[a-zA-Z0-9_.-]{1,64}') THEN value ELSE '?' END;
+CREATE VIEW lake_unread_kinds AS
+SELECT lake_type_label(doc."type") AS kind,
+       CASE doc."type"
+           WHEN 'attachment' THEN lake_type_label(json_extract_string(doc.attachment, '$.type'))
+           WHEN 'system' THEN lake_type_label(doc.subtype)
+           WHEN 'user' THEN 'message'
+           WHEN 'assistant' THEN 'message'
+           ELSE 'unknown record'
+       END AS reason,
+       CASE WHEN doc."type" IN ('user', 'assistant') THEN
+           list_distinct(list_transform(json_extract_string(doc.message, '$.content[*].type'),
+                                        lambda t: lake_type_label(t))) END AS block_types,
+       count(*) AS records
+FROM lake_parsed WHERE CASE WHEN is_record THEN lake_unread_record(doc, raw_line) END
+GROUP BY ALL;
+
 -- 劣化の件数のうち file ごとに数える分。session の出来事の record だけが時刻を持つ。設定の記録などの種類は
 -- 時刻を持たないのが正常なので、欠損に数えない。
-CREATE VIEW lake_file_read AS
+CREATE VIEW lake_read_counts AS
 SELECT path,
        count(*) FILTER (WHERE is_record) AS records,
        count(*) FILTER (WHERE NOT is_record AND NOT blank) AS broken_lines,
-       count(*) FILTER (WHERE doc."type" IN ('user', 'assistant', 'attachment', 'system')
+       count(*) FILTER (WHERE CASE WHEN is_record THEN lake_unread_record(doc, raw_line) END) AS unread_records,
+       count(*) FILTER (WHERE (doc."type" IN ('user', 'assistant', 'system')
+                             OR (doc."type" = 'attachment' AND lake_observed_attachment(json_extract_string(doc.attachment, '$.type'))))
                           AND lake_ts_epoch(doc."timestamp") IS NULL) AS ts_missing_records,
        sum(line_bytes) AS bytes_read
 FROM lake_parsed
 GROUP BY path;
+
+CREATE VIEW lake_file_read AS
+SELECT * EXCLUDE (unread_records) FROM lake_read_counts;
 
 -- session の cwd の判定材料。全行を読むので lake_record を経ない。contains は key の解釈の前に行を絞る前置き。
 CREATE VIEW lake_port_session AS
@@ -217,15 +463,16 @@ CREATE MACRO lake_base_outcome(is_error, result_text, structured_result, denial_
     END;
 
 CREATE VIEW lake_port_tool_result AS
-SELECT path, line_seq, block_no, tool_use_id, denial_kind, full_text, structured_result,
+SELECT path, line_seq, ts_epoch, block_no, tool_use_id, denial_kind, full_text, structured_result,
        lake_base_outcome(is_error, full_text, structured_result, denial_kind) AS outcome_base,
        -- 拒否は is_error が真の結果にだけ載るので、ほかの結果の本文に正規表現を当てない。切る前の全文で見る
        CASE WHEN is_error IS TRUE THEN lake_is_permission_denial_text(full_text) ELSE false END AS is_permission_denial
 FROM (
-    SELECT path, line_seq, block_no, denial_kind,
+    SELECT path, line_seq, ts_epoch, block_no, denial_kind,
            coalesce(json_extract_string(block, '$.tool_use_id'), '') AS tool_use_id,
            CASE WHEN json_type(block, '$.is_error') = 'BOOLEAN' THEN json_extract_string(block, '$.is_error')::BOOLEAN END AS is_error,
-           lake_flatten_result_text(block -> '$.content') AS full_text,
+           coalesce(nullif(lake_flatten_result_text(block -> '$.content'), ''),
+                    CASE WHEN result_blocks = 1 THEN lake_result_fallback(structured_result) END, '') AS full_text,
            CASE WHEN result_blocks = 1 THEN structured_result END AS structured_result
     FROM lake_block
     WHERE record_type = 'user' AND json_extract_string(block, '$.type') = 'tool_result'
@@ -244,6 +491,27 @@ SELECT path, transcript_kind, line_seq, session_id, ts, ts_epoch, cwd, attributi
        coalesce(lake_json_int(message_doc, '$.usage.cache_read_input_tokens'), 0) AS cache_read_input_tokens
 FROM lake_record
 WHERE contains(raw_line, '"usage"') AND record_type = 'assistant' AND json_type(message_doc, '$.usage') = 'OBJECT';
+
+-- 同じ入力が user にも残れば user を採る。本文が同じ別の入力や再開先の写しはまとめない。
+CREATE VIEW lake_queued_prompt AS
+SELECT q.* REPLACE (
+    'user' AS record_type,
+    q.attachment_doc -> '$.prompt' AS message_content,
+    coalesce(q.prompt_source, 'queued') AS prompt_source,
+    q.is_meta OR lake_json_is_true(q.attachment_doc, '$.isMeta') AS is_meta,
+    json_type(q.attachment_doc, '$.origin') = 'OBJECT' OR q.origin_is_object AS origin_is_object,
+    coalesce(json_extract_string(q.attachment_doc, '$.origin.kind'), q.origin_kind) AS origin_kind,
+    coalesce(json_extract_string(q.attachment_doc, '$.origin.name'), q.origin_name) AS origin_name
+)
+FROM lake_record q
+ANTI JOIN (
+    SELECT path, nullif(lake_line_text(line, '$.uuid'), '') AS input_id
+    FROM lake_line
+    WHERE contains(line, '"promptSource"') AND lake_line_text(line, '$.type') = 'user'
+) u ON u.path = q.path AND u.input_id =
+       coalesce(nullif(json_extract_string(q.attachment_doc, '$.source_uuid'), ''), q.record_uuid)
+WHERE contains(q.raw_line, '"queued_command"') AND q.record_type = 'attachment'
+  AND json_extract_string(q.attachment_doc, '$.type') = 'queued_command';
 
 -- user と assistant の record。prompt_source と origin_kind と origin_name の NULL は key が無いことを表す。
 CREATE VIEW lake_port_message AS
@@ -266,8 +534,11 @@ FROM (
     FROM (
         SELECT *, CASE WHEN json_type(message_content) = 'ARRAY'
                        THEN json_transform(message_content, '["JSON"]') END AS blocks
-        FROM lake_record
-        WHERE record_type IN ('user', 'assistant')
+        FROM (
+            SELECT * FROM lake_record WHERE record_type IN ('user', 'assistant')
+            UNION ALL
+            SELECT * FROM lake_queued_prompt
+        )
     )
 );
 
@@ -466,7 +737,7 @@ SELECT path, transcript_kind, line_seq, session_id, ts, ts_epoch, cwd, attachmen
        lake_json_is_true(attachment_doc, '$.timedOut') AS timed_out,
        coalesce(json_extract_string(attachment_doc, '$.toolUseID'), '') AS tool_use_id
 FROM lake_attachment
-WHERE attachment_type IN ('hook_success', 'hook_cancelled', 'hook_additional_context', 'hook_system_message');
+WHERE lake_hook_kind(attachment_type);
 
 -- session に提示された名前。除去は追わない — 分母の定義が「一度でも提示された」だから。
 CREATE VIEW lake_presented_name AS

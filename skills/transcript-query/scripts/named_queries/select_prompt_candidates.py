@@ -73,7 +73,7 @@ CONTRACT = {
         "repo_count でも別の repo に数える。条件 repo には section repo の値をそのまま渡す。"
         "消えた cwd は実在する祖先で解決するので、祖先の repo の中で別の clone を使っていた prompt が混ざりうる",
         "母集団は mart と同じく main session の transcript だけ",
-        "時刻の欠けた record は保守的に窓の中へ倒す。record は dedup しない",
+        "時刻の欠けた record は保守的に窓の中へ倒す (files_outside_window に数えた file の record は読まないので入らない)。record は dedup しない",
     ],
 }
 
@@ -220,4 +220,5 @@ def _build(run: QueryRun) -> list[dict]:
             *(_prompts.section("candidate", candidate) for candidate in candidates)]
 
 
-QUERY = NamedQuery(contract=CONTRACT, params={"repo": "cwd", "min_chars": "60", "limit": ""}, build=_build)
+QUERY = NamedQuery(contract=CONTRACT, params={"repo": "cwd", "min_chars": "60", "limit": ""}, build=_build,
+                   prunes_by_window=True)

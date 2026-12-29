@@ -1,6 +1,6 @@
 {
   "repo": "cursor/plugins",
-  "resolved_commit": "ecaecf2a4bcdf75d2e0ebfcd3a20dcdbcb2320a8",
+  "resolved_commit": "572c11662fb2a377c3704d21a73bd0ab1034459f",
   "skills": [
     "add-dictation",
     "add-read-aloud",
@@ -55,6 +55,7 @@
     "no-prose",
     "orchestrate",
     "origin-api",
+    "personalize-with-prosocial",
     "port-github-app-to-origin",
     "poteto-help",
     "poteto-mode",

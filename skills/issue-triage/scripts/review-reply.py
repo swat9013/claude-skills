@@ -7,8 +7,9 @@
 
 usage: review-reply.py <返答の file> --invoked <N>=<回数> [<N>=<回数> ...]
 
-返答の file は `swat-skills:ready-for-agent-review` の返答を逐語で写したもの。回数はその issue で invoke した回数
-(まとめての 1 回目を 1 と数える。1 か 2)。
+返答の file は `swat-skills:ready-for-agent-review` の返答を逐語で写したもの。回数はその issue の検査を起動した回数
+(`SKILL.md` §3「検査の起動」の数え方で、検査役を起こした回と、呼び出し元の会話で invoke した回の和。まとめての 1 回目を
+1 と数える。1 か 2)。
 
 ## 出力
 
@@ -121,7 +122,7 @@ def parse_invoked(values: list[str]) -> list[tuple[int, int]]:
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("file", type=Path, help="返答を逐語で写した file")
-    p.add_argument("--invoked", nargs="+", required=True, help="<N>=<invoke した回数>")
+    p.add_argument("--invoked", nargs="+", required=True, help="<N>=<検査を起動した回数>")
     return p.parse_args(argv)
 
 

@@ -62,7 +62,7 @@ def judge(stdin_text: str) -> NoReturn:
     if not any(paths):
         deny(f"書き込み先 (file_path / notebook_path) を payload から読めなかったため停止した (fail-closed) [{hook_name()}]")
     if any(matches_any_line(SENSITIVE_PATH, WIN32_SAME_FILE_SUFFIX.sub("", path)) for path in paths):
-        deny("機密ファイルへの書き込みは禁止。値の書き換えは人に依頼する")
+        deny(f"機密ファイルへの書き込みは禁止。値の書き換えは人に依頼する [{hook_name()}]")
     passthrough()
 
 

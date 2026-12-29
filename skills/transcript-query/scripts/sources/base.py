@@ -49,6 +49,8 @@ class TranscriptSource:
     detects_runtime: Callable[[], bool] = lambda: False
     read_instruction: str = "Read tool で 対象 file の絶対 path を開き、本文を読む。"
     help_text: str = ""
+    # JSON を解釈する式は chunk ごとに thread の数だけ領域を持つ。
+    threads: int = 4
 
     @property
     def sql(self) -> Path:

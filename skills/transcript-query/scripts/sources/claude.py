@@ -43,6 +43,8 @@ def _session_transcript(lake: Path, session_id: str) -> str:
 
 SOURCE = TranscriptSource(
     name="claude",
+    # 未読の判定で本文と別の欄を同時に解釈する。4 並列だと大きな行が続くときに 4 GB を超える。
+    threads=2,
     product="Claude Code",
     transcript_noun="transcript",
     default_lake=lambda: config_dir() / "projects",

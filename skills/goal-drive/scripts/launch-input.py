@@ -9,7 +9,7 @@
         [--parent <親の宛先>] [--prev-report <file>] [--task-file <file>] [--attach <file> <出典>]...
     launch-input.py cl-babysitter --plan <計画の記録> --row <行の名前> --request <issue 参照>=<file>... --out <file>
         --cl-url <URL> [--cl-number <番号>] (--prev-report <file> | --no-prev-report)
-        --task-kind <用件の種類> --origin <human|parent> --task-file <file>
+        --task <用件の種類> <human|parent> <file>...
         [--merge-branch <branch>... --check-command <コマンド>...] [--attach <file> <出典>]...
 
 呼び出し元が渡すのは、script が導けないものだけにする。共通の規則の path・CL 計画の全行・branch・分岐元と target・issue 参照の
@@ -22,10 +22,11 @@
 - `--no-prev-report`: CL エージェントが出していない CL で、前の最終報告が存在しないとき。無いことを入力に書く
 - `--cl-number`: CL の番号。URL の末尾の数字から読めるなら省ける。番号の無い tracker では「無い」と書く。
   URL から読める番号と違えば止まる
-- `--task-file`: 用件の本文。cl-author では、`--attach` の本文を何に使うかを書いて添える
-- `--origin`: 用件が人の依頼の中継 (human) か、親の指示 (parent) か
+- `--task`: 出た CL への用件の種類・出どころ (人の依頼の中継は human、親の指示は parent)・本文の file。1 回の起動に渡す
+  用件の数だけ繰り返す
+- `--task-file`: cl-author だけの引数。`--attach` の本文を何に使うかを書いて添える
 - `--merge-branch` / `--check-command`: 取り込む branch と、取り込んだ後に通す検査のコマンド (commit と push の hook が
-  検査を担うなら、そう書く)。複数あれば引数を繰り返す。用件の種類が「前段 branch か target の取り込み」なら両方が必須
+  検査を担うなら、そう書く)。複数あれば引数を繰り返す。用件の種類が「前段 branch か target の取り込み」の用件があれば両方が必須
 - `--attach`: 用件が使う本文の file (人の答え・ほかの行から返った依頼など) と、その出典
 
 起動の入力を `--out` の file に書き (既にあれば上書きする)、起動の prompt にする文を stdout に出す。
@@ -41,8 +42,8 @@ invariant:
 3. 行の issue のどれかか、`own_request` の印がある行の元の依頼に原文が無いか、行に無い issue の原文を渡されたら exit 1。同じ file を 2 つの issue の原文にしたときと、
    原文が JSON で、その `number` が参照の番号と違うときも同じ
 4. 共通の規則の file か、最終報告の 1 行目の表を引けなければ exit 1
-5. cl-babysitter の必須の引数 (CL の URL・前の最終報告かその不在・用件・用件の種類・依頼の出どころ) が欠けるか、値が空なら exit 2
-6. CL の番号を URL から読めず `--cl-number` も無いか、両方あって食い違うか、取り込みの用件に取り込む branch か検査のコマンドが無いか、`--attach` があるのに
+5. cl-babysitter の必須の引数 (CL の URL・前の最終報告かその不在・用件) が欠けるか、値が空か、用件の種類か出どころが定まった語でなければ exit 2
+6. CL の番号を URL から読めず `--cl-number` も無いか、両方あって食い違うか、取り込みの用件に取り込む branch か検査のコマンドが無いか、cl-author で `--attach` があるのに
    `--task-file` が無ければ exit 1
 """
 
@@ -158,9 +159,11 @@ def build(a: argparse.Namespace) -> tuple[str, str]:
     if a.prev_report:
         _read(a.prev_report, "前の最終報告", problems)
     task = _read(a.task_file, "用件", problems) if a.task_file else ""
+    for i, (_, _, path) in enumerate(a.task, 1):
+        _read(Path(path), f"用件 {i} の本文", problems)
     for path, _ in a.attach:
         _read(Path(path), "用件が使う本文", problems)
-    if a.attach and not a.task_file:
+    if a.attach and not (a.task_file or a.task):
         problems.append("用件: --attach の本文を何に使うかを書いた --task-file が渡されていない")
 
     facts = [f"- 共通の規則の file: {COMMON_RULES}", f"- 行の名前: {row['name']}"]
@@ -178,13 +181,13 @@ def build(a: argparse.Namespace) -> tuple[str, str]:
         elif in_url and number != in_url.group(1):
             problems.append(f"CL の番号: --cl-number {number} が URL の番号と違う ({a.cl_url})")
         facts += [f"- CL の番号: {number}", f"- CL の URL: {a.cl_url}", f"- {branch_line}"]
-        facts += [f"- 用件の種類: {a.task_kind}", f"- 用件の出どころ: {ORIGINS[a.origin]}"]
-        if a.task_kind == CONFLICT:
+        kinds = {kind for kind, _, _ in a.task}
+        if CONFLICT in kinds:
             _read(CONFLICT_PLAYBOOK, "conflict の解消の playbook", problems)
             facts.append(f"- playbook: {CONFLICT_PLAYBOOK}")
         for option, label, values in (("--merge-branch", "取り込む branch", a.merge_branch), ("--check-command", "検査のコマンド", a.check_command)):
             facts += [f"- {label}: {value}" for value in values]
-            if not values and a.task_kind == MERGE:
+            if not values and MERGE in kinds:
                 problems.append(f"{label}: 用件の種類「{MERGE}」には {option} が要る")
         if a.no_prev_report:
             facts.append("- 前の最終報告: 無い (CL エージェントが出していない CL)")
@@ -200,6 +203,9 @@ def build(a: argparse.Namespace) -> tuple[str, str]:
     sections = ["# 起動の入力", "\n".join(facts), "## 依頼の原文 (全部 Read する)", "\n".join(requests)]
     if task:
         sections += ["## 用件", task.strip()]
+    if a.task:
+        listed = [f"{i}. {kind} / 出どころ: {ORIGINS[origin]} / 本文: {Path(path).absolute()}" for i, (kind, origin, path) in enumerate(a.task, 1)]
+        sections += ["## 用件 (本文の file を全部 Read する)", "\n".join(listed)]
     if a.attach:
         sections += ["## 用件が使う本文 (逐語で使う)", "\n".join(f"- {Path(p).absolute()} (出典: {source})" for p, source in a.attach)]
     sections += ["## CL 計画の全行", f"```json\n{json.dumps(plan, ensure_ascii=False, indent=2)}\n```", table]
@@ -236,19 +242,24 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         r.add_argument("--out", type=Path, required=True)
         prev = r.add_mutually_exclusive_group(required=responds)
         prev.add_argument("--prev-report", type=Path)
-        r.add_argument("--task-file", type=Path, required=responds)
         r.add_argument("--attach", type=_text, nargs=2, metavar=("FILE", "出典"), action="append", default=[])
         if not responds:
+            r.add_argument("--task-file", type=Path)
             r.add_argument("--parent", type=_text, default="main")
+            r.set_defaults(task=[])
         else:
+            r.set_defaults(task_file=None)
             prev.add_argument("--no-prev-report", action="store_true")
             r.add_argument("--cl-url", type=_text, required=True)
             r.add_argument("--cl-number", type=_text)
             r.add_argument("--merge-branch", type=_text, action="append", default=[])
             r.add_argument("--check-command", type=_text, action="append", default=[])
-            r.add_argument("--task-kind", choices=TASK_KINDS, required=True)
-            r.add_argument("--origin", choices=ORIGINS, required=True)
-    return p.parse_args(argv)
+            r.add_argument("--task", type=_text, nargs=3, metavar=("種類", "出どころ", "FILE"), action="append", required=True)
+    args = p.parse_args(argv)
+    for kind, origin, _ in args.task:
+        if kind not in TASK_KINDS or origin not in ORIGINS:
+            p.error(f"--task の種類は {' / '.join(TASK_KINDS)}、出どころは {' / '.join(ORIGINS)}: {kind} {origin}")
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:

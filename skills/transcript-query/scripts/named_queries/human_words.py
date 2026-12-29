@@ -24,18 +24,28 @@ CONTRACT = {
         "shown": "条件 shown に 1 を渡したときだけ載る。直前の人の言葉より後、この行より前に、agent が人に向けて書いた本文を"
                  "改行でつないだもの。無ければ空文字。既知の秘密の形は伏せてある",
     },
+    "meta": {
+        "excluded_notices": "自動の通知として行から除いた発話の件数 (count) と、元の record を指す ref の並び (refs。読み順。prompt の行の "
+                            "ref と同じ形)。本文は返さない。人が通知を引用した発話や貼った通知もここに入る。元の record に uuid が無いか重複すると、ref から 1 つに決まらない",
+    },
     "notes": [
-        "手入力の発話は、手入力 prompt の mart (scan-prompts) が採る user record と同じものだけを行にする。"
+        "手入力の発話は作業中の割り込みも含め、手入力 prompt の mart (scan-prompts) と同じ基準で採る。"
+        "Claude Code で同じ入力が通常の発話にも残れば、通常の発話の位置と ref を使う。"
         "tool の結果・hook などの注入・slash command の展開・会話の要約・端末の multiplexer (hc) が打ち込んだ文 (`<hc>` か "
-        "`<hc from=…>` を含む文) は行にならない。端末へ直接打ち込まれた文と、対話の session の起動の引数の prompt は、"
+        "`<hc from=…>` を含む文) と、全体が logbook の到着の通知 (`logbook <相手>:<番号>`。相手は英小文字で始まる英小文字・数字・`_`) の形の発話は行にならない。"
+        "この 2 つは meta の excluded_notices に載る。端末へ直接打ち込まれた文と、対話の session の起動の引数の prompt は、"
         "別の agent が渡したものでも行になる",
+        "印の無い自動の依頼は人の文と見分けられないので行になる。送り手を記録しない入力元の行を人の承認や答えに使うときは、"
+        "人が入力したと確認できた発話だけを使う",
         "inbox の text は、Inbox が session に渡した本文から、先頭の案内と末尾の案内の行を除いたもの。人の文のほかに、"
         "Inbox が付ける回答数・`Answers to your questions` の節 (問いと答え)・agent への注意の文が残る",
         "inbox の行になるのは、Inbox が人の文だと示して渡した turn だけ。agent の message・Inbox からの通知・絵文字だけの反応は行にならない。"
         "Claude Code の session だけが持つ",
         "答えの無い問いは行にならない。答えに人が添えた notes は行にしない",
         "母集団は名指しした session の main の transcript だけ",
-        "観測窓は形式の照合の範囲で、行の絞り込みには使わない",
+        "観測窓は形式の照合の範囲で、行の絞り込みには使わない。窓を渡さなければ、名指しした session の最初の発話から最後の発話までを窓にして、lake の main の record で照合する。"
+        "間の外の record と時刻の無い record は照合に入らないので、lake 全体を照らすときと比べて、"
+        "止まるはずの問いが返ることも、返るはずの問いが schema_mismatch で止まることもある",
     ],
 }
 
@@ -68,8 +78,12 @@ def _build(run: QueryRun) -> list[dict]:
     if run.params["shown"] not in ("", "1"):
         raise Stopped("bad_argument", "--param shown は 1 を渡すか省いてください")
     ordered: list[tuple[tuple[int, int], dict]] = []
+    notices: list[tuple[int, str]] = []
     for row in run.select(PROMPT_SQL):
-        if _prompts.verdict(row) == _prompts.ACCEPTED:
+        reason = _prompts.verdict(row)
+        if reason in _prompts.NOTICE_REASONS:
+            notices.append((row["line_seq"], row["record_uuid"]))
+        if reason == _prompts.ACCEPTED:
             # 採否は前後の空白を落とした本文で決め、行には落とす前の本文を載せる
             ordered.append(((row["line_seq"], 0), {"ref": row["record_uuid"], "kind": "prompt", "timestamp": row["ts"],
                                                     "question": None, "text": "\n".join(row["text_blocks"])}))
@@ -82,6 +96,7 @@ def _build(run: QueryRun) -> list[dict]:
                         {"ref": f"{row['record_uuid']}:{row['question_no']}", "kind": "answer", "timestamp": row["ts"],
                          "question": row["question"], "text": row["answer"]}))
     ordered.sort(key=lambda item: item[0])
+    run.meta["excluded_notices"] = {"count": len(notices), "refs": [ref for _line, ref in sorted(notices)]}
     if run.params["shown"]:
         _add_shown(run, ordered)
     return [row for _key, row in ordered]
@@ -96,4 +111,5 @@ def _add_shown(run: QueryRun, ordered: list[tuple[tuple[int, int], dict]]) -> No
         after = line_seq
 
 
-QUERY = NamedQuery(contract=CONTRACT, params={"session_id": None, "shown": ""}, build=_build, named_session_id="session_id")
+QUERY = NamedQuery(contract=CONTRACT, params={"session_id": None, "shown": ""}, build=_build, named_session_id="session_id",
+                   check_window_from_session=True)

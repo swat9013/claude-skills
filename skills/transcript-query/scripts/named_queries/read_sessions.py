@@ -98,4 +98,4 @@ CONTRACT = {
     ],
 }
 
-QUERY = NamedQuery(contract=CONTRACT, params={"paths": None}, build=_build)
+QUERY = NamedQuery(contract=CONTRACT, params={"paths": None}, build=_build, prunes_by_window=True)

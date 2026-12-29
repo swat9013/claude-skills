@@ -771,6 +771,7 @@ def check(cl: Cl, remote: str, recorded_head: str | None, pending: list[str], ma
 
 
 JUDGMENT_HEADING = "人が判断すること"
+JUDGMENT_NUMBER = re.compile(r"\*\*件\s*(\d+)\*\*")
 JUDGMENT_TITLE = re.compile(rf"{JUDGMENT_HEADING}(?:\s*[(（]\s*\d+\s*件\s*[)）])?")
 CLASSIFICATION = "設計・規範の変更:"
 
@@ -806,6 +807,36 @@ def _judgment_error(item: SyntaxTreeNode) -> dict | None:
     return None
 
 
+def _defined_judgment_numbers(lists: list[SyntaxTreeNode]) -> set[str]:
+    """回答済みの件も含め、リストの番号ではなく項目冒頭の件番号を使う。"""
+    numbers = set()
+    for block in lists:
+        for item in block.children:
+            if not item.children or item.children[0].type != "paragraph":
+                continue
+            if match := JUDGMENT_NUMBER.match(item.children[0].children[0].content):
+                numbers.add(match[1])
+    return numbers
+
+
+def _misplaced_judgments(section: list[SyntaxTreeNode], defined_numbers: set[str]) -> list[SyntaxTreeNode]:
+    """番号付きリストの外で件を始めた段落・箇条・見出しを返す。件内の選択肢は調べない。"""
+    misplaced = []
+    for block in section:
+        if block.type not in ("paragraph", "bullet_list", "heading"):
+            continue
+        for node in block.walk():
+            if node.type not in ("paragraph", "heading"):
+                continue
+            text = node.children[0].content
+            if match := JUDGMENT_NUMBER.match(text):
+                if match[1] not in defined_numbers:
+                    misplaced.append(node)
+            elif node.type == "heading" and re.match(r"(?:\d+[.)]|件\s*\d+)", text):
+                misplaced.append(node)
+    return misplaced
+
+
 def _judgment_errors(body: str) -> list[dict]:
     errors = []
     blocks = SyntaxTreeNode(COMMONMARK.parse(body)).children
@@ -816,8 +847,7 @@ def _judgment_errors(body: str) -> list[dict]:
             continue
         section = blocks[start + 1:end]
         lists = [b for b in section if b.type == "ordered_list"]
-        misplaced = [b for b in section if b.type == "heading"
-                     and re.match(r"(?:\d+[.)]|件\s*\d+)", b.children[0].content)]
+        misplaced = _misplaced_judgments(section, _defined_judgment_numbers(lists))
         if not lists and not misplaced:
             prose = [b.children[0].content for b in section if b.type == "paragraph"]
             absent = r"(?:該当)?なし(?:[。 、]|$)|.*(?:判断|件|残り)[はが](?:ない|無い|残っていない)(?:。|$)"

@@ -40,28 +40,30 @@ SELECT line_seq, session_id, cwd, ts_epoch
 FROM lake_port_session
 WHERE session_id <> '' AND cwd <> '';
 
+-- 形式を読めなかった記録も数える入力元は、共通の列に unread_records を加えた view を先に作る。
+-- 同じ走査で数え、判定のない入力元に 0 件と報告しない。
+CREATE VIEW IF NOT EXISTS lake_read_counts AS SELECT * FROM lake_file_read;
+
 -- 観測の劣化の件数。読んだ file・record・壊れた行は population の母集団で数える。
 -- 置き場の判定に当たらない file は main にも subagent にも属さないので母集団を問わず数え、
 -- workflow の進行ログは劣化ではないので別の件数に出す。
 -- 読んだ行が 1 つも残らなかった file も数えるので、file の一覧を起点にする。
 CREATE VIEW lake_degradation AS
 WITH read_files AS (
-    SELECT f.path, f.size_bytes, coalesce(r.records, 0) AS records, coalesce(r.broken_lines, 0) AS broken_lines,
-           coalesce(r.ts_missing_records, 0) AS ts_missing_records, coalesce(r.bytes_read, 0) AS bytes_read
+    SELECT f.size_bytes, r.* EXCLUDE (path)
     FROM lake_file f
-    LEFT JOIN lake_file_read r ON r.path = f.path
+    LEFT JOIN lake_read_counts r ON r.path = f.path
     WHERE f.readable AND list_contains(getvariable('population'), f.transcript_kind)
 )
 SELECT
-    (SELECT count(*) FROM read_files) AS files_read,
-    (SELECT coalesce(sum(records), 0) FROM read_files) AS records,
-    (SELECT coalesce(sum(broken_lines), 0) FROM read_files) AS broken_lines,
-    (SELECT coalesce(sum(ts_missing_records), 0) FROM read_files) AS ts_missing_records,
-    (SELECT count(*) FROM read_files WHERE size_bytes - bytes_read > 1) AS undecodable_files,
+    count(*) AS files_read,
+    coalesce(sum(COLUMNS('^(records|broken_lines|ts_missing_records|unread_records)$')), 0) AS "\1",
+    count(*) FILTER (WHERE size_bytes - coalesce(bytes_read, 0) > 1) AS undecodable_files,
     (SELECT count(*) FROM lake_file
      WHERE NOT readable AND list_contains(getvariable('population'), transcript_kind)) AS unreadable_files,
     (SELECT count(*) FROM lake_file WHERE file_kind = 'unrecognized') AS unrecognized_nested_files,
-    (SELECT count(*) FROM lake_file WHERE file_kind = 'workflow_journal') AS workflow_journal_files;
+    (SELECT count(*) FROM lake_file WHERE file_kind = 'workflow_journal') AS workflow_journal_files
+FROM read_files;
 
 CREATE VIEW lake_tool_use AS
 SELECT path, transcript_kind, line_seq, block_no, raw_line, record_uuid, is_sidechain, session_id, ts, ts_epoch, cwd,
@@ -130,11 +132,17 @@ SELECT * FROM lake_file_usage
 QUALIFY message_id IS NULL
      OR row_number() OVER (PARTITION BY message_id ORDER BY output_tokens DESC, path DESC, line_seq DESC) = 1;
 
--- main の session で agent が人に向けて書いた本文。tool の呼び出しと思考は text_blocks に入らない
+-- 親子の agent の発話。tool の呼び出しと思考は text_blocks に入らない。
+CREATE VIEW lake_agent_message AS
+SELECT path, line_seq, record_uuid, session_id, ts_epoch, text_blocks, is_sidechain
+FROM lake_port_message
+WHERE role = 'assistant';
+
+-- main の session で agent が人に向けて書いた本文。
 CREATE VIEW lake_agent_text AS
 SELECT path, line_seq, text_blocks
-FROM lake_port_message
-WHERE role = 'assistant' AND NOT is_sidechain;
+FROM lake_agent_message
+WHERE NOT is_sidechain;
 
 -- 手入力 prompt の判定材料。形の解釈は adapter が持ち、発話の分類は問いの側に置く。
 CREATE VIEW lake_user_prompt AS
