@@ -162,7 +162,7 @@ WHERE role IN ('user', 'assistant') AND (words IS NOT NULL OR item_kind IS NOT N
 -- shell の command は文字列か引数の配列で、配列は空白でつないで command に持ち上げる。
 CREATE VIEW lake_port_tool_call AS
 SELECT path, transcript_kind, line_seq, 0::BIGINT AS block_no, raw_line, record_uuid, false AS is_sidechain,
-       session_id, ts, ts_epoch, cwd, '' AS attribution_skill,
+       session_id, ts, ts_epoch, cwd, '' AS attribution_skill, false AS is_inner,
        coalesce(json_extract_string(p, '$.call_id'), '') AS tool_use_id,
        coalesce(json_extract_string(p, '$.name'), CASE WHEN item_kind = 'local_shell_call' THEN 'local_shell' END, '') AS tool,
        tool_input,

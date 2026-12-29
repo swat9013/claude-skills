@@ -41,7 +41,10 @@ QUERY = NamedQuery(
             "outcome": "対応する結果の成否。結果なしは null",
             "output": "結果の本文。空で結果が一意なら、標準出力、Read の本文、文字列の結果を補う。出力なしは空文字、結果なしは null",
         },
-        "notes": ["既知の形の秘密は伏せる。伏せ字や切り詰めで照合できない場合は証拠に使わない。"],
+        "notes": ["既知の形の秘密は伏せる。伏せ字や切り詰めで照合できない場合は証拠に使わない。",
+                  "Claude Code を非対話 (claude -p) で起動した session の subagent は、成否の印を省いた読める結果の outcome を "
+                  "success と推定する。結果の記録そのものから非対話の起動を確かめられる場合に限る "
+                  "(Claude Code 2.1.356〜2.1.358 の記録で確かめた)。"],
     },
     params={"session_id": None, "skill": None, "run_dir": None},
     named_session_id="session_id",

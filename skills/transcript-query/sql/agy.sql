@@ -161,7 +161,7 @@ WITH expanded AS (
     )
 )
 SELECT path, transcript_kind, line_seq, block_no, raw_line, record_uuid, false AS is_sidechain,
-       session_id, ts, ts_epoch, cwd, '' AS attribution_skill,
+       session_id, ts, ts_epoch, cwd, '' AS attribution_skill, false AS is_inner,
        planner_key || ':' || block_no AS tool_use_id,
        coalesce(json_extract_string(call_doc, '$.name'), '') AS tool,
        tool_input,

@@ -21,7 +21,7 @@
 --   view lake_file_read: file ごとの record・壊れた行・時刻の欠けた record・読んだバイト数
 --   view lake_port_session: session の cwd を観測した行 (Session)
 --   view lake_port_message: user と assistant の発話 (Message)。text_blocks は本文の text の並び
---   view lake_port_tool_call: tool の呼出し (ToolCall)。tool_input は入力の object、command などは照合の対象に持ち上げた値
+--   view lake_port_tool_call: tool の呼出し (ToolCall)。tool_input は入力の object、command などは照合の対象に持ち上げた値、is_inner は REPL の中から呼んだ記録
 --   view lake_port_tool_result: tool の結果 (ToolResult)。outcome_base は success / error / user-reject / unknown
 --   view lake_port_token_usage: 応答の使用量 (TokenUsage)。同じ message_id の行は同じ応答の書きかけを含む
 --   view lake_question_answer: 人が問いに選んだ答え。入力元が持たなければ行を持たない
