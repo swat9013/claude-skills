@@ -329,7 +329,7 @@ CREATE MACRO lake_hook_kind(kind) AS
              'hook_non_blocking_error', 'hook_blocking_error');
 
 CREATE MACRO lake_observed_attachment(kind) AS
-    lake_hook_kind(kind) OR kind IN ('queued_command', 'skill_listing', 'mcp_instructions_delta',
+    lake_hook_kind(kind) OR kind IN ('queued_command', 'plugin_note', 'skill_listing', 'mcp_instructions_delta',
                                    'agent_listing_delta', 'deferred_tools_delta', 'nested_memory');
 
 -- 提示名と注入量のどちらかが空なら、別の欄へ移った可能性を調べる。
@@ -339,6 +339,9 @@ CREATE MACRO lake_empty_field(payload, field) AS
 CREATE MACRO lake_unread_attachment(a) AS
     CASE json_extract_string(a, '$.type')
         WHEN 'queued_command' THEN lake_unread_body(json_extract(a, '$.prompt'), NULL::JSON, true)
+        WHEN 'plugin_note' THEN
+            lake_empty_field(a, '$.plugin') OR len(lake_json_strings(json_extract(a, '$.content'))) = 0
+            OR len(list_filter(json_extract(a, '$.content[*]'), lambda item: json_type(item) <> 'VARCHAR')) > 0
         WHEN 'skill_listing' THEN
             (lake_empty_field(a, '$.names') OR lake_empty_field(a, '$.content'))
             AND lake_extra_value(a, ['type', 'names', 'content', 'digests', 'isInitial', 'skillCount'])
@@ -382,7 +385,7 @@ CREATE MACRO lake_unread_record(doc, content, raw_line) AS
                     'instructions', 'auto_mode_rules', 'repl_mcp_needs_auth', 'command_permissions', 'edited_text_file',
                     'invoked_skills', 'thinking_drop', 'deferred_tools_record', 'total_tokens_reminder', 'task_status',
                     'critical_system_reminder', 'sandbox_instructions',
-                    'session_cron_carry', 'read_truncation_notice', 'plugin_note', 'skill_mention') END
+                    'session_cron_carry', 'read_truncation_notice', 'skill_mention') END
         WHEN doc."type" = 'system' THEN coalesce(doc.subtype, '') NOT IN (
             'compact_boundary', 'local_command', 'stop_hook_summary', 'turn_duration', 'informational', 'api_error', 'permission_retry')
         ELSE coalesce(doc."type", '') NOT IN (
@@ -583,6 +586,20 @@ ANTI JOIN (
 WHERE contains(q.raw_line, '"queued_command"') AND q.record_type = 'attachment'
   AND json_extract_string(q.attachment_doc, '$.type') = 'queued_command';
 
+-- turn の途中に plugin が渡した文。turn で届く plugin の文と同じ送り元の値に揃える。
+CREATE VIEW lake_plugin_note AS
+SELECT q.* REPLACE (
+    'user' AS record_type,
+    to_json(array_to_string(lake_json_strings(q.attachment_doc -> '$.content'), chr(10))) AS message_content,
+    coalesce(q.prompt_source, 'system') AS prompt_source,
+    true AS origin_is_object,
+    'plugin' AS origin_kind,
+    json_extract_string(q.attachment_doc, '$.plugin') AS origin_name
+)
+FROM lake_record q
+WHERE contains(q.raw_line, '"plugin_note"') AND q.record_type = 'attachment'
+  AND json_extract_string(q.attachment_doc, '$.type') = 'plugin_note';
+
 -- user と assistant の record。prompt_source と origin_kind と origin_name の NULL は key が無いことを表す。
 CREATE VIEW lake_port_message AS
 SELECT path, transcript_kind, lake_project_dir(path) AS project_dir, line_seq, record_uuid, session_id, ts, ts_epoch, cwd,
@@ -608,6 +625,8 @@ FROM (
             SELECT * FROM lake_record WHERE record_type IN ('user', 'assistant')
             UNION ALL
             SELECT * FROM lake_queued_prompt
+            UNION ALL
+            SELECT * FROM lake_plugin_note
         )
     )
 );

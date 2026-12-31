@@ -2,7 +2,7 @@
 
 人の言葉を写すか照らす呼び出し元は session の transcript の置き場を知らないので、session id から adapter が transcript を引く。
 手入力の発話の採否は手入力 prompt の mart と同じ判定を使い、答えの位置は view が持つ。ここが持つのは行の並べ方と、
-Plannotator Inbox の plugin が送った turn から人の返信を切り出す規則。
+Plannotator Inbox の plugin が送った文 (turn で届くものと、turn の途中に届くもの) から人の返信を切り出す規則。
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ CONTRACT = {
         "人が入力したと確認できた発話だけを使う",
         "inbox の text は、Inbox が session に渡した本文から、先頭の案内と末尾の案内の行を除いたもの。人の文のほかに、"
         "Inbox が付ける回答数・`Answers to your questions` の節 (問いと答え)・agent への注意の文が残る",
-        "inbox の行になるのは、Inbox が人の文だと示して渡した turn だけ。agent の message・Inbox からの通知・絵文字だけの反応は行にならない。"
+        "inbox の行になるのは、Inbox が人の文だと示して渡した文だけ。turn の途中に届いた返信も含む。agent の message・Inbox からの通知・絵文字だけの反応は行にならない。"
         "Claude Code の session だけが持つ",
         "答えの無い問いは行にならない。答えに人が添えた notes は行にしない",
         "母集団は名指しした session の main の transcript だけ",
@@ -55,7 +55,7 @@ ANSWER_SQL = "SELECT line_seq, record_uuid, ts, question_no, question, answer FR
 
 
 INBOX_ORIGIN = ("plugin", "plannotator")
-# Inbox は 1 つの turn に複数の返信をまとめることがある。どの返信も「Plannotator Inbox: <題> (<message id>)」の行で始まる
+# Inbox は 1 つの文に複数の返信をまとめることがある。どの返信も「Plannotator Inbox: <題> (<message id>)」の行で始まる
 INBOX_REPLY_START = re.compile(r"(?:^|\n)(?=Plannotator Inbox: [^\n]*\(msg_\w+\)\n)")
 # 2 行目の案内のうち、続く本文が人の文だと述べるものだけが持つ句
 INBOX_PERSON_WORDS = "as they wrote it"
@@ -63,7 +63,7 @@ INBOX_CLOSING = "\n\n[for context: read_thread"
 
 
 def _inbox_replies(row: dict) -> list[str]:
-    """Inbox の plugin が送った turn から、人の返信の本文を並び順に切り出す。Inbox の turn でなければ空。"""
+    """Inbox の plugin が送った文から、人の返信の本文を並び順に切り出す。Inbox の文でなければ空。"""
     if (row["origin_kind"], row["origin_name"]) != INBOX_ORIGIN or row["is_meta"] or row["is_sidechain"]:
         return []
     replies = []

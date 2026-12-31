@@ -98,6 +98,7 @@ Claude Code 自身の設定 (CLAUDE.md / permission / skill / MCP) を実際の�
 
 | skill | 起動 | 用途 |
 | --- | --- | --- |
+| `ideal-state` | コマンド | 目的と制約から対象全体の理想を描き、現状との差と、その差を生む構造を示す。 |
 | `ui-design` | コマンド / 自動 | UI の設計意図を対話で 1 枚にまとめ、実装に渡す仕様を決める。 |
 | `sud-design` | コマンド / 自動 | ドメインの設計意図を対話で 1 枚にまとめ、挙動の予測で確かめる。 |
 | `grill-with-docs` | コマンド / 自動 | 計画・設計を共有理解に至るまで問い詰め、決まった用語を用語集に、戻しにくい決定を ADR に、同じ種類の判断で再び使える決定を規範に、設計を変える決定を設計 doc に、issue の深掘りで決めた本文を issue に書き残す。 |
@@ -154,6 +155,7 @@ Agent tool 経由で skill やメインの Claude から委譲される、専用
 | `web-research` | WebSearch / WebFetch だけを持つ読み込み専用の Web 調査 subagent。 |
 | `adversarial-verifier` | 差分が宣言する主張 (仕様・要件・docstring・既存の契約・暗黙の主張) を、主張ごとに先に定めたオラクルに照らして壊しにいき、破れた主張を欠陥として返す攻撃役の subagent。 |
 | `design-judge` | 設計の相談で進行役から資料を受け取り、選択肢と前提の欠けを指摘してから、枝ごとに人に問うか閉じるかと、推奨か判断を返す。 |
+| `ideal-drafter` | 設計の相談で進行役から対象・目的・使う人・制約を受け取り、対象全体の理想と現状との差を描いて返す読み取り専用 subagent。 |
 | `refuter` | レビュー指摘・欠陥候補を 1 件受け取り、実コードの読解で反証が成立するかを判定する読み取り専用 subagent。 |
 | `reviewer` | 対象を読み、指摘を返す読み取り専用 subagent。 |
 | `harness-component-reviewer` | Claude Code harness の component 1 種 (skill / CLAUDE.md / rules / hook / settings / agent 定義など) の file を、呼び出し元が渡す reference に照らして読み、違反と改善余地を findings の JSON で返す読み取り専用 subagent。 |

@@ -9,7 +9,7 @@
 - **受ける**: [本文の書き換え](../../issue-tracker-operations/references/body-rewrite.md) の「基準の保存」で、人に示す本文を付属 file の置き場の新しい file に保存する。問いには issue・取得時刻・この版の本文・免除を求める指摘の全件を載せる。保存先を「答え待ち」のその問いに書く。人が先に許可したときも、対象の issue・本文の版・免除する指摘が特定できなければ、不明な点だけを判断待ちに積む。答えを受けてから取り直した本文で代用しない
 - **残す**: `record-template.md` の「合意と受け入れ」の形で記録する。同じ issue の最新の許可だけを使う。再開時も、同じ出典の同じ許可を重ねて書かない
 - **照らす**: 振り分け・CL 計画への追加・担当の起動・CL の ready 化・label を外す直前に、保存した版を基準に [本文の書き換えの「書き戻し」](../../issue-tracker-operations/references/body-rewrite.md#書き戻し) の手順 2 で今の本文と比べる。最新のコメントと検査結果も読み、本文への指摘を免除した箇所・論点と照らす。その issue を閉じる CL の状態も tracker で確かめる。照合できない間はその issue の実装を進めない
-- **失効**: 本文の変更か、ほかの指摘で許可は失効する。許可後にその issue を閉じる CL が merge されずに closed になったときも失効する。親が失効を記録し、元の本文に戻っても使わない。merge されずに閉じた場合は、閉じた理由の判断を triage に戻す。ほかは着手前なら通常の振り分けに戻し、実装中ならその行を止めて扱いを判断待ちに積む。draft の CL は ready にしない。ready の CL はそのままにし、答えが届くまで auto-merge に進めない
+- **失効**: 本文の変更か、ほかの指摘で許可は失効する。許可後にその issue を閉じる CL が merge されずに closed になったときも失効する。親が失効を記録し、元の本文に戻っても使わない。merge されずに閉じた場合は、閉じた理由の判断を triage に戻す。ほかは着手前なら通常の振り分けに戻し、実装中ならその行を止めて扱いを判断待ちに積む。draft の CL は ready にしない。ready の CL には [merge-check.md の「auto-merge の依頼を取り下げる」](../../review-stage/references/merge-check.md#auto-merge-の依頼を取り下げる) を当てる。答えが届くまで auto-merge に進めない
 - **進める**: 許可時の label を保ち、`ready-for-agent` は付けず、triage の成功に数えない。有効な許可で進める間と、その issue を閉じる CL が open の間は、triage や深掘りへ戻さない。issue が open で、閉じる CL が open でも merged でもなければ、手順 3 の `ready-for-agent` の項の名指しの集合に含める。follow-up は「follow-up issue の行き先」で計画に足す
 - **ready の後**: 親が tracker で、その issue を閉じる CL が ready (draft でない) と確かめる。その後に [状態の label の付け替え](../../issue-tracker-operations/references/state-label.md) で、まだ付いている許可時の状態の label だけを外す。失敗時の宛先は親。再開時も未反映なら続ける
 

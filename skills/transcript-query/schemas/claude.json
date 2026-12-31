@@ -70,6 +70,7 @@
     {"path": "attachment.source_uuid", "type": "VARCHAR", "parent": null},
     {"path": "attachment.origin.kind", "type": "VARCHAR", "parent": null},
     {"path": "attachment.origin.name", "type": "VARCHAR", "parent": null, "counted_by": ["human-words"]},
+    {"path": "attachment.plugin", "type": "VARCHAR", "parent": {"type": "attachment", "attachment.type": "plugin_note"}, "counted_by": ["human-words"]},
     {"path": "attachment.isMeta", "type": "BOOLEAN", "parent": null},
     {"path": "attachment.hookName", "type": "VARCHAR", "parent": {"type": "attachment", "attachment.type": "hook_success"}},
     {"path": "attachment.hookName", "type": "VARCHAR", "parent": {"type": "attachment", "attachment.type": "hook_additional_context"}},
@@ -104,7 +105,8 @@
     {"path": "message.content[].content[].text", "type": "VARCHAR", "parent": null},
     {"path": "message.content[].content[].type", "type": "VARCHAR", "parent": null},
     {"path": "attachment.content", "type": "JSON", "parent": {"type": "attachment", "attachment.type": "nested_memory"}},
-    {"path": "attachment.content", "type": "JSON", "parent": {"type": "attachment", "attachment.type": "skill_listing"}}
+    {"path": "attachment.content", "type": "JSON", "parent": {"type": "attachment", "attachment.type": "skill_listing"}},
+    {"path": "attachment.content", "type": "JSON", "parent": {"type": "attachment", "attachment.type": "plugin_note"}, "counted_by": ["human-words"]}
   ],
   "subagent_meta": [
     {"path": "toolUseId", "type": "VARCHAR", "parent": null},

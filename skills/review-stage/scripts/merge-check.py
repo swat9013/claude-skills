@@ -15,7 +15,7 @@ tracker を読み書きせず、merge もしない。項目 3 の人の答えの
 - `command --tracker gh|glab --number <N> --repo <CL の repo> --output <file>`: 標準出力だけを指定の file に保存する取得コマンドを 1 行で出す。標準エラーと終了コードは呼び出し元に返る
 - `check --cl <file> --remote <remote> --purpose delegated|ready|auto-merge [--recorded-head <SHA>]
   [--explicit-request] [--pending-output <file>]... [--human-label <label>] [--recheck-exit <N>]
-  [--evidence <file>] [--record-id <id> --state <file>]`:
+  [--request <id> <SHA>] [--permission <file>]... [--evidence <file>] [--record-id <id> --state <file>]`:
   CL の file (gh の `pr view --json` の形か glab の `mr view --comments --output json` の形。glab のコメントは `Notes` と `Discussions` の両方を読み、note の `id` で重ねを除く) と、これから投稿する
   保存したレビュー出力 (投稿の順に渡す) を読み、項目ごとの結果を出す。`--recorded-head` を渡したときだけ項目 6 を判定する
 - `lint --cl <file> --remote <remote> [--pending-output <file>]... [--human-label <label>]`: merge の判定でなく、PR へ載せる
@@ -46,7 +46,8 @@ tracker を読み書きせず、merge もしない。項目 3 の人の答えの
 - `ready` (ready にするときの判定): 宣言の `auto-merge を入れるか` が `観測だけ` か `入れる` のときだけ、項目 2〜5・7・8・10 を当て、
   `verdict` (`pass` / `人へ返す`)・`hits` (当たった項目の名前)・`line` (レビュー出力に書き足す判定の行) を出す。
   宣言が無いか `入れない` なら項目を当てず、`verdict` と `line` を null で出す
-- `auto-merge`: 宣言が `入れる` で、CL の target が既定 branch で、CL のコメントと渡した出力のうち投稿の印を持つ出力の最後の判定の行が `人へ返す` でないときだけ、項目 1〜10 を当て (`--recorded-head` 必須)、
+- `auto-merge`: 宣言が `入れる` で、CL の target が既定 branch で、投稿の印を持つコメントの最後の判定の行が
+  fence 外の `merge 判定: pass` であり、下の依頼と書き込み権限を確認できたときだけ、項目 1〜10 を当て (`--recorded-head` 必須)、
   `verdict`・`hits` と、merge してよいかの `merge` を出す。それ以外は項目を当てず、`merge` を false、
   `stop` に理由を出す
   証拠が通り、ほかの項目にも当たらなければ、投稿前は `record` にコメント本文を出す (merge は false)。
@@ -57,7 +58,12 @@ tracker を読み書きせず、merge もしない。項目 3 の人の答えの
 (既定 branch を引けない・値が読めない) ときは、stderr の 1 行目を `宣言を読めない:` で始めて exit 2 で止まる — 手順はこの頭で、
 宣言の値を知らないまま判定の行を書くかを分ける。
 `ready` と `auto-merge` の `verdict` は、当てた項目のどれにも当たらなければ `pass`。
-`auto-merge` が読む判定の行は、改名の前の綴り (`merge の前の確かめの判定: 問い直す`) も `人へ返す` として読む。
+`auto-merge` では改名前の `merge の前の確かめの判定: 通す` も pass と読む。投稿前の出力は受け付けない。
+毎回、受信した依頼のコメント id (gh の node id / glab の note id) と依頼時の完全な SHA を `--request` に渡す。
+CL の番号と照合し、取り込みで控えを更新した後も元の依頼からの差分を項目 6 の基準で確かめる。
+CL の作者、依頼者、投稿の印を持つ全コメントとその後の未レビューの記録の投稿者ごとに、対象 repo でその都度取得した
+権限の JSON を 1 人 1 file で `--permission` に渡す。GitHub は user.login と permission (write / admin)、
+GitLab は id と state (active) と access_level (30 / 40 / 50) を照合する。取得方法は references/merge-check.md。
 
 CL の file の鍵 (gh / glab): draft は `isDraft` / `draft`、head は `headRefOid` / `sha`、target は
 `baseRefName` / `target_branch`、コメントは `comments[]` / `Notes[]` と `Discussions[].notes[]` (glab は版によって
@@ -70,7 +76,8 @@ CL の file の鍵 (gh / glab): draft は `isDraft` / `draft`、head は `headRe
 既定 branch は `refs/remotes/<remote>/HEAD` が指す branch。宣言は既定 branch の版 (`<remote>/<既定 branch>` の file) から読み、
 CL の tree からは読まない。宣言の読み方: 見出しの語が `auto-merge` の見出し (大文字小文字と階層を問わない) から、次の同じ階層
 以上の見出しの直前までを節とし、太字の見出し語で始まる箇条 (`- **<見出し語>**: <値>`) の値を読む。`auto-merge を入れるか` は
-`入れない`・`観測だけ`・`入れる` のどれか (箇条が無ければ `入れない`)。path を挙げる箇条 (`保護 path に足す path`・
+`入れない`・`観測だけ`・`入れる` のどれか (箇条が無ければ `入れない`)。`auto-merge の実行先` は同じ行の名前を
+`declaration.executor` に返す (箇条が無いか空なら空文字列)。依頼に使い、判定には使わない。path を挙げる箇条 (`保護 path に足す path`・
 `repo の外へ出る変更の path`) の値は、その箇条の子の箇条に 1 つずつ並ぶ path (backtick を除く)。`検査し直すコマンド` の値は
 同じ行の code span の中身。読める形は次の 2 つの規則で決め、外れれば読めないとする。
 見出し語の行の規則: 節の行 (fence の外) のうち、行頭の字下げと印 (見出しの `#`・引用の `>`・表の `|`・箇条の印・強調の `*` と `_`・
@@ -121,10 +128,10 @@ path の並びの外の fence の中の行は例示として読まない。path 
   (`docs/agents/issue-tracker.md`。宣言では外せない) に当たる
 - 項目 8 (repo の外へ出る変更を含む): CL 自身の変更の path が、宣言の `repo の外へ出る変更の path` の path に当たる
 - 項目 9 (検査し直しが通らない): 宣言の `検査し直すコマンド` が無いか `<root>` を含まないか、`--recheck-exit` が渡されないか 0 でない。
-  または、投稿前のレビュー出力 (`--pending-output`) が渡されたか、下の invariant 8〜11 のどれかを確認できない
+  または、下の invariant 8〜11 のどれかを確認できない
 - 項目 10 (人が判断する件が残る): CL に `--human-label` (既定 `ready-for-human`) の label が付いている
 
-invariant (破ると exit 非 0 にするか、項目に当てる条件。項目の基準は上の定義が持つ):
+invariant (破ると exit 非 0 にするか、項目に当てるか、stop を返す条件。項目の基準は上の定義が持つ):
 
 1. 投稿の印を SKILL.md から読めなければ exit 2 (記憶の書式で判定しない)
 2. CL の head か `<remote>/<target>` が cwd の repo で commit に解決しないか、記録に挙がった commit の親が commit object の
@@ -142,6 +149,9 @@ invariant (破ると exit 非 0 にするか、項目に当てる条件。項目
 9. 接続が順序を保証するか、順序を保証しない接続なら宣言が入れ違いを受け入れる
 10. 停止しておらず、停止と解除を挟まず、直近の監視が正常で、正常な回の記録が時間内にある
 11. merge の直前に未取り消しの記録は今回の証拠と一致する 1 件だけで、取り消し先の不明なコメントが無く、その記録について状態を読み直している
+12. auto-merge では投稿済みの最後の判定を pass と確認できなければ停止する
+13. auto-merge では依頼コメントを一意に特定できず、または CL 番号・SHA が一致しなければ停止する (依頼後の target の取り込みは項目 6 に従う)
+14. auto-merge では上記の主体全員の書き込み権限を確認できなければ停止する
 """
 
 from __future__ import annotations
@@ -179,11 +189,12 @@ HEADING = re.compile(r"^(#{1,6})\s+(\S.*)$")
 DECLARATION_FILE = "docs/agents/issue-tracker.md"  # 宣言を持つ file。宣言では保護 path から外せない
 DECLARATION_HEADING = "auto-merge"
 KEY_MODE = "auto-merge を入れるか"
+KEY_EXECUTOR = "auto-merge の実行先"
 KEY_PROTECTED = "保護 path に足す path"
 KEY_EXTERNAL = "repo の外へ出る変更の path"
 KEY_RECHECK = "検査し直すコマンド"
 KEY_RACE = "停止と merge の入れ違い"
-DECL_KEYS = (KEY_MODE, KEY_PROTECTED, KEY_EXTERNAL, KEY_RECHECK, KEY_RACE)
+DECL_KEYS = (KEY_MODE, KEY_EXECUTOR, KEY_PROTECTED, KEY_EXTERNAL, KEY_RECHECK, KEY_RACE)
 PATH_KEYS = (KEY_PROTECTED, KEY_EXTERNAL)  # 値を子の箇条に挙げる見出し語
 LIST_MARK = r"(?:[-*+]|\d+[.)])"  # 宣言の箇条の印 (記号か番号)
 PROMPT_PREFIX = "`検査し直すコマンド` が読む path"  # plugin が文面を固定する促しの箇条の頭
@@ -313,6 +324,15 @@ class Cl:
     comments: list[str]  # 投稿の古い順
     labels: list[str] | None = None  # CL の file が label の鍵を持たなければ None
     comment_ids: list[str] = field(default_factory=list)  # comments と同じ順。gh の id / glab の note id
+    number: int | None = None
+    tracker: str = ""
+    author: str | int | None = None
+    comment_authors: list[str | int | None] = field(default_factory=list)
+
+
+def _author(note: dict, key: str) -> str | int | None:
+    author = note.get("author")
+    return author.get(key) if isinstance(author, dict) else None
 
 
 def read_cl(path: str) -> Cl:
@@ -328,7 +348,8 @@ def read_cl(path: str) -> Cl:
         notes = sorted(data["comments"] or [], key=lambda c: c.get("createdAt") or "")
         labels = [lb.get("name") or "" for lb in data["labels"] or []] if "labels" in data else None
         return Cl(bool(data["isDraft"]), data["headRefOid"], data["baseRefName"], data["body"] or "",
-                  [c.get("body") or "" for c in notes], labels, [str(c.get("id") or "") for c in notes])
+                  [c.get("body") or "" for c in notes], labels, [str(c.get("id") or "") for c in notes],
+                  data.get("number"), "gh", _author(data, "login"), [_author(c, "login") for c in notes])
     if "sha" in data and "iid" in data:
         keys = ("draft", "sha", "target_branch", "description")
         missing = [k for k in keys if k not in data]
@@ -348,7 +369,8 @@ def read_cl(path: str) -> Cl:
         notes.sort(key=lambda n: n.get("created_at") or "")
         labels = list(data["labels"] or []) if "labels" in data else None
         return Cl(bool(data["draft"]), data["sha"], data["target_branch"], data["description"] or "",
-                  [n.get("body") or "" for n in notes], labels, [str(n.get("id") or "") for n in notes])
+                  [n.get("body") or "" for n in notes], labels, [str(n.get("id") or "") for n in notes],
+                  data["iid"], "glab", _author(data, "id"), [_author(n, "id") for n in notes])
     raise Fatal(f"{path}: gh (headRefOid) の形でも glab (iid と sha) の形でもない")
 
 
@@ -920,10 +942,11 @@ class Declaration:
     recheck_command: str = ""
     found: bool = False  # 節があったか
     accepts_race: bool = False
+    executor: str = ""
 
     def as_dict(self) -> dict:
         return {"found": self.found, "mode": self.mode, "protected": self.protected, "external": self.external,
-                "recheck_command": self.recheck_command}
+                "recheck_command": self.recheck_command, "executor": self.executor}
 
 
 def default_branch(remote: str) -> str:
@@ -1004,6 +1027,8 @@ def parse_declaration(text: str) -> Declaration:
         if mode not in MODES:
             raise Fatal(f"{DECLARATION_UNREADABLE} {KEY_MODE} の値 {mode!r} が {'・'.join(MODES)} のどれでもない")
         decl.mode = mode
+    if KEY_EXECUTOR in values:
+        decl.executor = values[KEY_EXECUTOR][0]
     decl.protected = [p for p in values.get(KEY_PROTECTED, ("", []))[1] if p]
     decl.external = [p for p in values.get(KEY_EXTERNAL, ("", []))[1] if p]
     if KEY_RECHECK in values:
@@ -1172,8 +1197,67 @@ class Recheck:
         return errors, not recent, record
 
 
+def _writer(tracker: str, response: dict) -> str | int | None:
+    if tracker == "gh":
+        user = response.get("user")
+        if response.get("permission") in ("write", "admin") and isinstance(user, dict):
+            login = user.get("login")
+            if isinstance(login, str) and login and login == login.strip():
+                return login
+    elif tracker == "glab":
+        uid, level = response.get("id"), response.get("access_level")
+        if (type(uid) is int and uid > 0 and response.get("state") == "active"
+                and type(level) is int and level in (30, 40, 50)):
+            return uid
+    return None
+
+
+def _request_error(cl: Cl, marker: Marker, request: list[str] | None, permissions: list[str],
+                   recorded_head: str, target: str) -> str | None:
+    rounds = [i for i, body in enumerate(cl.comments) if marker.is_round(body)]
+    verdict = None
+    for i in rounds:
+        lines = cl.comments[i].splitlines()
+        visible = dict(_unfenced(lines))
+        for j, line in enumerate(lines):
+            if line.startswith((VERDICT_PREFIX.rstrip(), OLD_VERDICT_PREFIX.rstrip())):
+                verdict = visible.get(j)
+    if verdict not in (VERDICT_PREFIX + "pass", OLD_VERDICT_PREFIX + "通す"):
+        return "ready にするときの判定が pass と読めないので人へ返す"
+
+    if not request or not request[0] or cl.comment_ids.count(request[0]) != 1:
+        return "依頼のコメントを一意に確認できない"
+    index = cl.comment_ids.index(request[0])
+    sha = request[1]
+    if (type(cl.number) is not int or cl.number < 1 or not re.fullmatch("[0-9a-f]{40}", sha)
+            or cl.comments[index].splitlines() != [f"/auto-merge {cl.number} {sha}"]):
+        return "依頼の番号か SHA が一致しない"
+    if sha != recorded_head and (not _is_ancestor(sha, recorded_head) or any(
+            not _is_target_merge(s, target) for s in _rev_list(f"{sha}..{recorded_head}", f"^{target}"))):
+        return "依頼の後に控えた head が取り込み以外で変わった"
+
+    writers = set()
+    errors = []
+    for path in permissions:
+        writer = _writer(cl.tracker, _read_object(path, "--permission", errors))
+        if writer is None or writer in writers:
+            return "書き込み権限を確認できない: " + ("、".join(errors) or path)
+        writers.add(writer)
+    actors = [("CL の作者", cl.author), ("依頼者", cl.comment_authors[index])]
+    # 項目 4 は最後の巡の後の別コメントも記録に含める。
+    records = [i for i in range(rounds[-1] + 1, len(cl.comments)) if _record_lines(cl.comments[i])]
+    for i in rounds + records:
+        actors.append((f"コメント {i + 1} の投稿者", cl.comment_authors[i]))
+    actor_type = str if cl.tracker == "gh" else int
+    for role, actor in actors:
+        if type(actor) is not actor_type or actor not in writers:
+            return f"{role}の書き込み権限を確認できない"
+    return None
+
+
 def evaluate(cl_path: str, remote: str, purpose: str, recorded_head: str | None, pending: list[str],
-             human_label: str, recheck: Recheck, explicit_request: bool = False) -> dict:
+             human_label: str, recheck: Recheck, explicit_request: bool = False, *,
+             request: list[str] | None, permissions: list[str]) -> dict:
     """宣言を先に読み、判定を当てないと決まったら CL の file と投稿の印を読まずに返す。"""
     if purpose == "delegated":
         if explicit_request and recorded_head is None:
@@ -1204,18 +1288,15 @@ def evaluate(cl_path: str, remote: str, purpose: str, recorded_head: str | None,
         if cl.target != default:
             out["stop"] = f"CL の target ({cl.target}) が既定 branch ({default}) でない"
             return out
-        marker = read_marker(SKILL_MD)
-        try:
-            texts = cl.comments + [Path(p).read_text(encoding="utf-8") for p in pending]
-        except OSError as e:
-            raise Fatal(f"保存したレビュー出力を読めない: {e}") from e
-        outputs = [b for b in texts if marker.is_round(b)]
-        verdicts = [ln for body in outputs for ln in body.splitlines() if ln.startswith((VERDICT_PREFIX, OLD_VERDICT_PREFIX))]
-        if verdicts and verdicts[-1].startswith((VERDICT_PREFIX + RETURN, OLD_VERDICT_PREFIX + OLD_RETURN)):
-            out["stop"] = f"ready にするときの判定が {RETURN} ({verdicts[-1]})"
-            return out
         if recorded_head is None:
             raise Fatal("auto-merge には --recorded-head (控えた head の SHA) が要る")
+        if pending:
+            out["stop"] = "投稿前のレビュー出力は使えないので人へ返す"
+            return out
+        error = _request_error(cl, read_marker(SKILL_MD), request, permissions, recorded_head, f"{remote}/{default}")
+        if error:
+            out["stop"] = error
+            return out
         numbers = AUTO_MERGE_ITEMS
     if cl.labels is None:
         raise Fatal("CL の file に label の鍵が無い (command が出すコマンドで取り直す)")
@@ -1230,8 +1311,6 @@ def evaluate(cl_path: str, remote: str, purpose: str, recorded_head: str | None,
     items[8] = {"number": 8, "hit": bool(external), "evidence": external}
     if purpose == "auto-merge":
         evidence, out["stop_and_notify"], record = recheck.assess(decl, cl, base["target"], base["head"], paths)
-        if pending:
-            evidence.append("auto-merge に投稿前のレビュー出力は使えない")
         items[9] = {"number": 9, "hit": bool(evidence), "evidence": evidence}
     labelled = human_label in cl.labels
     items[10] = {"number": 10, "hit": labelled, "evidence": [f"label {human_label}"] if labelled else []}
@@ -1258,7 +1337,7 @@ def evaluate(cl_path: str, remote: str, purpose: str, recorded_head: str | None,
 def fetch_command(tracker: str, number: str, repo: str, output: str) -> str:
     args = [tracker, "pr" if tracker == "gh" else "mr", "view", number, "-R", repo]
     if tracker == "gh":
-        args += ["--json", "isDraft,headRefOid,baseRefName,body,comments,labels"]
+        args += ["--json", "isDraft,headRefOid,baseRefName,body,comments,labels,number,author"]
     else:
         args += ["--comments", "--output", "json"]
     return f"{shlex.join(args)} > {shlex.quote(output)}"
@@ -1283,7 +1362,9 @@ def main(argv: list[str]) -> int:
     k.add_argument("--remote", required=True)
     k.add_argument("--recorded-head", help="控えた head の SHA。渡したときだけ項目 6 を判定する")
     k.add_argument("--pending-output", action="append", default=[],
-                   help="これから投稿する保存したレビュー出力 (投稿の順)。auto-merge では項目 9 に当たる")
+                   help="これから投稿する保存したレビュー出力 (投稿の順)。auto-merge では停止する")
+    k.add_argument("--request", nargs=2, metavar=("ID", "SHA"), help="auto-merge の依頼コメントの id と依頼時の SHA")
+    k.add_argument("--permission", action="append", default=[], help="auto-merge の主体ごとの権限の JSON file")
     k.add_argument("--purpose", choices=("delegated", "ready", "auto-merge"), required=True)
     k.add_argument("--explicit-request", action="store_true",
                    help="delegated で、人がその CL の merge を言葉で頼んだ依頼 (記録に挙がった commit を項目 4 に当てない)")
@@ -1308,7 +1389,7 @@ def main(argv: list[str]) -> int:
             return 1 if errors else 0
         result = evaluate(args.cl, args.remote, args.purpose, args.recorded_head, args.pending_output,
                           args.human_label, Recheck(args.recheck_exit, args.evidence, args.record_id, args.state),
-                          args.explicit_request)
+                          args.explicit_request, request=args.request, permissions=args.permission)
     except Fatal as e:
         print(str(e), file=sys.stderr)
         return 2
