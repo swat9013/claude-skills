@@ -148,7 +148,7 @@ RE_REVIEW_LINE = "この差分は前巡のレビューへの修正です。修�
 RULE_REFS_FILE = "rule-refs.txt"
 RULE_TABLE_DOC = "README.md"
 # check-form.py の SECTIONS と同じ順。移行のテストで照合する。
-DESIGN_SECTIONS = ["目的", "大事にすること", "メンタルモデル", "構造", "選んだやり方"]
+DESIGN_SECTIONS = ["目的", "Tenets (価値の優先順位)", "Conceptual Model (概念モデル)", "構造", "Design Rationale (設計根拠)"]
 RULE_TABLE_HEAD = "設計規則"
 RULE_CHECK_COLUMN = "検査"
 RULE_BODY_COLUMN = "本文"

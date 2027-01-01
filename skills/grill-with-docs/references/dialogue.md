@@ -8,7 +8,7 @@ Skill tool で `swat-skills:grilling` と `swat-skills:domain-modeling` を呼�
 
 ## 設計 doc から始める
 
-初回の前に原則 leaf [principle-design-conformance.md](../../principle-index/references/leaves/principle-design-conformance.md) の「設計 doc の置き場の引き方」を Read する。対象 file の path に当たる設計 doc を読み、目的・価値の順・モデル・構造・選択のどこに効くかで設問を立てる。
+初回の前に原則 leaf [principle-design-conformance.md](../../principle-index/references/leaves/principle-design-conformance.md) の「設計 doc の置き場の引き方」を Read する。対象 file の path に当たる設計 doc を読み、目的・Tenets (価値の優先順位)・Conceptual Model (概念モデル)・構造・Design Rationale (設計根拠) のどこに効くかで設問を立てる。
 
 ADR や設計 doc の決定を変えないという推奨を出す前に、その回の案が触れる決定の該当文を開き、案の変更を一つずつ照合する。許される依存先が列挙で限定されていれば、列挙外の依存を足す案はその決定を変える枝として扱う。決定を変えない推奨には、照合した該当文を逐語で引き、出典 (file:line かリンクと見出し) と、案がその文を満たす理由を添える。該当文を確認できないときは、決定への影響が未確認だと示す。
 

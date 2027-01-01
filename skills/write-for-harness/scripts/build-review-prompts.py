@@ -68,7 +68,10 @@ VERIFY_HEAD = """component: {component}
 
 reference が公式 docs の確認を求めていても、外部の確認を試みず reference に書かれた内容の範囲で判定する。
 """
-SCOPE_LINE = "レビューするのは、次の行範囲と、その範囲が他の行と食い違いを生む箇所だけ: {ranges}"
+SCOPE_LINE = (
+    "行範囲の指定がない file は全行をレビューする。"
+    "指定がある file でレビューするのは、次の行範囲と、その範囲が他の行と食い違いを生む箇所だけ: {ranges}"
+)
 VERIFY_DESIGN = """照らす設計 doc (1 行に `<置き場> | <索引> | <照らすレビュー対象>`。索引があれば索引から読む file を決め、空なら置き場の全体を読む):
 {design_docs}
 

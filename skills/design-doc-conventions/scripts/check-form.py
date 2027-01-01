@@ -8,7 +8,7 @@
 1. UTF-8 で復号した全文を Unicode code point で数える。見出し・空白・図・末尾の改行も
    含め、正規化しない (CRLF は 2 字)。上限ちょうどまで通す。既定は 2,000 字。
 2. 本文直下の H2 は雛形の 5 節を順に 1 回ずつ置く。図の中の文字列は見出しに数えない。
-   各節には見出し以外の本文を置き、メンタルモデルには空でない文字の図 (言語なし、または text の code fence) を置く。
+   各節には見出し以外の本文を置き、Conceptual Model (概念モデル) には空でない文字の図 (言語なし、または text の code fence) を置く。
 3. REPO (既定 cwd) の docs/agents/domain.md に H2「設計 doc の字数上限」があれば
    次の本文直下の H1 または H2 までの本文を上限とする。重複と、正の十進整数だけの本文になっていない宣言は検査不能。
 4. 入力を読めなければ検査不能。宣言の file が無いときは既定の上限を使う。
@@ -28,7 +28,7 @@ from markdown_it.token import Token
 
 DEFAULT_LIMIT = 2000
 
-SECTIONS = ["目的", "大事にすること", "メンタルモデル", "構造", "選んだやり方"]
+SECTIONS = ["目的", "Tenets (価値の優先順位)", "Conceptual Model (概念モデル)", "構造", "Design Rationale (設計根拠)"]
 LIMIT_HEADING = "設計 doc の字数上限"
 
 
@@ -93,10 +93,10 @@ def main(argv: list[str]) -> int:
         ):
             print(f"{args.file}: 「{name}」に本文が無い", file=sys.stderr)
             failed = True
-        if name == "メンタルモデル" and not any(
+        if name == "Conceptual Model (概念モデル)" and not any(
             t.type == "fence" and t.info.strip() in {"", "text"} and t.content.strip() for t in tokens
         ):
-            print(f"{args.file}: メンタルモデルに文字の図が無い。code fence の言語指定は text か無しにする", file=sys.stderr)
+            print(f"{args.file}: 「{name}」に文字の図が無い。code fence の言語指定は text か無しにする", file=sys.stderr)
             failed = True
     return int(failed)
 

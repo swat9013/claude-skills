@@ -10,7 +10,7 @@ disable-model-invocation: true
 
 ## 調査と自律反映
 
-`${CLAUDE_SKILL_DIR}/../issue-triage/references/triage-run.md` を Read して、収集の起動から判定・内側の反映・全件照合まで通す。番号の名指しの有無は最初の依頼から渡す。本文の書き換え案があれば元の本文を示す基準と一緒に逐語で渡す。区分や label の綴りは同書 §1 で解決する。`needs-grilling` の役を宣言していない repo では区分 4 (判断) を報告で返す。
+`${CLAUDE_SKILL_DIR}/../issue-triage/references/triage-run.md` を Read して、収集の起動から判定・内側の反映・全件照合まで通す。番号の名指しの有無は最初の依頼から渡す。本文の書き換え案があれば元の本文を示す基準と一緒に逐語で渡す。区分は [判断基準](../issue-triage/SKILL.md#判断基準)、操作案と基準は [判定の手順](../issue-triage/references/judgment.md) §6 で読む。label の綴りは共通手順 §1 で解決する。`needs-grilling` の役を宣言していない repo では区分 4 (判断) を報告で返す。
 
 ## 承認のラウンド
 

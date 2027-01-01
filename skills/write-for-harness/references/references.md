@@ -52,5 +52,5 @@ agent harness が自己の障害を観測 → 診断 → 修復 → regression �
 
 ## 参照
 
-- [write-for-harness SKILL.md](../SKILL.md): reference 群の索引と読む順 (手順 3)
+- [規範](write.md#規範) に [手順 3](../SKILL.md#3-規範に照らして書く) で読む reference 群と順序を示す
 - [sources](../../claude-config-reference/references/sources.md): 公式 spec の鮮度確認と公式のベストプラクティスとの照合 (本書とは責務が異なる)

@@ -1,6 +1,6 @@
 # 設計 doc の置き場の節
 
-対象 repo の `docs/agents/domain.md` に置く「設計 doc の置き場」節の正本。変更を設計 doc に照らす読み手 (issue の検査・差分のレビュー・指示文の検証・設計を詰める対話) は、この節が案内する設計 doc だけを読み、節が無いか設計 doc を 1 つも案内しなければ照らさない。設計 doc は、目的と価値の順・メンタルモデル・構造・選んだやり方と理由を伝える 1 枚。移行は [旧様式を直すとき](../../design-doc-conventions/references/common-form.md#旧様式を直すとき) に従う。
+対象 repo の `docs/agents/domain.md` に置く「設計 doc の置き場」節の正本。変更を設計 doc に照らす読み手 (issue の検査・差分のレビュー・指示文の検証・設計を詰める対話) は、この節が案内する設計 doc だけを読み、節が無いか設計 doc を 1 つも案内しなければ照らさない。設計 doc は、目的・Tenets (価値の優先順位)・Conceptual Model (概念モデル)・構造・Design Rationale (設計根拠) を伝える 1 枚。移行は [旧様式を直すとき](../../design-doc-conventions/references/common-form.md#旧様式を直すとき) に従う。
 
 ## 雛形
 

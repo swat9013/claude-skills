@@ -43,7 +43,7 @@ Claude Code 自身の設定 (CLAUDE.md / permission / skill / MCP) を実際の�
 
 | skill | 起動 | 用途 |
 | --- | --- | --- |
-| `write-for-harness` | コマンド / 自動 | CLAUDE.md / .claude/rules/ / SKILL.md 指示文 / hook 注入文 / agent 定義 (Inferential harness) を規範に照らして書き、検証 subagent と構造 reviewer の指摘まで反映する手順。 |
+| `write-for-harness` | コマンド / 自動 | CLAUDE.md / .claude/rules/ / SKILL.md 指示文 / hook 注入文 / agent 定義 (Inferential harness) を規範に照らして書き、検証の指摘を反映し、配置の案を返す手順。 |
 | `retro` | コマンド | 作業の経験から失敗と再利用できる成功を拾い、原因を分析・反証して、再発防止と持続的な学びを人が承認した方針の範囲で反映し、効果を次の機会で確かめる振り返り。 |
 
 ### knowledge

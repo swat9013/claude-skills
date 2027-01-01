@@ -8,8 +8,7 @@
 usage: review-reply.py <返答の file> --invoked <N>=<回数> [<N>=<回数> ...]
 
 返答の file は `swat-skills:ready-for-agent-review` の返答を逐語で写したもの。回数はその issue の検査を起動した回数
-(`SKILL.md` §3「検査の起動」の数え方で、検査役を起こした回と、呼び出し元の会話で invoke した回の和。まとめての 1 回目を
-1 と数える。1 か 2)。
+(1 か 2)。`SKILL.md`「制限」に従って数える。まとめての 1 回目は各 issue とも 1。
 
 ## 出力
 
