@@ -64,7 +64,7 @@ Claude の主要モデル (fable / opus / sonnet / haiku) の特性を明文化�
 
 ## 別の提供元の model (GPT 6.x)
 
-Claude ではなく、別の提供元の coding agent (OpenAI の codex CLI) が動かす model。host の subagent の `model:` には指定できず、選ぶのは別の提供元の coding agent に工程を委ねるかどうかになる。どの工程を委ねるかと、工程ごとの計測の値は、委ねる側の手順 (実装・レビュー) が持つ adapter が決める。本節は委ねるかを決めるときに効く特性だけを持つ。依頼文の書き方は [writing.md](./writing.md) の対象モデル別の表。
+OpenAI の Codex CLI が動かす model。Claude Code の Agent tool の `model` 引数にも、skill・agent 定義の frontmatter の `model:` にも指定できない。委譲先は[工程ごとの担当と要求性能](../../agent-routing/SKILL.md)に従って選ぶ。本節の強み・弱みは、選ぶ model がその工程の要求性能を満たすかを確かめる材料にする。依頼文の書き方は [writing.md](./writing.md) の対象モデル別の表。
 
 | model | ID (執筆時点) | 位置づけ (公式) |
 |---|---|---|
@@ -75,7 +75,7 @@ Claude ではなく、別の提供元の coding agent (OpenAI の codex CLI) が
 
 [Codex のモデル一覧](https://developers.openai.com/codex/models) (2026-12-17 確認)。利用できるモデルは契約・環境による。以下の強み・弱みは GPT-6.3 Astra、単価・context は同モデルと GPT-6.2 Sol の比較。
 
-- **強み**: terminal が主の作業、多数の file にわたる移行、数値・科学の計算のコード (OpenAI の発表の計測)。修正の計画 (第三者の計測)。工程ごとの計測の値と、比べた host の model と世代は adapter が持つ
+- **強み**: terminal が主の作業、多数の file にわたる移行、数値・科学の計算のコード (OpenAI の発表の計測)。修正の計画 (第三者の計測)
 - **弱み**: 機能の実装と失敗の分析 (第三者の計測)。実装が自分の計画から逸れる。公式の system card は、許可が要る場面で尋ねずに進む・警告を越えて頼まれた範囲の外まで進む傾向が増えたと書く
 - **単価**: Astra ≒ Sol × 4 (入力・出力とも)。入力が 272k token を超える request は、request 全体が長い context の単価 (Astra で入力 2 倍・出力 1.5 倍) になる — 長い入力を読ませる工程は費用が跳ねる。絶対額は OpenAI の pricing のページで確かめる
 - **context**: Astra・Sol とも context window 1.05M、max output 128k

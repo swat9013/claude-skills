@@ -1,8 +1,16 @@
 # 親が代行する merge
 
-`merge-follow.md` の「merge に追従する」で、人が merge を頼んだときの手順 (親が auto-merge を依頼する手順は下の「auto-merge」)。語 (`${CLAUDE_SKILL_DIR}`・「親」・「判断待ちに積む」) は SKILL.md の「references の語」に従う。
+人の依頼は以下で代行する。実行先への依頼は「auto-merge」に従う。
 
-merge の前に `${CLAUDE_SKILL_DIR}/../review-stage/references/merge-check.md` を Read し (会話の圧縮や再開の後は読み直す)、頼まれた CL ごとに、head の SHA の控え・merge 判定・「人へ返す」・merge のコマンドをその手順に従って行う。その手順が人に返す・問う箇所は、判断待ちに積む。merge を始める前に、頼まれた順を `${CLAUDE_SKILL_DIR}/scripts/cl-plan.py check-merge-order <計画の記録> <頼まれた行の名前>... --done <CL が merged の行の名前>...` に通し、`violations` が出たら (merge されていない前段より先に後続を頼まれたとき) merge せず、`recommended` を推奨順として添えて判断待ちに積む。頼まれた CL を `merge-follow.md` の「完了報告」の推奨順に 1 本ずつ merge する。GitHub は `--delete-branch` を付けない (head branch が merge で消えたときは `merge-follow.md` の「merge に追従する」の冒頭の段落に従う)。GitLab は MR に「source branch を削除」が付いていれば `glab mr update <番号> -R <CL の repo> --remove-source-branch` (付け外しを切り替える) で外してから merge する — source branch を消すと、後続の CL は close されうる。どの CL も (1 本目を含めて)、merge する前に状態を引き直し、`merge-follow.md` の「merge に追従する」の `cl-state.py classify` がその CL に `merge_ok` を true で出してからにする。1 本 merge するごとに `merge-follow.md` の「merge に追従する」の項を当ててから次へ進む — 付け替える前に後続を merge すると、変更は merged の前段 branch に入るだけで既定ブランチに届かないのに、CL は merged と表示される。親が CL エージェントへ渡した用件で増えた commit (指摘の修正・担当範囲への依頼・レビューの通し直し) も、merge 判定の手順 `merge-check.md` の「依頼の後に増えた差分」の項目として merge せず、同書の「人へ返す」で返す。同書の項目 11 は、下の「target の取り込み」で当てる。人へ返した CL に依存しない残りの CL は推奨順のまま続ける
+最初に `${CLAUDE_SKILL_DIR}/../review-stage/references/merge-check.md` を読み、圧縮・再開後も読み直す。head の控え、判定、人へ返す手順と merge のコマンドは同書に従う。人へ返す問いは判断待ちに積む。
+
+1. 頼まれた順を次で確かめる。
+   - `${CLAUDE_SKILL_DIR}/scripts/cl-plan.py check-merge-order <計画の記録> <頼まれた行の名前>... --done <CL が merged の行の名前>...`
+   - `violations` が空でなければ merge せず、`recommended` を推奨順として判断待ちに積む。
+2. `merge-follow.md` の「完了報告」の推奨順で 1 本ずつ扱う。人へ返す CL に依存しない残りは続ける。
+   - 親が頼んだ指摘修正・担当範囲への依頼・再レビューで増えた commit も「依頼の後に増えた差分」として人へ返す。項目 11 は下の「target の取り込み」で扱う。
+   - GitHub では `--delete-branch` は付けない。GitLab で「source branch を削除」が付いている場合だけ `glab mr update <番号> -R <CL の repo> --remove-source-branch` で外す。
+   - 毎回状態を引き直し、`cl-state.py classify` で `merge_ok` が true のときだけ merge する。1 本ごとに `merge-follow.md` の「merge に追従する」を通す。後続の target を付け替えずに merge すると既定 branch に届かない。
 
 件への答えの反映から代行に入る場合は、`cl-items.md`「答えの反映後のレビューと merge」から渡された `--recorded-head` を初回判定に使う。全件回答だけで代行し、問いの控えがある場合に限り、直前にも最初の問いの SHA で `merge-check.md` の「件への答えで代行するとき」を当てる。項目 7・8 で人へ返す CL は target を取り込む前に止める。別に明示の依頼を受けたら、初回も直前もその依頼の控えと `--explicit-request` を使う。どの時点の判定で項目 6 に当たった場合も、人に返す前に同節「親の照合と補完」に戻る。問いを新たに積むのは同節「人の判断」の手順で行う。
 
@@ -21,7 +29,7 @@ merge の前に `${CLAUDE_SKILL_DIR}/../review-stage/references/merge-check.md` 
 
 ## target の取り込み
 
-人に頼まれた merge の代行で、`merge-check.md` の項目 11 を当てる手順。項目 6 の後、`merge_ok` の確かめの前に行う。conflict している CL と、最新の target を含むことを tracker が求める repo で遅れている CL は、取り込むまで `merge_ok` が true にならない。頼まれた CL のうちこの節まで進むもの (項目 1〜6 で人へ返さない CL) の conflict は、`merge-follow.md` の「open で conflict している CL」の項を当てず、この節で解消する。`merge_ok` が true でも、遅れていないとは限らないので省かない。merge のコマンドの直前に target が進んでいて項目 11 へ戻ったときも、ここから通し直す。親は `take-in-target.py` を走らせる直前に、対象 CL に `merge-check.md` の「push の直前」を当てる。依頼の有無が分からないときや、依頼があって停止を確認できないときは、script を走らせず代行を保留する。CL の repo の main checkout を cwd にして次を走らせる。commit と push の検査を待つので、Bash の timeout は 600000 ms にする。
+人に頼まれた merge の代行で、`merge-check.md` の項目 11 を当てる手順。項目 6 の後、`merge_ok` の確かめの前に行う。頼まれた CL のうちこの節まで進むもの (項目 1〜6 で人へ返さない CL) の conflict は、`merge-follow.md` の「open で conflict している CL」の項を当てず、この節で解消する。`merge_ok` が true でも、遅れていないとは限らないので省かない。merge のコマンドの直前に target が進んでいて項目 11 へ戻ったときも、ここから通し直す。親は `take-in-target.py` を走らせる直前に、対象 CL に `merge-check.md` の「push の直前」を当てる。依頼の有無が分からないときや、依頼があって停止を確認できないときは、script を走らせず代行を保留する。CL の repo の main checkout を cwd にして次を走らせる。commit と push の検査を待つので、Bash の timeout は 600000 ms にする。
 
 ```bash
 ${CLAUDE_SKILL_DIR}/scripts/take-in-target.py --remote <remote> --branch <CL の branch> --target <CL の今の target> --head <控えた SHA>

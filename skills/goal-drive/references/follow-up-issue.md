@@ -1,6 +1,12 @@
 # 起票された follow-up issue の扱い
 
-`cl-agents.md` の「起動と振り分け」で、CL エージェントの最終報告が起票した follow-up issue を `<issue 置き場>#<N>` で挙げたときと、`merge-follow.md` の「merge に追従する」で triage にかけ直すときの手順。「goal の triage」は、SKILL.md の手順 3 の `needs-triage` の issue と、`human-work.md` が渡す人の報告の再判定でも通す。語 (`${CLAUDE_SKILL_DIR}`・「親」・「判断待ちに積む」) は SKILL.md の「references の語」に従う。
+SKILL.md の手順 3 の振り分け、follow-up issue、前提の merge 後の再判定、人の報告からの再判定で使う。
+
+## 振り分けの前に
+
+1. `human-work.md` の「止まった報告を続ける」、下の「未反映の案を記録に残し、再開する」、[差し戻されたら](agreement.md#差し戻されたら)の順で、残る報告・停止案・直しを扱う。
+2. 代行の問いか未完了の代行がある issue は、label が変わっても `delegated-issue-work.md` を通す。保留か未完了ならその issue だけ待つ。
+3. tracker で状態を引き直す。closed と人が見送った issue は進めず、見送り理由を「対象の作業」に書く。個別の許可があれば先に下の手順を通す。残りを SKILL.md の手順 3 で振り分ける。`ready-for-human` はコメントで用件を確かめ、規範と権限が許す整理だけを代行する。
 
 ## 個別の許可
 
@@ -10,7 +16,7 @@
 - **残す**: `record-template.md` の「合意と受け入れ」の形で記録する。同じ issue の最新の許可だけを使う。再開時も、同じ出典の同じ許可を重ねて書かない
 - **照らす**: 振り分け・CL 計画への追加・担当の起動・CL の ready 化・label を外す直前に、保存した版を基準に [本文の書き換えの「書き戻し」](../../issue-tracker-operations/references/body-rewrite.md#書き戻し) の手順 2 で今の本文と比べる。最新のコメントと検査結果も読み、本文への指摘を免除した箇所・論点と照らす。その issue を閉じる CL の状態も tracker で確かめる。照合できない間はその issue の実装を進めない
 - **失効**: 本文の変更か、ほかの指摘で許可は失効する。許可後にその issue を閉じる CL が merge されずに closed になったときも失効する。親が失効を記録し、元の本文に戻っても使わない。merge されずに閉じた場合は、閉じた理由の判断を triage に戻す。ほかは着手前なら通常の振り分けに戻し、実装中ならその行を止めて扱いを判断待ちに積む。draft の CL は ready にしない。ready の CL には [merge-check.md の「auto-merge の依頼を取り下げる」](../../review-stage/references/merge-check.md#auto-merge-の依頼を取り下げる) を当てる。答えが届くまで auto-merge に進めない
-- **進める**: 許可時の label を保ち、`ready-for-agent` は付けず、triage の成功に数えない。有効な許可で進める間と、その issue を閉じる CL が open の間は、triage や深掘りへ戻さない。issue が open で、閉じる CL が open でも merged でもなければ、手順 3 の `ready-for-agent` の項の名指しの集合に含める。follow-up は「follow-up issue の行き先」で計画に足す
+- **進める**: 許可時の label を保ち、`ready-for-agent` は付けず、triage の成功に数えない。有効な許可で進める間と、その issue を閉じる CL が open の間は、triage や深掘りへ戻さない。issue が open で、閉じる CL が open でも merged でもなければ、`cl-plan.md` の名指しの集合に含める。follow-up は「follow-up issue の行き先」で計画に足す
 - **ready の後**: 親が tracker で、その issue を閉じる CL が ready (draft でない) と確かめる。その後に [状態の label の付け替え](../../issue-tracker-operations/references/state-label.md) で、まだ付いている許可時の状態の label だけを外す。失敗時の宛先は親。再開時も未反映なら続ける
 
 ## goal の triage
@@ -19,7 +25,7 @@
 
 収集と判定の担当を起動する前に、記録の「CL の作業」に担当ごとの `triage` の行を足す。結果の反映と引き渡しを終えたら消す。同じ issue の同じ工程の担当が動いている間は、重ねて起動しない。その担当が終わっていれば、行を書き直して次の工程かやり直しを起動する。
 
-goal 本体の issue で深掘りが要る判定は手順 3 の `needs-grilling` の扱いへ、それ以外の外側の判定のうち人に選んでもらうものは判断待ちに積む。判定に要る情報が取れない停止は理由を示し、その情報に依存する issue だけを待たせる。
+状態が変われば SKILL.md の手順 3 で振り分け直す。前提待ち・据え置き・未完了は理由を伝え、同じ根拠ですぐに再投入しない。goal 本体の issue で深掘りが要る判定は SKILL.md の手順 3 の `needs-grilling` の扱いへ、それ以外の外側の判定のうち人に選んでもらうものは判断待ちに積む。判定に要る情報が取れない停止は理由を示し、その情報に依存する issue だけを待たせる。
 
 ### 未反映の案を記録に残し、再開する
 
@@ -38,7 +44,7 @@ goal 本体の issue で深掘りが要る判定は手順 3 の `needs-grilling`
 - 共通手順「取りまとめ役が反映し、途切れた応答を照合する」で書き込みに進むときは、最初の tracker 操作より前に操作の予定を書く。操作の結果を確かめるたびに書き直す。書けなければ、後の操作を始めない
 - 停止案を別の案に替えるときは、項目を 1 回の書き込みで置き換える
 
-**再開する時** (手順 3 の通常の triage の対象を選ぶ前)
+**再開する時** (SKILL.md の手順 3 の通常の triage の対象を選ぶ前)
 
 - 「選び直し」の項目は、案の復元と報告の照合をせず、現行の tracker から通常の条件で選び直す。旧い検査結果・名指し・人の報告は引き継がない。結果を引き渡すまで項目を残す
 - 「報告」のある項目は、`human-work.md` の「未処理の報告」と thread から、当時の依頼の文・条件・人の応えを読み、再判定へ逐語で渡す。対応を確定できなければ、その案の再開を止めて理由を残す
@@ -49,4 +55,13 @@ goal 本体の issue で深掘りが要る判定は手順 3 の `needs-grilling`
 
 ## follow-up issue の行き先
 
-届いた follow-up issue をまとめて「goal の triage」に通す。停止案から再開した場合は、その triage の結果をここで受け取る。`ready-for-agent` になった issue と個別の許可で進める issue は、goal が受け入れ済みなら、SKILL.md の手順「人の受け入れを受ける。」の扱いに従い、以下の手順は通さない。受け入れ済みでなければ、goal の結果に関わる issue は SKILL.md の手順 2 の「issue を足し引きする」で goal に足す (契約は書き換えない)。結果に関わるかによらず、`cl-agents.md` の「どの担当範囲にも載らない変更」の項と同じ判定で既存の行に含めるか、`cl-plan.md` の手順で新しい行にして計画に足し、どちらも `cl-agents.md` の「計画の修正」として扱う — goal に足すのは goal の結果を追うためで、計画に足すのは goal の CL から起票された issue をこの計画で直すため。含める先から、CL が merged か closed の行は除く (含めても issue は閉じない)。既存の行に含めたときは、計画の記録のその行の `issues` に `<issue 置き場>#<N>` を、`issue_refs` に `Closes <issue 置き場>#<N>` を足し (`issues` が空だった行なら `own_request` を `true` にする)、含めた先へ、足した issue の本文を依頼の原文として渡し、その issue が今回の依頼であることと `Closes <issue 置き場>#<N>` を用件に書く。CL が出ていれば担当範囲への依頼を用件にした応える役を起動し、まだ起動していない行なら CL を出す役の起動の入力に足す (`cl-agents.md` の「ほかの行への依頼」の項と同じ渡し方)。issue 本文は、`cl-plan.md` の「入力を読む」と同じ引き方で `read` の stdout を保存した file の path で渡す — 説明文の issue 参照は起動した側が渡したものを書くので、含めると決めた親が渡す。応える役の最終報告が届いたら、`cl-agents.md` の「最終報告」の項のとおり、依頼を渡した後に投稿された、投稿の印を持つコメントがあるかを確かめる。それ以外の結果は label を動かさず、返ったブロックを逐語で応答テキストに写す。停止理由が計画の CL を前提に挙げた issue は、記録の「CL の作業」の「前提待ち」に書き、応答テキストにも書く (`merge-follow.md` の「merge に追従する」で使う)
+届いた分をまとめて「goal の triage」に通す。停止案から再開した場合はその結果を使う。
+
+`ready-for-agent` と個別の許可で進める issue は、受け入れ済みなら [受け入れの後](close.md#受け入れの後)で扱う。それ以外は次のとおり。
+
+- goal の結果に関わるものだけ [issue を足し引きする](contract.md#issue-を足し引きする)で goal に足す。
+- CL 計画にはどちらも足す。`cl-agents.md` の「どの担当範囲にも載らない変更」で既存行か新しい行かを決め、「計画の修正」を通す。
+- 既存行なら `issues` に `<issue 置き場>#<N>`、`issue_refs` に `Closes <issue 置き場>#<N>` を足す。元の `issues` が空なら `own_request` を `true` にする。
+- `cl-plan.md` の「入力を読む」で `read` の stdout を保存し、path を依頼の原文として渡す。用件に今回の issue と `Closes <issue 置き場>#<N>` を明記する。渡し方は `cl-agents.md` の「ほかの行への依頼」に従う。応える役から報告が届いたら、同書の「最終報告」で依頼後の投稿の印を確かめる。
+
+ほかの結果は label を動かさず、返ったブロックを逐語で応答に写す。停止理由が計画の CL を前提に挙げた issue は「前提待ち」と応答にも書く。

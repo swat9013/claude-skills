@@ -18,7 +18,7 @@ cwd の project を対象に、swat-skills を使うためのセットアップ�
 |---|---|
 | cwd project の `.claude/settings.local.json` | settings step の**既定の書き先** (個人スコープ、gitignored) |
 | cwd project の `.claude/settings.json` | 共有したい旨の回答があったときのみ書き先にする。例外は手順 3-1 の `worktree` キーと hook 登録で、常にここへ書く — hook は worktree の中で動き、gitignored な `.claude/settings.local.json` は新しい worktree に存在しない。`worktree` キーは clone ごとに同じ checkout 範囲を効かせるために共有する |
-| cwd project の worktree の成果物 (`.worktreeinclude` / 初期化 script `.claude/scripts/worktree-setup.sh` (追加型) または `<repo root>/scripts/worktree-setup.sh` (置き換え型) / `.gitignore` の `symlinkDirectories` 対象の末尾 `/` の修正) | 手順 3-1 で委譲先の手順どおりに書く |
+| cwd project の worktree の成果物 (`.worktreeinclude` / 初期化 script `.claude/scripts/worktree-setup.sh` (追加型) または `<repo root>/scripts/worktree-setup.sh` (置き換え型) / `.gitignore` の `symlinkDirectories` 対象の末尾 `/` の修正) | 手順 3-1 で承認された分を書く |
 | cwd project の project memory (`CLAUDE.md` か `.claude/CLAUDE.md` があればそれ、無くて `AGENTS.md` があればそれ、どちらも無ければ `CLAUDE.md` を新規作成) | 手順 3-2 の「Worktree 方式」節と、手順 6 で全環境 sandbox と明言されたときの隔離の記載だけを書く。それ以外には触れない。Claude Code は既定で `CLAUDE.md` が無いときだけ `AGENTS.md` を読むので、`AGENTS.md` だけの repo に `CLAUDE.md` を作ると `AGENTS.md` が読まれなくなり、`CLAUDE.md` のある repo の `AGENTS.md` に書いた記載は `CLAUDE.md` が `@AGENTS.md` で取り込まない限り読まれない。記載を探すときは、project memory が `@` で取り込む file も範囲に含める |
 | cwd project の `docs/agents/domain.md` | 手順 2-4 の「規約の置き場」節と手順 2-5 の「設計 doc の置き場」節だけを書く (`domain.md` が無ければ節だけの file を作る)。委譲先が書いた節を含め、他の節には触れない |
 | cwd project の `docs/agents/issue-tracker.md` | 無いときは手順 2-1 の委譲先が作る。あるときは手順 2-3 の「follow-up issue の起票」節 (深さの節の削除を含む) と手順 2-6 の「auto-merge」節だけを書き、他の節には触れない |
@@ -58,7 +58,7 @@ cwd が **swat-skills repo 本体** (plugin の配布元) なら停止する。�
 
 ### 2. tracker 設定と docs/agents の節
 
-2-1 の委譲先 `setup-matt-pocock-skills` は `disable-model-invocation: true` のため Skill tool では起動できない。そこで本文を Read し、setup の中でその手順を実行する — この制約が塞ぐのは Skill tool による起動だけで、ユーザーが起動した setup の中で本文の手順を辿ることは塞がない。ユーザーへ実行を提案するだけで止めると、提案が流されたまま tracker 設定が欠ける。
+手順 2-1 は `setup-matt-pocock-skills` の本文を Read し、setup の中でその手順を実行する。
 
 1. **委譲先の手順**: `docs/agents/issue-tracker.md` が無いときだけ、`${CLAUDE_SKILL_DIR}/../setup-matt-pocock-skills/SKILL.md` を Read し、本文の手順どおりに実行する。本文中の相対 link (tracker 別の template 等) は同 SKILL.md のディレクトリを起点に Read する。本文が `triage` skill の導入を条件にしている箇所 (Section B の triage label・`docs/agents/triage-labels.md` の草稿と書き込み・`### Triage labels` 小見出し・label の作成) は、すべて導入済みとして実行する — `triage-labels.md` は `issue-triage` / `backlog-triage` / `issue-restructure` / `ready-for-agent-review` が読むので、本文の条件どおり飛ばすとこれらの skill の label 語彙が欠ける。`issue-tracker.md` はあり `triage-labels.md` だけが無いときは、本文の Section B と `triage-labels.md` の書き込みだけを行う。本文の Section A では `Local markdown` を選択肢に示さず、local 版の template `issue-tracker-local.md` も使わない — plugin が同じ結果まで進むと約束するのは GitHub と GitLab の tracker で、local の file の tracker は選択肢として勧めない
    - GitHub の template の JSON 取得を実行するときと、`issue-tracker.md` の草稿に載せるときは、[JSON 取得](../issue-tracker-operations/references/json-fetch.md) の冒頭の手順を当てる。草稿では API の照会と `--json` を使う読み取り例ごとに出力先を明示し、取得の成功時だけその file を使う手順を添える。API を使う変更操作は template の手順に従う。
@@ -75,16 +75,13 @@ cwd が **swat-skills repo 本体** (plugin の配布元) なら停止する。�
 
 終えたら (見送りがあっても) 手順 3 へ進む。
 
-### 3. worktree 設定と規範 (同梱 skill の手順を実行)
+### 3. worktree 設定と規範
 
-委譲先 `worktree-setup` も `disable-model-invocation: true` なので、手順 2 と同じく本文を Read して setup の中で実行する。提案だけで止めると、提案が流されたまま worktree 設定が欠ける。
-
-1. **worktree 設定**: 手順 1 で不足なら、`${CLAUDE_SKILL_DIR}/../worktree-setup/SKILL.md` を Read し、本文の手順を E2E 検証まで実行する。
-   - 本文中の `${CLAUDE_SKILL_DIR}` は委譲先のディレクトリ (`${CLAUDE_SKILL_DIR}/../worktree-setup`) と読み替える — Read で得た本文では置換されず、そのまま使うと template の複製が失敗する
-   - 初期化 script と hook 登録の片方だけが欠けているときは、既存の方式 (script の置き場で判別する追加型 / 置き換え型) に合わせて、欠けた側の手順と E2E 検証だけを実行する。既存の成果物を作り直す提案や方式の選び直しをしない
-   - 書き先はスコープ表の例外どおり `.claude/settings.json`。委譲先の本文は承認を求めずに書く形なので、成果物ごとに書く前に示して承認を取り、見送られた成果物は手順 8 で提案のみとする
-   - 本文の作業前提 (作業場所の確保) と commit の手順は実行せず、setup の他の手順と同じく実行 project の運用に従う
-   - E2E 検証 (初期化 marker の確認を含む) が通らなければ手順 8 で未完了とする。headless 起動で hook が発火する条件と、marker が無いときの切り分けは委譲先の本文に従い、切り分けの後も marker が無ければ未完了とする
+1. **worktree 設定**。手順 1 で不足なら、`${CLAUDE_SKILL_DIR}/../worktree-setup/references/configure.md` を Read する。会話の圧縮後も同書と本項を読み直す。
+   - 作業場所と commit は実行 project の運用に従う。
+   - 未導入なら方式の選択から始める。初期化 script と hook 登録の片方が欠けているときは、既存の script の場所か hook の呼び出し先で方式を特定し、欠けた側だけを補う。
+   - 成果物ごとに書く前に示し、承認を得た分だけスコープ表の書き先に反映する。見送りは手順 8 で「提案のみ」とする。
+   - 反映後はどちらも同書の E2E 検証を行う。検証が通らなければ、切り分け後も初期化 marker が無い場合を含め、手順 8 で「未完了」とする。
 2. **worktree 規範**: 下の正本の節を扱う。
    - 節が無ければ、入れるかを AskUserQuestion で尋ねる。確認は質問であって提案ではないので、手順 4-4 と同じく idempotency の「提案ゼロ」とは別勘定にする。選択肢には入れない場合の影響を添える: 差分の出る作業 (subagent に任せた作業を含む) が main の作業ツリーで直接行われうる。入れないなら手順 8 で対象外とする
    - 書き先はスコープ表の project memory。`CLAUDE.local.md` には書かない — gitignored なので新しい worktree に存在せず、規範が肝心の worktree の中で読まれない
