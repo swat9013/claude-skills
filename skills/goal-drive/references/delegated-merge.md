@@ -4,7 +4,7 @@
 
 merge の前に `${CLAUDE_SKILL_DIR}/../review-stage/references/merge-check.md` を Read し (会話の圧縮や再開の後は読み直す)、頼まれた CL ごとに、head の SHA の控え・merge 判定・「人へ返す」・merge のコマンドをその手順に従って行う。その手順が人に返す・問う箇所は、判断待ちに積む。merge を始める前に、頼まれた順を `${CLAUDE_SKILL_DIR}/scripts/cl-plan.py check-merge-order <計画の記録> <頼まれた行の名前>... --done <CL が merged の行の名前>...` に通し、`violations` が出たら (merge されていない前段より先に後続を頼まれたとき) merge せず、`recommended` を推奨順として添えて判断待ちに積む。頼まれた CL を `merge-follow.md` の「完了報告」の推奨順に 1 本ずつ merge する。GitHub は `--delete-branch` を付けない (head branch が merge で消えたときは `merge-follow.md` の「merge に追従する」の冒頭の段落に従う)。GitLab は MR に「source branch を削除」が付いていれば `glab mr update <番号> -R <CL の repo> --remove-source-branch` (付け外しを切り替える) で外してから merge する — source branch を消すと、後続の CL は close されうる。どの CL も (1 本目を含めて)、merge する前に状態を引き直し、`merge-follow.md` の「merge に追従する」の `cl-state.py classify` がその CL に `merge_ok` を true で出してからにする。1 本 merge するごとに `merge-follow.md` の「merge に追従する」の項を当ててから次へ進む — 付け替える前に後続を merge すると、変更は merged の前段 branch に入るだけで既定ブランチに届かないのに、CL は merged と表示される。親が CL エージェントへ渡した用件で増えた commit (指摘の修正・担当範囲への依頼・レビューの通し直し) も、merge 判定の手順 `merge-check.md` の「依頼の後に増えた差分」の項目として merge せず、同書の「人へ返す」で返す。同書の項目 11 は、下の「target の取り込み」で当てる。人へ返した CL に依存しない残りの CL は推奨順のまま続ける
 
-件への答えの反映から代行に入る場合は、`cl-items.md`「答えの反映後のレビューと merge」から渡された `--recorded-head` を初回判定に使う。どの時点の判定で項目 6 に当たった場合も、人に返す前に同節「親の照合と補完」に戻る。問いを新たに積むのは同節「人の判断」の手順で行う。
+件への答えの反映から代行に入る場合は、`cl-items.md`「答えの反映後のレビューと merge」から渡された `--recorded-head` を初回判定に使う。全件回答だけで代行し、問いの控えがある場合に限り、直前にも最初の問いの SHA で `merge-check.md` の「件への答えで代行するとき」を当てる。項目 7・8 で人へ返す CL は target を取り込む前に止める。別に明示の依頼を受けたら、初回も直前もその依頼の控えと `--explicit-request` を使う。どの時点の判定で項目 6 に当たった場合も、人に返す前に同節「親の照合と補完」に戻る。問いを新たに積むのは同節「人の判断」の手順で行う。
 
 ## auto-merge
 

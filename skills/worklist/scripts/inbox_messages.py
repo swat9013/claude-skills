@@ -1,4 +1,4 @@
-"""Plannotator Inbox の記録から message 1 件を読む。goal-drive の script が使う部品で、単体では動かさない。
+"""Plannotator Inbox の記録から message 1 件を読む。単体では動かさない。
 
 人の返信を author と打った文つきで引く公開の CLI が無いので、Inbox が書く local の file を読み取り専用で読む。CLI ができたら、そちらへ替える。
 置き場は `<PLANNOTATOR_DATA_DIR、無ければ ~/.plannotator>/inbox/projects/<project>/messages.jsonl`。同じ message の行は
@@ -141,6 +141,22 @@ def messages_answered_in_words(reply: dict) -> list[dict]:
     quote = reply.get("quote")
     quoted = _thread_until(reply, quote.get("of"))[-1:] if isinstance(quote, dict) else []
     return [m for m in [*quoted, *reversed(_thread_until(reply, reply.get("reply_to")))] if _author_kind(m) == "agent"]
+
+
+def question_before_reply(reply: dict, target: str) -> dict:
+    """返信が届いた時点の問い。返信後に更新された本文は使わない。"""
+    thread = reply.get("thread_id")
+    if not thread or not target:
+        raise InboxError("返信先を特定できない")
+    question = None
+    for record in _records(thread, lambda item: item.get("thread_id") == thread):
+        if record["id"] == reply["id"]:
+            if question and _author_kind(question) == "agent":
+                return question
+            break
+        if record["id"] == target:
+            question = record
+    raise InboxError("返信より前に示された問いが無い")
 
 
 def read_agent_message(message_id: str) -> dict:

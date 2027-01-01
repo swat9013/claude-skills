@@ -20,17 +20,25 @@
 
 | 鍵 | 確認する条件 |
 |---|---|
-| `policy_unchanged` | 保護 path の外も含め、許可の判定基準を定義する file や設定の変更が無い |
+| `policy_unchanged` | 保護 path の外も含め、許可の判定基準と実行方法が変わらない |
 | `allowed` | 変更の内容から機能・運用の範囲と種類を判別でき、人の許可に収まる。path だけで許可しない |
-| `low_impact`, `reversible`, `verified` | 順に、全変更の重要度が低い、全変更を元に戻せる、その変更に必要な検証がその head で通った |
+| `low_impact`, `reversible`, `verified` | 順に、全変更の重要度が低い、全変更を元に戻せる、その変更に必要な検証がその head で通った。変更前後のテストを使うときは両版の合格が必要 |
 | `health`, `audit`, `watchdog` | 下の監視の 1・2・3 がそれぞれ session 終了後も働く |
 | `notification`, `investigation` | 停止と通知・再送が働き、通知を受けて調査と対応を始められる |
 | `recovery`, `handoff`, `resume` | 順に、事前承認の範囲で復旧する、復旧失敗か回復未確認なら停止を保ち人へ引き継ぐ、全異常の復旧・回復を確認して人が承認した範囲だけ再開する |
 | `abandoned` | 途中で止まった CL を監視が人へ返せる |
 
+宣言の「変更前後のテスト」に当たる path が `scope` にあれば `test_versions` も要る。変更前の `before` と変更後の `after` に次の値を入れる。
+
+- `sha` は順に `base` と `head`。両版とも実装は `head` を使う。
+- `paths` は一致する path のうち、その版にある file の配列。`scope` と同じ順にする。
+- `result` はその版でテストを実行して合格したときだけ `passed` とする。
+
+「種類で分ける規範」の変更があれば、合格した分類コメントの `id` と本文の UTF-8 バイト列の `sha256` を `classification` に入れる。判定の `classification` を使い、記録の `evidence` にも残す。監視は merge 時点の宣言・差分・コメントで同じ分類を照合する。投稿者の権限と編集・削除はレビュー出力と同じ扱いにする。
+
 ## 記録と取り消し
 
-それぞれ CL のコメント 1 件を使う。記録の 1 行目は `auto-merge の記録`。2 行目は JSON object で、`command` は置換前の宣言のコマンド、`exit` は終了コードの整数、`evidence` は上の 2 表の鍵と値すべて。検査した SHA は `evidence.head` に入る。判定側の `record` をそのまま投稿する。
+それぞれ CL のコメント 1 件を使う。記録の 1 行目は `auto-merge の記録`。2 行目は JSON object で、`command` は置換前の宣言のコマンド、`exit` は終了コードの整数。`evidence` には上の 2 表の鍵と値すべてを入れる。対象の変更があれば `test_versions` も加える。検査した SHA は `evidence.head` に入る。判定側の `record` をそのまま投稿する。
 
 ```text
 auto-merge の記録

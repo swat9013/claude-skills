@@ -32,7 +32,8 @@ import json
 import sys
 from pathlib import Path
 
-import inbox_messages
+sys.path.insert(0, str(Path(__file__).absolute().parent / "../../worklist/scripts"))
+import inbox_messages  # noqa: E402
 
 
 class ArtifactError(Exception):

@@ -19,9 +19,11 @@ tracker を読み書きせず、merge もしない。項目 3 の人の答えの
   CL の file (gh の `pr view --json` の形か glab の `mr view --comments --output json` の形。glab のコメントは `Notes` と `Discussions` の両方を読み、note の `id` で重ねを除く) と、これから投稿する
   保存したレビュー出力 (投稿の順に渡す) を読み、項目ごとの結果を出す。`--recorded-head` を渡したときだけ項目 6 を判定する
 - `lint --cl <file> --remote <remote> [--pending-output <file>]... [--human-label <label>]`: merge の判定でなく、PR へ載せる
-  記録の形を検査する。宣言を読まない。CL の file・巡・記録・Consider は check と同じ定義で読む。stdout に
+  記録の形を検査する。分類の投稿があるときだけ宣言を読む。CL の file・巡・記録・Consider は check と同じ定義で読む。stdout に
   `{"errors": [{"kind", "message", "evidence"}]}` を出し、errors が 1 件以上なら exit 1、0 件なら exit 0。`message` は直す側への指示。kind は次のとおり:
   - `no-round`: 項目 2 に当たる
+  - `invalid-fix-mark`: コメントの先頭行か巡の段階行の前に項目 4 の読めない印がある
+  - `invalid-classification`: 分類の記録が項目 7 を通らない。再分類せず承認を求める
   - `unrecorded-commit`: 全差分の巡があればその巡の、無ければ最後の巡の `reviewed:` の右側から head までの CL 自身の commit
     のうち、target を取り込む merge commit でも、確かめる巡のどれかがレビューした範囲の commit でもないもの (項目 4 と同じ範囲) が、
     記録に挙がっていない (evidence は {sha, subject})
@@ -39,12 +41,18 @@ tracker を読み書きせず、merge もしない。項目 3 の人の答えの
 
 - `delegated` (人の依頼で代行する merge): 項目 1〜6。`verdict` と判定の行は出さない (項目 3 の人の答えの確かめと項目 11 は merge する側が持つ)
   `--recorded-head` を渡し `--explicit-request` を付けないときは、件への答えを受けた CL のレビュー照合用に
-  `posted_review` も出す。現在の target の SHA (`target_sha`) と head との分岐点 (`merge_base`)、その分岐点からの
+  `posted_review` と宣言の「修正の再レビューと全件回答による代行」が「入れる」か (`review_fixes_and_delegate`) を出す。
+  既定 branch か追加の見出し語を確認できなければ false で、従来の項目 1〜6 だけを返す。true なら完全な SHA を求め、
+  項目 7・8 も当てる。番号があれば問いに添える文 (`answer_question`) を出す。`answered_numbers` は
+  「人が判断すること」の番号付きリストの件がすべて「人が答えた件」にあり、番号が一意のときの件番号 (それ以外は空)。
+  問いと答えの出典・内容の照合は代行する側が行う。現在の target の SHA (`target_sha`) と head との分岐点 (`merge_base`)、その分岐点からの
   全差分の巡 (`full_round`)、投稿の印と範囲がフェンス外にあるコメントの番号と範囲 (`rounds`) を載せる。
   `unreviewed` は、分岐点から端点の一致でつないだ巡で最も先まで確認できた時点より後の CL 自身の commit。
   説明文、投稿前の出力、停止した巡、現在の履歴に載らない巡は照合に使わない。
 - `ready` (ready にするときの判定): 宣言の `auto-merge を入れるか` が `観測だけ` か `入れる` のときだけ、項目 2〜5・7・8・10 を当て、
   `verdict` (`pass` / `人へ返す`)・`hits` (当たった項目の名前)・`line` (レビュー出力に書き足す判定の行) を出す。
+  上の追加の宣言と auto-merge がともに「入れる」で、項目 4 だけに当たり、最後の巡が「不要」で終わり、
+  未レビューの修正がすべて記録にあり、取り込みを含まない 1 範囲に絞れれば、独立レビューの範囲 `fix_review` を出す。
   宣言が無いか `入れない` なら項目を当てず、`verdict` と `line` を null で出す
 - `auto-merge`: 宣言が `入れる` で、CL の target が既定 branch で、投稿の印を持つコメントの最後の判定の行が
   fence 外の `merge 判定: pass` であり、下の依頼と書き込み権限を確認できたときだけ、項目 1〜10 を当て (`--recorded-head` 必須)、
@@ -61,7 +69,7 @@ tracker を読み書きせず、merge もしない。項目 3 の人の答えの
 `auto-merge` では改名前の `merge の前の確かめの判定: 通す` も pass と読む。投稿前の出力は受け付けない。
 毎回、受信した依頼のコメント id (gh の node id / glab の note id) と依頼時の完全な SHA を `--request` に渡す。
 CL の番号と照合し、取り込みで控えを更新した後も元の依頼からの差分を項目 6 の基準で確かめる。
-CL の作者、依頼者、投稿の印を持つ全コメントとその後の未レビューの記録の投稿者ごとに、対象 repo でその都度取得した
+CL の作者、依頼者、投稿の印を持つ全コメントとその後の未レビューの記録、規範分類の投稿者ごとに、対象 repo でその都度取得した
 権限の JSON を 1 人 1 file で `--permission` に渡す。GitHub は user.login と permission (write / admin)、
 GitLab は id と state (active) と access_level (30 / 40 / 50) を照合する。取得方法は references/merge-check.md。
 
@@ -78,7 +86,7 @@ CL の tree からは読まない。宣言の読み方: 見出しの語が `auto
 以上の見出しの直前までを節とし、太字の見出し語で始まる箇条 (`- **<見出し語>**: <値>`) の値を読む。`auto-merge を入れるか` は
 `入れない`・`観測だけ`・`入れる` のどれか (箇条が無ければ `入れない`)。`auto-merge の実行先` は同じ行の名前を
 `declaration.executor` に返す (箇条が無いか空なら空文字列)。依頼に使い、判定には使わない。path を挙げる箇条 (`保護 path に足す path`・
-`repo の外へ出る変更の path`) の値は、その箇条の子の箇条に 1 つずつ並ぶ path (backtick を除く)。`検査し直すコマンド` の値は
+`種類で分ける規範`・`repo の外へ出る変更の path`・`変更前後のテスト`) の値は、その箇条の子の箇条に 1 つずつ並ぶ path (backtick を除く)。`検査し直すコマンド` の値は
 同じ行の code span の中身。読める形は次の 2 つの規則で決め、外れれば読めないとする。
 見出し語の行の規則: 節の行 (fence の外) のうち、行頭の字下げと印 (見出しの `#`・引用の `>`・表の `|`・箇条の印・強調の `*` と `_`・
 code span の backtick) を除くと見出し語が来て、次のどれかに当たる行は、見出し語の箇条 (`- **<見出し語>**: <値>`) でなければ読めない
@@ -92,7 +100,7 @@ path の並びの規則: path を挙げる見出し語の行の次から、次�
 (字下げの無い、見出し語でない太字の箇条 `- **<語>**: …` は読まずに飛ばし、範囲を切らない) は、空行のほかは、どれも字下げした箇条で code span 1 つの path を持つ行でなければ読めない
 (code span が無いか 2 つ以上あるか、path が空白を含む行・段落・見出し・fence・字下げの無い箇条・印の無い字下げ行を含む。
 字下げした促し風の箇条も path の行として読む)。path を挙げる見出し語の行に値を書いても読めない。
-path の並びの外の fence の中の行は例示として読まない。path は repo root 相対で (先頭が `/`・`./`・`../` なら読めないとする)、末尾が `/` ならその下の path 全部に、`*` を含めば `*` が `/` をまたいで何文字にも当たる
+path の並びの外の fence の中の行は例示として読まない。path は repo root 相対で (先頭が `/`・`./`・`../` なら読めないとする)、「変更前後のテスト」は invariant 17 に従う。それ以外は末尾が `/` ならその下の path 全部に、`*` を含めば `*` が `/` をまたいで何文字にも当たる
 (`*` のほかの文字は文字どおり。両方を持てば `*` を展開した先の下の全部)。それ以外は同じ path にだけ当たる。
 
 語と項目の定義 (GitHub・GitLab のほかの tracker では、手順がこの定義を CL の状態と git の履歴に手で当てる):
@@ -119,16 +127,30 @@ path の並びの外の fence の中の行は例示として読まない。path 
   `.md` の frontmatter (先頭の `---` から次の `---` まで。実行時に読まれる設定。閉じが無ければ file 全体、symlink なら
   向き先、submodule なら指す commit。byte のまま比べる) を変える。`delegated` に `--explicit-request` を付けたときは、記録に挙がった commit は
   変更 file によらず当たらない (人がその CL の merge を言葉で頼んでいる)。
+  「修正の再レビューと全件回答による代行」(入れる / 入れない、既定は入れない) が入っているとき、先頭の BOM・空行を除き、最初の行が
+  「修正の独立レビュー」だけの出力を全コメントと保存した出力で数える。見出しや強調の印と末尾のコロンを許す。
+  先頭行に「修正の独立レビュー」を含むのに印を読めないときも当てる。投稿の印がある巡では段階行の前に
+  「修正の独立」か「独立レビュー」があって印を読めないときも当てる。1 回でもあれば次の範囲を出さない。
+  最後の 1 巡だけに付き、範囲が直前の記録と一致し、再レビュー不要で Act on・Consider が該当なし、
+  後に CL 自身の commit が無い場合を除いて当てる。明示の依頼はこの制限を受けない。
   全差分の巡が無ければ判定しない (null)
 - 項目 5 (target との分岐点がずれている): 全差分の巡が無い。`reviewed:` の SHA が commit に解決しない巡は、どの項目の範囲にも数えず `unresolved_rounds` に出し、
   項目 5 に当たるときはその根拠にも足す
 - 項目 6 (依頼の後に増えた差分): 今の head が控えた head を含まないか、その間に target の取り込み以外の CL 自身の commit がある。
   どちらにも当たらなければ控えを今の head へ更新する
 - 項目 7 (保護 path に触れる): CL 自身の変更の path が、宣言の `保護 path に足す path` の path か、宣言を持つ file
-  (`docs/agents/issue-tracker.md`。宣言では外せない) に当たる
+  (`docs/agents/issue-tracker.md`。宣言では外せない) に当たる。ready と auto-merge でだけ「変更前後のテスト」に
+  挙げた file を TEST_PATTERNS の保護から外す。ほかの保護と件への回答による代行では外さない。
+  「種類で分ける規範」も保護する。変更前後で存在する版が全て通常の file のときだけ分類できる。
+  未分類なら ready の classify に分岐点・head・対象 path を出す。
+  分類の投稿が一つで、両 SHA・全対象・根拠がそろい全件が「足す・整理だけ」「変えない」なら、
+  この指定と、この指定より上の directory (* を含まない指定) の保護を対象 path から外す。
+  1 行目は「規範分類」、続きは JSON。分類後は対象の変更前後を保つ target の取り込みだけを許す。
+  件への回答で分類を使うときは、投稿者の --permission と未編集の証拠 (gh の includesCreatedEdit が false、
+  glab の created_at と updated_at が同じ) を求める。
 - 項目 8 (repo の外へ出る変更を含む): CL 自身の変更の path が、宣言の `repo の外へ出る変更の path` の path に当たる
 - 項目 9 (検査し直しが通らない): 宣言の `検査し直すコマンド` が無いか `<root>` を含まないか、`--recheck-exit` が渡されないか 0 でない。
-  または、下の invariant 8〜11 のどれかを確認できない
+  または、下の invariant 8〜11・18・19 のどれかを確認できない
 - 項目 10 (人が判断する件が残る): CL に `--human-label` (既定 `ready-for-human`) の label が付いている
 
 invariant (破ると exit 非 0 にするか、項目に当てるか、stop を返す条件。項目の基準は上の定義が持つ):
@@ -152,18 +174,25 @@ invariant (破ると exit 非 0 にするか、項目に当てるか、stop を�
 12. auto-merge では投稿済みの最後の判定を pass と確認できなければ停止する
 13. auto-merge では依頼コメントを一意に特定できず、または CL 番号・SHA が一致しなければ停止する (依頼後の target の取り込みは項目 6 に従う)
 14. auto-merge では上記の主体全員の書き込み権限を確認できなければ停止する
+15. 「修正の再レビューと全件回答による代行」を読むとき、値が「入れる」「入れない」のどちらでもなければ exit 2
+16. 同じ宣言が「入れる」で、件への回答で代行する `delegated` に渡した問いの SHA が完全な 40 桁でなければ exit 2
+17. 「変更前後のテスト」は TEST_FILE に合う path か、末尾の file 名を test_*.py とした path だけを許す。
+    * は英小文字・数字・下線の 1 文字以上にだけ当たる。読めなければ exit 2。指定が無ければ対象なし
+18. 対象の変更があれば、変更前後のテストの合格と各版の SHA・その版にある対象 path が Git と一致する
+19. 分類で保護を外すときは、依頼前の分類の投稿 ID と本文の SHA-256 が証拠に一致する
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
 import shlex
 import subprocess
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import pairwise
 from pathlib import Path
 from time import time
@@ -174,7 +203,14 @@ from markdown_it.tree import SyntaxTreeNode
 SKILL_MD = Path(__file__).resolve().parent.parent / "SKILL.md"
 MARKER_PARAGRAPH = "**観点が走った巡の印**"
 RECORD_HEADING = "レビュー後に修正 (未レビュー)"
+ACT_ON_TITLE = "Act on"
 CONSIDER_TITLE = "Consider"
+FINISHED = (
+    "不要 — Act on なし",
+    "不要 — 設計・要件の変更なし",
+    "不要 — docs 段階",
+    "不要 — 再レビュー済み",
+)
 ANSWERED_TITLE = "人が答えた件"
 DOCS_SUFFIX = ".md"
 NONE_LINE = "該当なし"
@@ -182,7 +218,7 @@ SHA_TOKEN = re.compile(r"(?<![0-9A-Za-z])[0-9a-f]{7,40}(?![0-9A-Za-z])")
 BULLET = re.compile(r"^(?:[-*+]|\d+\.)\s+")
 LEAD_MARKS = re.compile(r"^[\s#>*+-]*")
 # 行頭の印を除いた後、前後の強調の印 (*・_) を許して見出しの文言だけか、その後に : か ： が続く行
-RECORD_LINE = re.compile(r"[*_]*\s*" + re.escape(RECORD_HEADING) + r"\s*[*_]*\s*(?:[:：]|$)")
+HEADING_END = re.compile(r"\s*[*_]*\s*(?:[:：]|$)")
 COMMONMARK = MarkdownIt("commonmark", {"maxNesting": 100}).disable("inline")
 HEADING = re.compile(r"^(#{1,6})\s+(\S.*)$")
 
@@ -194,8 +230,14 @@ KEY_PROTECTED = "保護 path に足す path"
 KEY_EXTERNAL = "repo の外へ出る変更の path"
 KEY_RECHECK = "検査し直すコマンド"
 KEY_RACE = "停止と merge の入れ違い"
-DECL_KEYS = (KEY_MODE, KEY_EXECUTOR, KEY_PROTECTED, KEY_EXTERNAL, KEY_RECHECK, KEY_RACE)
-PATH_KEYS = (KEY_PROTECTED, KEY_EXTERNAL)  # 値を子の箇条に挙げる見出し語
+KEY_FIXES_AND_ANSWERS = "修正の再レビューと全件回答による代行"
+KEY_TESTS = "変更前後のテスト"
+KEY_NORMS = "種類で分ける規範"
+TEST_PATTERNS = ("tests/", "*/tests/", "*/test_*.py")
+TEST_FILE = re.compile(r"(?:[a-zA-Z0-9_.-]+/)*test_[a-z0-9_]+\.py")
+FIX_MARK = "修正の独立レビュー"
+PATH_KEYS = (KEY_PROTECTED, KEY_EXTERNAL, KEY_TESTS, KEY_NORMS)
+DECL_KEYS = (KEY_MODE, KEY_EXECUTOR, KEY_RECHECK, KEY_RACE, KEY_FIXES_AND_ANSWERS, *PATH_KEYS)
 LIST_MARK = r"(?:[-*+]|\d+[.)])"  # 宣言の箇条の印 (記号か番号)
 PROMPT_PREFIX = "`検査し直すコマンド` が読む path"  # plugin が文面を固定する促しの箇条の頭
 MODES = ("入れない", "観測だけ", "入れる")
@@ -249,14 +291,13 @@ class Marker:
     reviewed_prefix: str
     reviewed_sep: str
 
+    def is_stage(self, line: str) -> bool:
+        return (any(line.startswith(f"{self.stage_prefix}{s}{self.stage_sep}") for s in self.stages)
+                and not line.rstrip().endswith(self.stop_suffix))
+
     def is_round(self, text: str) -> bool:
         lines = [line for _, line in _unfenced(text.splitlines())]
-        stage_ok = any(
-            any(line.startswith(f"{self.stage_prefix}{s}{self.stage_sep}") for s in self.stages)
-            and not line.rstrip().endswith(self.stop_suffix)
-            for line in lines
-        )
-        return stage_ok and any(line.startswith(self.reviewed_prefix) for line in lines)
+        return any(self.is_stage(line) for line in lines) and any(line.startswith(self.reviewed_prefix) for line in lines)
 
     def reviewed(self, text: str) -> tuple[str, str] | None:
         pat = re.compile(
@@ -328,6 +369,7 @@ class Cl:
     tracker: str = ""
     author: str | int | None = None
     comment_authors: list[str | int | None] = field(default_factory=list)
+    unedited: list[bool] = field(default_factory=list)
 
 
 def _author(note: dict, key: str) -> str | int | None:
@@ -349,7 +391,8 @@ def read_cl(path: str) -> Cl:
         labels = [lb.get("name") or "" for lb in data["labels"] or []] if "labels" in data else None
         return Cl(bool(data["isDraft"]), data["headRefOid"], data["baseRefName"], data["body"] or "",
                   [c.get("body") or "" for c in notes], labels, [str(c.get("id") or "") for c in notes],
-                  data.get("number"), "gh", _author(data, "login"), [_author(c, "login") for c in notes])
+                  data.get("number"), "gh", _author(data, "login"), [_author(c, "login") for c in notes],
+                  [c.get("includesCreatedEdit") is False for c in notes])
     if "sha" in data and "iid" in data:
         keys = ("draft", "sha", "target_branch", "description")
         missing = [k for k in keys if k not in data]
@@ -370,7 +413,8 @@ def read_cl(path: str) -> Cl:
         labels = list(data["labels"] or []) if "labels" in data else None
         return Cl(bool(data["draft"]), data["sha"], data["target_branch"], data["description"] or "",
                   [n.get("body") or "" for n in notes], labels, [str(n.get("id") or "") for n in notes],
-                  data["iid"], "glab", _author(data, "id"), [_author(n, "id") for n in notes])
+                  data["iid"], "glab", _author(data, "id"), [_author(n, "id") for n in notes],
+                  [bool(n.get("created_at")) and n["created_at"] == n.get("updated_at") for n in notes])
     raise Fatal(f"{path}: gh (headRefOid) の形でも glab (iid と sha) の形でもない")
 
 
@@ -538,7 +582,7 @@ def _section_lines(text: str, title: str) -> list[tuple[str | None, str]]:
             continue
         parent = next((n for j, lv, n in reversed(heads[:k]) if lv <= 2), None)
         end = next((j for j, lv, _ in heads[k + 1:] if lv <= 3), len(lines))
-        end = next((j for j, line in _unfenced(lines) if i < j < end and _is_record_line(line)), end)
+        end = next((j for j, line in _unfenced(lines) if i < j < end and _has_heading(line, RECORD_HEADING)), end)
         found += [(parent, line) for line in lines[i + 1:end]]
     return found
 
@@ -554,16 +598,31 @@ def _consider_lines(text: str, answered: list[str]) -> list[dict]:
     return found
 
 
-def _is_record_line(line: str) -> bool:
-    """見出し・箇条・引用の印を除いて記録の文言で始まる行か。"""
-    return bool(RECORD_LINE.match(LEAD_MARKS.sub("", line).rstrip()))
+def _has_heading(line: str, title: str) -> bool:
+    """見出し・箇条・引用・強調の印を除いて記録か修正の巡の文言で始まる行か。"""
+    text = LEAD_MARKS.sub("", line).lstrip("_*").lstrip()
+    return text.startswith(title) and bool(HEADING_END.match(text[len(title):]))
+
+
+def _fix_mark(text: str, marker: Marker) -> str | None:
+    first = next(iter(text.lstrip("\ufeff").lstrip().splitlines()), "")
+    if re.fullmatch(r"[_*]*\s*修正の独立レビュー\s*[_*]*\s*[:：]?\s*", LEAD_MARKS.sub("", first)):
+        return FIX_MARK
+    if FIX_MARK in first:
+        return "invalid"
+    if marker.is_round(text):
+        lines = text.splitlines()
+        stage = next(i for i, line in _unfenced(lines) if marker.is_stage(line))
+        if any("修正の独立" in line or "独立レビュー" in line for line in lines[:stage]):
+            return "invalid"
+    return None
 
 
 def _record_lines(text: str) -> list[str] | None:
     """行頭が記録の見出しの行から後ろの行。無ければ None。"""
     lines = text.splitlines()
     for i, line in enumerate(lines):
-        if _is_record_line(line):
+        if _has_heading(line, RECORD_HEADING):
             return lines[i:]
     return None
 
@@ -720,8 +779,53 @@ def posted_review(rs: Rounds) -> dict:
             "rounds": rounds, "unreviewed": [_commit_ref(s) for s in missing]}
 
 
+def _finished(text: str) -> bool:
+    lines = [line for _, line in _unfenced(text.splitlines()) if line.startswith("再レビュー:")]
+    return len(lines) == 1 and lines[0].removeprefix("再レビュー: ") in FINISHED
+
+
+def _fix_range(rs: Rounds) -> str | None:
+    """直前の巡の後に記録された修正だけを、取り込みをまたがずに読める範囲。"""
+    last = rs.rounds[-1]
+    if not last.reviewed or not _finished(last.text) or rs.unresolved:
+        return None
+    start = last.reviewed[1]
+    if not _is_ancestor(start, rs.head):
+        return None
+    outside = rs.unreviewed_own(rs.rounds[rs.full].reviewed[1])
+    if not outside or set(outside) != _named_in_record(outside, _record(rs.rounds, rs.texts)):
+        return None
+    # 取り込みが先なら左端をそこまで進める。途中にあれば 1 範囲では読めない。
+    left, right = _first_parent(outside[0]), outside[-1]
+    if not left or not _is_ancestor(start, left) or _rev_list(f"{left}..{right}") != outside:
+        return None
+    return f"{left}..{right}"
+
+
+def _fix_review_error(rs: Rounds, marked: list[str]) -> str | None:
+    """全差分の巡が後から増えても、修正だけの巡を CL 全体で 1 回に限る。"""
+    last = rs.rounds[-1]
+    if marked != [last.source] or rs.full == len(rs.rounds) - 1 or not last.reviewed:
+        return "修正の独立レビューが最後の 1 巡に限られていない"
+    left, right = last.reviewed
+    if not _is_ancestor(right, rs.head) or any(
+            not _is_target_merge(s, rs.target) for s in _rev_list(f"{right}..{rs.head}", f"^{rs.target}")):
+        return "修正の独立レビューの後に差分が増えた"
+    end = next(i for i, (source, _) in enumerate(rs.texts) if source == last.source)
+    prior = replace(rs, head=right, texts=rs.texts[:end], rounds=rs.rounds[:-1], checked=rs.checked[:-1])
+    if _fix_range(prior) != f"{left}..{right}":
+        return "修正の独立レビューの範囲が記録と一致しない"
+    if not _finished(last.text):
+        return "修正の独立レビューが終わっていない"
+    for title in (ACT_ON_TITLE, CONSIDER_TITLE):
+        lines = [BULLET.sub("", line.strip()) for _, line in _section_lines(last.text, title) if line.strip()]
+        if not lines or set(lines) != {NONE_LINE}:
+            return f"修正の独立レビューで {title} が該当なしと確認できない"
+    return None
+
+
 def check(cl: Cl, remote: str, recorded_head: str | None, pending: list[str], marker: Marker,
-          *, recorded_passes: bool, include_posted_review: bool = False) -> dict:
+          *, recorded_passes: bool, review_fixes_and_delegate: bool, include_posted_review: bool = False) -> dict:
     rs = read_rounds(cl, remote, pending, marker)
     target, head, texts, rounds, full, checked, unresolved = (
         rs.target, rs.head, rs.texts, rs.rounds, rs.full, rs.checked, rs.unresolved)
@@ -735,6 +839,7 @@ def check(cl: Cl, remote: str, recorded_head: str | None, pending: list[str], ma
     considers = rs.considers(cl.body)
     res.add(3, bool(considers), considers)
 
+    span = None
     if full is None:
         res.add(4, None, ["全差分の巡が無いので判定しない (項目 5 に当たる)"])
         reason = "投稿の印を持つ巡が無い" if not rounds else f"reviewed: の左側が {target} に含まれる巡が無い"
@@ -760,6 +865,15 @@ def check(cl: Cl, remote: str, recorded_head: str | None, pending: list[str], ma
             if front:
                 hits.append({**_commit_ref(s), "reason": "記録に挙がったが .md の frontmatter を変える",
                              "files": [_shown(f) for f in front]})
+        if review_fixes_and_delegate:
+            marks = {source: mark for source, text in texts if (mark := _fix_mark(text, marker))}
+            marked = list(marks)
+            if "invalid" in marks.values():
+                hits.append({**_commit_ref(head), "reason": "修正の独立レビューの印を読めない", "rounds": marked})
+            elif marked and (reason := _fix_review_error(rs, marked)):
+                hits.append({**_commit_ref(head), "reason": reason, "rounds": marked})
+            elif not marked and hits and not include_posted_review:
+                span = _fix_range(rs)
         res.add(4, bool(hits), hits)
         res.add(5, False, [])
 
@@ -784,6 +898,8 @@ def check(cl: Cl, remote: str, recorded_head: str | None, pending: list[str], ma
         res.add(6, bool(evidence), evidence, recorded_head=recorded if evidence else head)
 
     out["items"] = res.items
+    if span:
+        out["fix_review"] = span
     if include_posted_review:
         out["posted_review"] = posted_review(rs)
     return out
@@ -841,11 +957,31 @@ def _defined_judgment_numbers(lists: list[SyntaxTreeNode]) -> set[str]:
     return numbers
 
 
+def _answered_numbers(body: str) -> list[int]:
+    """全件が「人が答えた件」にある場合だけ番号を返す。答えと出典は代行する側が照合する。"""
+    numbers = []
+    for _, section in _judgment_sections(body):
+        answered = False
+        if _misplaced_judgments(section, set()):
+            return []
+        for block in section:
+            if block.type == "heading" and block.tag == "h3":
+                answered = block.children[0].content == ANSWERED_TITLE
+            elif block.type == "ordered_list":
+                found = _defined_judgment_numbers([block])
+                if not answered or len(found) != len(block.children):
+                    return []
+                numbers.extend(map(int, found))
+    return sorted(numbers) if len(numbers) == len(set(numbers)) else []
+
+
 def _misplaced_judgments(section: list[SyntaxTreeNode], defined_numbers: set[str]) -> list[SyntaxTreeNode]:
     """番号付きリストの外で件を始めた段落・箇条・見出しを返す。件内の選択肢は調べない。"""
     misplaced = []
     for block in section:
-        if block.type not in ("paragraph", "bullet_list", "heading"):
+        if block.type in ("fence", "code_block") and any(JUDGMENT_NUMBER.match(line.strip()) for line in block.content.splitlines()):
+            misplaced.append(block)
+        if block.type not in ("paragraph", "bullet_list", "heading", "blockquote"):
             continue
         for node in block.walk():
             if node.type not in ("paragraph", "heading"):
@@ -859,15 +995,19 @@ def _misplaced_judgments(section: list[SyntaxTreeNode], defined_numbers: set[str
     return misplaced
 
 
-def _judgment_errors(body: str) -> list[dict]:
-    errors = []
+def _judgment_sections(body: str):
     blocks = SyntaxTreeNode(COMMONMARK.parse(body)).children
     boundaries = [i for i, b in enumerate(blocks) if b.type == "heading" and b.tag in ("h1", "h2")]
     for start, end in pairwise([*boundaries, len(blocks)]):
         heading = blocks[start]
         if heading.tag != "h2" or not JUDGMENT_TITLE.fullmatch(heading.children[0].content):
             continue
-        section = blocks[start + 1:end]
+        yield heading, blocks[start + 1:end]
+
+
+def _judgment_errors(body: str) -> list[dict]:
+    errors = []
+    for heading, section in _judgment_sections(body):
         lists = [b for b in section if b.type == "ordered_list"]
         misplaced = _misplaced_judgments(section, _defined_judgment_numbers(lists))
         if not lists and not misplaced:
@@ -888,11 +1028,17 @@ def _judgment_errors(body: str) -> list[dict]:
 
 
 def lint(cl_path: str, remote: str, pending: list[str], human_label: str) -> list[dict]:
-    """PR へ載せる記録の形を検査し、直す側への指示を持つ error の list を返す。宣言は読まない。"""
+    """PR へ載せる記録の形を検査し、直す側への指示を持つ error の list を返す。"""
     cl = read_cl(cl_path)
-    rs = read_rounds(cl, remote, pending, read_marker(SKILL_MD))
+    marker = read_marker(SKILL_MD)
+    rs = read_rounds(cl, remote, pending, marker)
     errors: list[dict] = []
 
+    for source, text in rs.texts:
+        if _fix_mark(text, marker) == "invalid":
+            errors.append({"kind": "invalid-fix-mark", "evidence": [source],
+                           "message": f"修正だけの巡は先頭の行を「{FIX_MARK}」にする。"
+                                      "修正だけの巡でなければ、段階行より前の「独立レビュー」の語を外す"})
     no_round = _no_round(rs.rounds)
     if no_round:
         errors.append({"kind": "no-round", "evidence": no_round, "message":
@@ -928,6 +1074,19 @@ def lint(cl_path: str, remote: str, pending: list[str], human_label: str) -> lis
             errors.append({"kind": "consider-without-human-judgment", "evidence": open_considers, "message":
                            f"答えのない Consider が残るのに、CL に label {human_label} が無い。付けてから CL の file を取り直す"})
     errors.extend(_judgment_errors(cl.body))
+    notes = [body for _, body in rs.texts if classification_note(body)]
+    if notes:
+        try:
+            decl = read_declaration(f"{remote}/{default_branch(remote)}")
+        except Fatal:
+            return errors  # lint だけは宣言が読めないときも分類以外の診断を返す。
+        if decl.norms:
+            paths = norm_paths(_changed_paths(rs.target, rs.head), decl)
+            reason = ("分類は一つだけ" if len(notes) != 1 else
+                      _classification_error(notes[0], rs.target, rs.head, paths, decl))
+            if reason:
+                errors.append({"kind": "invalid-classification", "evidence": paths,
+                               "message": f"{reason}。再分類・編集・再投稿をせず、承認を求める"})
     return errors
 
 
@@ -943,6 +1102,14 @@ class Declaration:
     found: bool = False  # 節があったか
     accepts_race: bool = False
     executor: str = ""
+    review_fixes_and_delegate: bool = False
+    test_paths: list[str] = field(default_factory=list)
+    norms: list[str] = field(default_factory=list)
+
+    def includes_test(self, path: str) -> bool:
+        directory, slash, _ = path.rpartition("/")
+        return bool(TEST_FILE.fullmatch(path)) and (
+            path in self.test_paths or directory + slash + "test_*.py" in self.test_paths)
 
     def as_dict(self) -> dict:
         return {"found": self.found, "mode": self.mode, "protected": self.protected, "external": self.external,
@@ -959,7 +1126,7 @@ def default_branch(remote: str) -> str:
     return ref[len(remote) + 1:]
 
 
-def parse_declaration(text: str) -> Declaration:
+def parse_declaration(text: str, *, answers_only: bool = False) -> Declaration:
     lines = text.splitlines()
     heads = _headings(text)
     start = next(((i, lv) for i, lv, name in heads if name.strip().lower() == DECLARATION_HEADING), None)
@@ -972,6 +1139,9 @@ def parse_declaration(text: str) -> Declaration:
     key = None
     body = lines[at + 1:end]
     unfenced = dict(_unfenced(body))
+    if answers_only and not any((match := DECL_KEY_LINE.match(line)) and match[1].strip() == KEY_FIXES_AND_ANSWERS
+                                for line in unfenced.values()):
+        return Declaration()
     for i, line in enumerate(body):
         if i not in unfenced:
             if key in PATH_KEYS:  # path の並びの中の fence は読めない
@@ -1027,6 +1197,18 @@ def parse_declaration(text: str) -> Declaration:
         if mode not in MODES:
             raise Fatal(f"{DECLARATION_UNREADABLE} {KEY_MODE} の値 {mode!r} が {'・'.join(MODES)} のどれでもない")
         decl.mode = mode
+    if KEY_FIXES_AND_ANSWERS in values:
+        value = values[KEY_FIXES_AND_ANSWERS][0]
+        if value not in ("入れる", "入れない"):
+            raise Fatal(f"{DECLARATION_UNREADABLE} {KEY_FIXES_AND_ANSWERS} は 入れる か 入れない にする")
+        decl.review_fixes_and_delegate = value == "入れる"
+    decl.test_paths = values.get(KEY_TESTS, ("", []))[1]
+    decl.norms = values.get(KEY_NORMS, ("", []))[1]
+    for path in decl.test_paths:
+        directory, slash, name = path.rpartition("/")
+        sample = directory + slash + "test_x.py" if name == "test_*.py" else path
+        if not TEST_FILE.fullmatch(sample) or {".", ".."}.intersection(directory.split("/")):
+            raise Fatal(f"{DECLARATION_UNREADABLE} {KEY_TESTS} の対象が不正: {path!r}")
     if KEY_EXECUTOR in values:
         decl.executor = values[KEY_EXECUTOR][0]
     decl.protected = [p for p in values.get(KEY_PROTECTED, ("", []))[1] if p]
@@ -1039,15 +1221,19 @@ def parse_declaration(text: str) -> Declaration:
 
 
 def read_declaration(ref: str) -> Declaration:
+    return parse_declaration(_declaration_text(ref))
+
+
+def _declaration_text(ref: str) -> str:
     listed = _git("ls-tree", "--full-tree", "--name-only", ref, "--", DECLARATION_FILE)
     if listed.returncode != 0:
         raise Fatal(f"{DECLARATION_UNREADABLE} {ref} の tree を読めない: {listed.stderr.strip()}")
     if not listed.stdout.strip():
-        return Declaration()
+        return ""
     shown = _git("show", f"{ref}:{DECLARATION_FILE}")
     if shown.returncode != 0:
         raise Fatal(f"{DECLARATION_UNREADABLE} {ref}:{DECLARATION_FILE} を読めない: {shown.stderr.strip()}")
-    return parse_declaration(shown.stdout)
+    return shown.stdout
 
 
 def path_matches(path: str, pattern: str) -> bool:
@@ -1067,6 +1253,122 @@ def _changed_paths(target: str, head: str) -> list[str]:
 
 def _touched(paths: list[str], patterns: list[str]) -> list[dict]:
     return [{"path": _shown(p), "pattern": pat} for p in paths for pat in patterns if path_matches(p, pat)]
+
+
+def protected_paths(paths: list[str], decl: Declaration, *, answers: bool = False, classified: bool = False) -> list[dict]:
+    patterns = [DECLARATION_FILE, *decl.protected]
+    hits = []
+    for path in paths:
+        norms = [norm for norm in decl.norms if path_matches(path, norm)] if classified else []
+        for hit in _touched([path], patterns):
+            pattern = hit["pattern"]
+            if not answers and pattern in TEST_PATTERNS and decl.includes_test(path):
+                continue
+            if norms and pattern.endswith("/") and "*" not in pattern and all(
+                norm != pattern and norm.startswith(pattern) for norm in norms
+            ):
+                continue
+            hits.append(hit)
+    if not classified:
+        hits.extend(_touched(paths, decl.norms))
+    return hits
+
+
+CLASSIFICATION_MARK = "規範分類"
+
+
+def classification_note(body: str) -> bool:
+    """最初の印だけを見る。装飾した印も一度に数え、合否の照合では拒む。"""
+    for source in (body, re.sub(r"<!--.*?-->", "", body, flags=re.S)):
+        for line in source.splitlines():
+            line = "".join(c for c in re.sub(r"<[^<>]*>", "", line) if c.isprintable() or c.isspace())
+            if not re.search(r"\w", line) or re.match(r"\s*(`{3}|~{3})", line):
+                continue
+            if (re.match(rf"[\W_\d①-⑳]*{CLASSIFICATION_MARK}(?!\w)", line)
+                    or re.sub(r"[\W_\d①-⑳]", "", line) == CLASSIFICATION_MARK):
+                return True
+            break
+    return False
+
+
+def classification_id(cid: str, body: str) -> dict:
+    return {"id": cid, "sha256": hashlib.sha256(body.encode()).hexdigest()}
+
+
+def norm_paths(paths: list[str], decl: Declaration) -> list[str]:
+    return [p for p in paths if any(path_matches(p, pat) for pat in decl.norms)]
+
+
+def _classification_error(body: str, target: str, head: str, paths: list[str], decl: Declaration) -> str:
+    lines = body.splitlines()
+    if not lines or lines[0] != CLASSIFICATION_MARK:
+        return f"1 行目は {CLASSIFICATION_MARK} だけを書く"
+    try:
+        data = json.loads("\n".join(lines[1:]), object_pairs_hook=_unique_keys)
+    except (ValueError, RecursionError):
+        return "重複のない JSON を一つだけ書く"
+    if not isinstance(data, dict) or data.keys() != {"head", "base", "規範分類"}:
+        return "head・base・規範分類だけを持つ JSON にする"
+    rows = data["規範分類"]
+    if not paths or not isinstance(rows, dict) or rows.keys() != set(paths):
+        return "対象 path だけを各一度載せる"
+    for path, row in rows.items():
+        if not isinstance(row, dict) or row.keys() != {"種類", "判定", "根拠"}:
+            return f"{path} に種類・判定・根拠だけを書く"
+        if not isinstance(row["根拠"], str) or not row["根拠"].strip():
+            return f"{path} に両問の根拠を書く"
+        if row["種類"] != "足す・整理だけ" or row["判定"] != "変えない":
+            return f"{path} の種類か判定が承認を要するか読めない"
+    start, base = data["head"], data["base"]
+    if not all(isinstance(s, str) and re.fullmatch("[0-9a-f]{40}", s) and _commit(s) == s for s in (start, base)):
+        return "head と base を完全な commit SHA にする"
+    if _git_out("merge-base", "--all", target, start) != base:
+        return "分類時の分岐点を確認できない"
+    if start != head:
+        if not _is_ancestor(start, head) or any(
+                not _is_target_merge(s, target) for s in _rev_list(f"{start}..{head}", f"^{target}")):
+            return "分類後に CL 自身の変更がある"
+        if norm_paths(_changed_paths(base, start), decl) != paths:
+            return "分類後に対象 path が変わった"
+        current = _git_out("merge-base", "--all", target, head)
+        if "\n" in current or _git("--literal-pathspecs", "diff", "--quiet", base, current, "--", *paths).returncode:
+            return "取り込みで変更前の規範が変わった"
+        if _git("--literal-pathspecs", "diff", "--quiet", start, head, "--", *paths).returncode:
+            return "取り込みで変更後の規範が変わった"
+    return ""
+
+
+def classification(cl: Cl, target: str, head: str, paths: list[str], decl: Declaration) -> tuple[dict, str]:
+    """対象が無ければ空。分類の合格だけに投稿の識別子を返す。"""
+    norms = norm_paths(paths, decl)
+    if not decl.norms:
+        return {}, ""
+    notes = [(i, b) for i, b in enumerate(cl.comments) if classification_note(b)]
+    if not norms and not notes:
+        return {}, ""
+    if norms:
+        for rev in (_git_out("merge-base", target, head), head):
+            modes = _git_out("--literal-pathspecs", "ls-tree", "--format=%(objectmode)", rev, "--", *norms)
+            if set(modes.splitlines()) - {"100644", "100755"}:
+                return {}, "分類の対象に通常の file 以外がある"
+    if len(notes) != 1:
+        return {}, "分類の投稿が一件でない" if notes else "分類なし"
+    i, body = notes[0]
+    if error := _classification_error(body, target, head, norms, decl):
+        return {}, error
+    return classification_id(cl.comment_ids[i], body), ""
+
+
+def test_versions(base: str, head: str, paths: list[str], decl: Declaration) -> dict:
+    """両版の合格時に期待する記録。追加・削除・改名の片側はその版に存在しない。"""
+    tests = [p for p in paths if decl.includes_test(p)]
+    if not tests:
+        return {}
+    versions = {}
+    for side, sha in (("before", base), ("after", head)):
+        files = _git_out("ls-tree", "-z", "--name-only", sha, "--", *tests).split("\0")
+        versions[side] = dict(sha=sha, paths=[p for p in tests if p in files], result="passed")
+    return versions
 
 
 REQUIRED_CHECKS = (
@@ -1152,7 +1454,8 @@ class Recheck:
     record_id: str | None
     state: str | None
 
-    def assess(self, decl: Declaration, cl: Cl, target: str, head: str, paths: list[str]) -> tuple[list[str], bool, str]:
+    def assess(self, decl: Declaration, cl: Cl, target: str, head: str, paths: list[str],
+               classified: dict | None = None) -> tuple[list[str], bool, str]:
         errors = []
         if "<root>" not in decl.recheck_command:
             errors.append(f"宣言の {KEY_RECHECK} が無いか <root> を含まない: {decl.recheck_command!r}")
@@ -1182,6 +1485,16 @@ class Recheck:
         recent = _check_state(proof, expected, now, errors)
         payload = {"command": decl.recheck_command, "exit": self.exit_code,
                    "evidence": {k: v for k, v in proof.items() if k in PUBLIC_FIELDS}}
+        if base and (versions := test_versions(base, head, paths, decl)):
+            if proof.get("test_versions") != versions:
+                errors.append("変更前後のテストの合格・版・path が一致しない")
+            else:
+                payload["evidence"]["test_versions"] = versions
+        if classified:
+            if proof.get("classification") != classified or not classified["id"]:
+                errors.append("規範の分類の投稿が一致しない")
+            else:
+                payload["evidence"]["classification"] = classified
         record = RECORD_MARK + "\n" + json.dumps(payload, sort_keys=True, separators=(",", ":"))
         if self.record_id is not None:
             _check_record(cl, self.record_id, record, errors)
@@ -1213,7 +1526,7 @@ def _writer(tracker: str, response: dict) -> str | int | None:
 
 
 def _request_error(cl: Cl, marker: Marker, request: list[str] | None, permissions: list[str],
-                   recorded_head: str, target: str) -> str | None:
+                   recorded_head: str, target: str, *, norms: bool) -> str | None:
     rounds = [i for i, body in enumerate(cl.comments) if marker.is_round(body)]
     verdict = None
     for i in rounds:
@@ -1246,6 +1559,12 @@ def _request_error(cl: Cl, marker: Marker, request: list[str] | None, permission
     actors = [("CL の作者", cl.author), ("依頼者", cl.comment_authors[index])]
     # 項目 4 は最後の巡の後の別コメントも記録に含める。
     records = [i for i in range(rounds[-1] + 1, len(cl.comments)) if _record_lines(cl.comments[i])]
+    if norms:
+        for i, body in enumerate(cl.comments):
+            if classification_note(body):
+                if i >= index:
+                    return "依頼後の分類は使えない"
+                records.append(i)
     for i in rounds + records:
         actors.append((f"コメント {i + 1} の投稿者", cl.comment_authors[i]))
     actor_type = str if cl.tracker == "gh" else int
@@ -1255,6 +1574,32 @@ def _request_error(cl: Cl, marker: Marker, request: list[str] | None, permission
     return None
 
 
+def _path_items(paths: list[str], decl: Declaration, cl: Cl, result: dict, *,
+                answer_permissions: list[str] | None = None) -> list[dict]:
+    answers = answer_permissions is not None
+    target, head = result["target"], result["head"]
+    binding, reason = classification(cl, target, head, paths, decl)
+    if binding and answers:
+        i = next(i for i, body in enumerate(cl.comments) if classification_note(body))
+        actor = cl.comment_authors[i]
+        if not cl.unedited[i]:
+            binding, reason = {}, "分類が未編集と確認できない"
+        elif (type(actor) is not (str if cl.tracker == "gh" else int) or len(answer_permissions) != 1
+              or _writer(cl.tracker, _read_object(answer_permissions[0], "--permission", [])) != actor):
+            binding, reason = {}, "分類の投稿者の書き込み権限を確認できない"
+    protected = protected_paths(paths, decl, answers=answers, classified=bool(binding))
+    if binding:
+        result["classification"] = binding
+    elif reason:
+        protected.append({"reason": reason})
+        if reason == "分類なし" and not answers and not protected_paths(paths, decl, classified=True):
+            result["classify"] = dict(base=_git_out("merge-base", target, head), head=head,
+                                      paths=norm_paths(paths, decl))
+    external = _touched(paths, decl.external)
+    return [{"number": 7, "hit": bool(protected), "evidence": protected},
+            {"number": 8, "hit": bool(external), "evidence": external}]
+
+
 def evaluate(cl_path: str, remote: str, purpose: str, recorded_head: str | None, pending: list[str],
              human_label: str, recheck: Recheck, explicit_request: bool = False, *,
              request: list[str] | None, permissions: list[str]) -> dict:
@@ -1262,9 +1607,34 @@ def evaluate(cl_path: str, remote: str, purpose: str, recorded_head: str | None,
     if purpose == "delegated":
         if explicit_request and recorded_head is None:
             raise Fatal("--explicit-request には --recorded-head (依頼の時点で控えた head の SHA) が要る")
-        return {"purpose": purpose, **check(read_cl(cl_path), remote, recorded_head, pending, read_marker(SKILL_MD),
-                                            recorded_passes=explicit_request,
-                                            include_posted_review=recorded_head is not None and not explicit_request)}
+        cl = read_cl(cl_path)
+        answers = recorded_head is not None and not explicit_request
+        decl = Declaration()
+        if answers:
+            try:
+                text = _declaration_text(f"{remote}/{default_branch(remote)}")
+            except Fatal:
+                pass  # 既定 branch を確認できなければ追加の宣言は使わない。
+            else:
+                decl = parse_declaration(text, answers_only=True)
+        result = check(cl, remote, recorded_head, pending, read_marker(SKILL_MD),
+                       recorded_passes=explicit_request, include_posted_review=answers, review_fixes_and_delegate=decl.review_fixes_and_delegate)
+        if answers:
+            result["review_fixes_and_delegate"] = decl.review_fixes_and_delegate
+        if decl.review_fixes_and_delegate:
+            if not re.fullmatch("[0-9a-f]{40}", recorded_head):
+                raise Fatal("件の問いの head は完全な SHA が要る")
+            paths = _changed_paths(result["target"], result["head"])
+            exclusions = _path_items(paths, decl, cl, result, answer_permissions=permissions)
+            result["items"].extend(exclusions)
+            result["answered_numbers"] = _answered_numbers(cl.body)
+            if type(cl.number) is int and cl.number > 0:
+                hits = [ITEM_NAMES[item["number"]] for item in result["items"] if item["hit"]]
+                condition = (f"全件に答えても merge には別に承認が必要です（{'、'.join(hits)}）。" if hits
+                             else "全件に答えると merge の依頼になります。問いの後に CL 自身の commit が増えず、"
+                                  "保護 path と外部反映を含む代行の判定を通れば merge します。")
+                result["answer_question"] = f"CL #{cl.number} {result['head']} — {condition}"
+        return {"purpose": purpose, **result}
     if explicit_request:
         raise Fatal("--explicit-request は --purpose delegated にだけ付ける")
     if purpose == "auto-merge" and recheck.state is not None and recheck.record_id is None:
@@ -1293,7 +1663,8 @@ def evaluate(cl_path: str, remote: str, purpose: str, recorded_head: str | None,
         if pending:
             out["stop"] = "投稿前のレビュー出力は使えないので人へ返す"
             return out
-        error = _request_error(cl, read_marker(SKILL_MD), request, permissions, recorded_head, f"{remote}/{default}")
+        error = _request_error(cl, read_marker(SKILL_MD), request, permissions, recorded_head, f"{remote}/{default}",
+                               norms=bool(decl.norms))
         if error:
             out["stop"] = error
             return out
@@ -1302,21 +1673,22 @@ def evaluate(cl_path: str, remote: str, purpose: str, recorded_head: str | None,
         raise Fatal("CL の file に label の鍵が無い (command が出すコマンドで取り直す)")
     marker = read_marker(SKILL_MD)
 
-    base = check(cl, remote, recorded_head, pending, marker, recorded_passes=False)
+    base = check(cl, remote, recorded_head, pending, marker, recorded_passes=False, review_fixes_and_delegate=decl.review_fixes_and_delegate)
     items = {i["number"]: i for i in base["items"]}
     paths = _changed_paths(base["target"], base["head"])
-    protected = _touched(paths, [DECLARATION_FILE, *decl.protected])
-    items[7] = {"number": 7, "hit": bool(protected), "evidence": protected}
-    external = _touched(paths, decl.external)
-    items[8] = {"number": 8, "hit": bool(external), "evidence": external}
+    items.update((i["number"], i) for i in _path_items(paths, decl, cl, base))
     if purpose == "auto-merge":
-        evidence, out["stop_and_notify"], record = recheck.assess(decl, cl, base["target"], base["head"], paths)
+        base.pop("classify", None)
+        evidence, out["stop_and_notify"], record = recheck.assess(
+            decl, cl, base["target"], base["head"], paths, base.get("classification"))
         items[9] = {"number": 9, "hit": bool(evidence), "evidence": evidence}
     labelled = human_label in cl.labels
     items[10] = {"number": 10, "hit": labelled, "evidence": [f"label {human_label}"] if labelled else []}
 
     chosen = [items[n] for n in numbers if n in items]
     hits = [ITEM_NAMES[i["number"]] for i in chosen if i["hit"]]
+    if purpose != "ready" or decl.mode != "入れる" or hits != [ITEM_NAMES[4]]:
+        base.pop("fix_review", None)
     out.update({k: v for k, v in base.items() if k != "items"})
     out["items"] = chosen
     out["hits"] = hits

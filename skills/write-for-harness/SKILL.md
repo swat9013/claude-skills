@@ -76,7 +76,7 @@ ${CLAUDE_SKILL_DIR}/scripts/resolve-target-model.py <対象 file>
 書く前に `${CLAUDE_SKILL_DIR}/references/patches.md` を Read し、変更をパッチ 7 種の候補から選ぶ。7 種は、追加 / 書き換え / 削除 / 統合 / 外出し / 分割 / Computational 化。パッチの診断と当て方は次の規則に従う。
 
 - **skill 本文の見直し**: 先に `scripts/check-instruction-text.py lint` を当てる。当たった行を語・字数・理由節の文面とともに候補に加える。矛盾・意味の反転・既定どおりの行は文脈で判断する。検査の当たりだけで採否やパッチを決めない。
-- **分岐の頻度**: ステップの外出しを判断するときは、`swat-skills:transcript-query` で実呼出を引く。`find-invocations` に `--param skill=<対象名> --consumer write-for-harness` を渡す。対象は main session の transcript なので、subagent の transcript での呼出しも ad-hoc の問いで引く。既に拾った呼出しは重ねて数えない。実呼出の総数と、分岐ごとにそこを通った呼出しの数を数える。判定は `references/components/skill.md` の「本文の行の種類」に従う。
+- **経験を反映するとき**: [設計に照らす原則](../principle-index/references/leaves/principle-design-conformance.md#実働の経験は考え方が変わるときに設計へ戻す)を読み、直す先を決める。
 - **診断する行**: 依頼が名指しした変更と、その変更を吸収する行までにする — 呼び出し元が承認したのはその変更だけなので、file 全体の見直しを依頼されたときだけ全行を診断する
 - **節の書き直し**: 呼び出し元が invoke 直前の同じ turn で、本文の見直しとして節の書き直しを宣言したときだけ当てる。宣言が無ければ項目単位の差分にする
 - **報告に回すパッチ**: 次の 4 つは編集せず、手順 5 で報告する。
@@ -166,7 +166,6 @@ findings を 1 件ずつ次の区分に分け、Act on だけを対象ファイ�
 - diff
 - 区分名を付けて 1 件ずつ並べた findings
 - パッチごとの 1 行: 「種別・対象 file・対象 file の文字数の前後差」(例: `書き換え / skills/payment/SKILL.md / 15227→15305 (+78)`。数え方と数える対象は手順 3 の「文字数の計測」)。人間が指示文の増え方を採否の材料にできるようにするため。追加には、どの既存概念にも吸収できなかった理由を添える。報告だけにしたパッチは、前後差の代わりに案を書く。分割と Computational 化の案には、patches.md の種別表が報告に求めるものを含める
-- 分岐の頻度を判定できなかった場合は、本文に残したステップと理由。観測が返した理由は逐語で載せる
 - `検査の当たり:` の行: 直さなかった検査の当たりを 1 件ずつ
 - 契約の同節が挙げる、上に無い項目
 - 未レビューの file: `classify-review-reply.py` が `未レビュー` の行に出した file を、どちらのレビューで読めなかったかを添えて挙げる。findings や `structural_proposals` が 0 件でも、その file はそのレビューを通っていない

@@ -2,7 +2,7 @@
 
 ready 化の前提として、必須の独立レビューがそろったかを確認する。投稿の印だけでは独立性を判定できない。不足があれば、理由と残作業を報告し、レビュー済み扱いと ready 化を保留する。
 
-人が明示に頼んだ merge を代わりに実行する前と、CL を ready にするときと、auto-merge として merge する前に、CL ごとに当てる merge 判定の手順。CL の repo の `docs/agents/issue-tracker.md` の「auto-merge」の節を、以下 auto-merge の宣言と呼ぶ。宣言は方針を表す。auto-merge では、CL を書いた session とその呼び出し元は依頼までを担う。対象 repo が別に merge 権限を渡した「auto-merge の実行先」だけが、依頼を受けて merge する。
+人が頼んだ merge を代わりに実行する前と、CL を ready にするときと、auto-merge として merge する前に、CL ごとに当てる merge 判定の手順。CL の repo の `docs/agents/issue-tracker.md` の「auto-merge」の節を、以下 auto-merge の宣言と呼ぶ。宣言は方針を表す。auto-merge では、CL を書いた session とその呼び出し元は依頼までを担う。対象 repo が別に merge 権限を渡した「auto-merge の実行先」だけが、依頼を受けて merge する。
 
 項目に当たるかは `scripts/merge-check.py` が決める。本書の path の `references/merge-check.md` を `scripts/merge-check.py` に置き換えて起動する。人の依頼で代行する merge には例外が 2 つある。項目 3 の人の答えの照合と項目 11 は、merge する側が当てる。この 2 つの定義は「人の依頼で代行する merge」の節が持つ。GitHub と GitLab では、この 2 つのほかの項目は、merge する側が git と tracker の呼び出しを組み立てて判定しない。組み立てると、記録の書式の差で同じ種類の commit の判定が割れる。この 2 つのほかの定義は script の `--help` が持つ。auto-merge では項目 11 を当てず、「auto-merge に進む」の手順 3 が既定 branch の取り込みと検査し直しを行い、その結果を script が項目 9 で決める。ready にするときの判定は merge しないので、項目 11 を当てない。
 
@@ -16,6 +16,8 @@ ready 化の前提として、必須の独立レビューがそろったかを�
 - 確かめる前に、CL の repo の remote を fetch し、`git remote set-head <remote> --auto` で既定 branch を引き直す — script は fetch しないので、漏らすと古い履歴と古い宣言で判定する
 
 ## script の走らせ方
+
+宣言に「種類で分ける規範」があれば、ready・代行・再判定・監視では fetch した既定 branch の判定 script と同じ版の SKILL.md・分類の指示を使う。対象 repo が持つときは既定 branch の tree から作業ツリーの外へ相対配置を保って取り出す。その版を確認できなければ人へ返す。
 
 - **CL の file**: [JSON 取得](../../issue-tracker-operations/references/json-fetch.md) の「CL の取得」に従う。成功した file を `lint`・`check` の `--cl` に渡す。取得に失敗したら判定を止める。GitHub・GitLab のほかの tracker では script を通さず、その tracker の CLI で取得した CL の状態と git の履歴に、script の `--help` が挙げる語と項目の定義を当てる
 - **判定**: CL の repo を cwd にして `merge-check.py --help` の形で `check` を走らせ、stdout の JSON を読む。引数は `merge-check.py check --help` で引く。`--human-label` には「人の判断を待つ CL の label」の綴りを渡す
@@ -37,14 +39,22 @@ ready 化の前提として、必須の独立レビューがそろったかを�
 10. **人が判断する件が残る**
 11. **取り込んだ木で検査が通らない**
 
+## 件への答えで代行するとき
+
+1. 問いを出す前に「対象と控え」で CL を取り直す。`check --purpose delegated --recorded-head <今の head の完全な SHA>` を走らせる。分類の投稿があるときだけ、判定のたびに「auto-merge に進む」の権限取得手順でその投稿者の `--permission <file>` を渡す。未編集（GitHub は `includesCreatedEdit` が false、GitLab は作成と更新が同時）と書き込み権限を確認できなければ人へ返す。以下、件への答えには `--explicit-request` を付けない。
+2. `review_fixes_and_delegate` が false なら、goal では呼び出し元の `cl-items.md`「件を問いに積む」の false の分岐に戻る。goal の外では別に merge の承認を求める。どちらもここでこの節を終える。
+3. true なら件ごとの問いに CL の URL と `answer_question` を添える。最初の問いの完全な SHA を、問いと件番号とともに CL ごとに残す。答えが届いたときや別の件を問うときに上書きしない。
+4. 全件に答えが付いたら説明文と差分に反映し、必要な独立レビューを済ませる。全件の問いと人の答えを出典から引き直す。未回答の件があれば先に問う。問いに番号・版・条件が無いとき、答えの出典を確かめられないとき、別に承認を求めたときは、回答だけで代行しない。条件を満たす回答をその CL の merge の依頼として扱う。
+5. 代行の初回と merge の直前に、最初の問いの SHA を `--recorded-head` に渡す。`review_fixes_and_delegate` が false に変わるか項目 7・8 に当たれば人へ返す。`answered_numbers` が空か控えた全件の番号と一致しない場合も人へ返す。項目 6 に当たれば、新しい head と増えた差分を示して merge の承認を問い直す。元の件に答えたことを追加分の承認に使わない。
+
 ## 人の依頼で代行する merge
 
 代行に入る前に「auto-merge の依頼を取り下げる」を当てる。
 
-`--purpose delegated` で走らせ、項目 1〜6 に当たる CL は merge しない。項目 1・2・4〜6 は `hit` が true なら当たり、項目 3 は次の箇条で当たるかを決める。`--recorded-head` には控えた SHA を渡す。人がその CL の merge を言葉で頼んだ依頼 (CL を名指すか、全部と言った依頼) では `--explicit-request` を足す (`delegated` だけの option で、`--recorded-head` が要る)。人の言葉が merge を頼んでいない代行 (人が判断する件への答えを merge の依頼として扱うときなど) では足さない — 件への答えは、人が記録を読んだことを示さない。
+`--purpose delegated` で走らせ、項目 1〜6 と、出力にあれば 7・8 を当てる。どれかに当たれば merge しない。項目 1・2・4〜8 は `hit` が true なら当たり、項目 3 は次の箇条で当たるかを決める。`--recorded-head` には控えた SHA を渡す。人がその CL か全部の CL の merge を言葉で頼んだときだけ `--explicit-request` を足す。`delegated` だけの option で、`--recorded-head` が要る。人の言葉が merge を頼んでいない代行 (人が判断する件への答えを merge の依頼として扱うときなど) では足さない — 件への答えは、人が記録を読んだことを示さない。
 
 - 項目 3 は、人の答えが付いた行を数えない。人の答えが付いた行は、`listed_as_answered` が true (CL の説明文の `### 人が答えた件` に行の逐語が載る) で、そこに人の答えの逐語・答えの出典 (人が答えを書いた記録と、その中の答えの場所。goal の判断待ちの答えなら goal の識別子と、Inbox の返信の message の id か session の id と発話の ref、CL の上の答えならそのコメント) が載り、merge する側が出典の記録から同じ答えを引ける行に限る。出典を読めないか、引いた答えが説明文の答えと逐語で違えば、答えは付いていない — 説明文は CL を書いた agent が書くので、答えが人の言葉かは記録で確かめる
-- 項目 6 は初回と merge の直前に当てる。直前は remote を fetch し直し、CL の file を取り直して script を走らせ直す。今の head が控えた head を含まない履歴の巻き戻しや書き換えでも当たる。当たらなければ、控えを項目 6 の `recorded_head` へ更新する
+- 項目 6 は初回と merge の直前に当てる。直前は remote を fetch し直し、CL の file を取り直して script を走らせ直す。今の head が控えた head を含まない履歴の巻き戻しや書き換えでも当たる。当たらなければ、控えを項目 6 の `recorded_head` へ更新する。「件への答えで代行するとき」の最初の問いの SHA は別に保つ
 - 項目 11 は、項目 6 の後に当てる。remote を fetch し直し、CL の head が target の先頭を含まなければ (`git merge-base --is-ancestor <remote>/<target> <今の head>` が偽)、target を CL の branch へ取り込み、CL の repo の commit と push の検査を通して push する。検査が落ちれば当たる。依頼で最初に merge する CL にも当てる — git が conflict を出さない CL の組み合わせでも、取り込んだ木で検査が落ちうる
   - 取り込みは `git merge --no-commit <remote>/<target>` に続けて `git commit --no-edit` で commit する — conflict の無い `git merge` は commit の hook を走らせない。commit と push に hook を飛ばす option (`--no-verify` など) を付けない。conflict したら解消してから commit する
   - 検査が落ちたら push しない。秘密が branch に乗りうるので、検査を通すために ignore 済みの file を作業ツリーへ写さない。push したら、控えを push した head へ更新する。この merge commit は、target を取り込む merge commit として項目 4 と 6 に数えない
@@ -69,13 +79,40 @@ auto-merge の実行先は「auto-merge に進む」の最終判定から続け�
 
 merge のコマンドが permission や classifier に止められたら、別の書き方や経路で merge せず、止めた理由を添えて人に返す。
 
+## 修正だけの独立レビュー
+
+[件のための独立レビュー](../../playbook-implementation/references/review-to-pr.md#手順) と通常の再レビューを先に済ませる。これらの巡には下の印を付けず、それぞれの上限を使う。
+
+1. ready の判定が `fix_review` を返したときだけ、その範囲の commit がレビュー後の修正だけか確かめる。別の変更を含めば人へ返す。修正の前後の target の取り込みは範囲から外れる。修正の途中に取り込みを挟む場合は範囲が出ず、人へ返す。
+2. `swat-skills:review-stage` にその範囲、今の target の `base=`、初回と同じ `issue=` を渡す。`prev=` は渡さない。CL ごとにこの 1 巡だけを通す。`要` でも次の巡に進まない。保存した出力の先頭に `修正の独立レビュー` の 1 行を足す。
+3. 停止や観点不足でも、得た指摘と反証は残す。新しい Act on を直し、Consider はリンク先の「手順」の件として扱う。修正を commit し、検査・push と説明文・label の更新を済ませる。必須の「件のための独立レビュー」は省かない。
+4. 停止か観点不足なら、同じ印を先頭に置き、不足と理由、得た指摘と反証を別のコメントに残す。`reviewed:` は付けない。修正は未レビューのまま直前の巡の「レビュー後に修正 (未レビュー)」に追記する。完走した場合は直前の巡の記録を残し、新しい修正だけを今回の巡の同じ記録に挙げる。
+5. CL を取り直す。未投稿の全巡で `lint` と ready の判定をやり直す。この節には戻らない。停止・観点不足・新しい指摘があれば別に承認が要ると記録し、「人へ返す」の判定で ready にする。未回答の件は [merge の承認を集める](../../playbook-implementation/references/review-to-pr.md#merge-の承認を集める) 担当が先に扱う。
+
+## 規範の変更を分類する
+
+ready の判定が `classify` を返したら、判定の行を書く前に行う。件への答えで代行する CL も同じ。1 CL に一度だけ。既に担当を起こしたか不明な場合も含め、やり直さず人へ返す。
+
+1. `classify` の分岐点 `base` と最終版 `head`、対象 `paths` を控える。次のコマンドで全対象の差分を一緒に取り、file に保存する。分岐点の tree 全体を作業ツリーの外に取り出し、その path を渡す。人の決定は逐語と URL で渡し、要約しない。必要な決定の URL を確認できなければ承認を求める。対象外の差分、作者の説明、レビューの判定は渡さない。
+
+   ```bash
+   git --literal-pathspecs diff --no-renames --no-ext-diff --no-textconv <base> <head> -- <対象の各 path>
+   ```
+
+2. [担当の決め方](../../agent-routing/SKILL.md) に従い、作者・欠陥探しと文脈を共有しない読み取り専用の `swat-skills:reviewer` 1 人に頼む。指示は [分類の prompt](prompts/norm.md)。手順 1 の入力と両 SHA を渡す。
+   依頼した側が、合否や失敗にかかわらず 1 行目に `規範分類` だけを書き、2 行目から応答をそのまま載せたコメントを CL に 1 件投稿する。起動失敗や応答なしなら応答の位置に理由を書く。
+3. 投稿を確認して CL を取り直し、未投稿の全巡を含めて `lint` と ready の判定を走らせる。分類が読めない、迷いがある、版や対象が違う、投稿を確認できない場合も承認を求める。投稿の編集・削除・差し替えはしない。観測前の投稿の削除や編集による印の除去は検知できない。分類後に target を取り込むときは対象 path の版だけを照合するため、対象外の規範に加わった禁止を見逃すことがある。
+
 ## ready にするときの判定
 
 CL を ready にする直前に、「対象と控え」の fetch の後 (SHA は控えない)、push し、説明文の件で付ける label を付けた後に取り直した CL の file で `--purpose ready` を走らせる — label は項目 10 の入力なので、付ける前の file では件が残っても当たらない。これから投稿する保存したレビュー出力は、投稿する順に `--pending-output` で渡す。判定は merge を止めも進めもしない — CL は判定によらず ready にする。判定の行は、判定と人の決定 (判定の後に CL 自身の commit が増えたか・merge されずに閉じたか) を tracker から比べる標本になる。
 
+- `lint` の `invalid-classification` はそのまま残す。他のエラーだけを指示どおりに直し、再度 `lint` に通す。分類の不備だけが残っても項目 7 で人へ返して ready にする。
+- `classify` が出たら「規範の変更を分類する」を通し、以降は投稿後の判定を使う
+- **修正だけの独立レビュー**: `fix_review` が出たら、判定の行を書く前に上の同名の節を通す
 - **判定の行の読み方**: 判定の行は `merge 判定:` で始まる行。改名の前に投稿された行 (`merge の前の確かめの判定:` で始まり、値が `通す` か `問い直す`) も判定の行として読み、`通す` を `pass`、`問い直す` を `人へ返す` と読む。本書が判定の行を読む箇所と置き換える箇所のすべてに当てる
 - **判定の行**: 出力の `line` が null なら (宣言が無いか `入れない`)、判定の行も label の付け外しもせずに終える。null でなければ `line` を逐語で書き足す。script が exit 0 で終わらず、stderr の 1 行目が `宣言を読めない:` で始まれば、宣言の値が分からないので判定の行も label の付け外しもせず、実行したコマンドと stderr を呼び出し元への報告に載せて終える。それ以外で exit 0 で終わらなければ、判定の行を `merge 判定: 人へ返す — レビュー出力が無いか読めない` にし、実行したコマンドと stderr を次の行に書き足す
-- **書き足す先**: 最後の巡の出力の末尾に、空行を挟んで 1 行で書き足す (「レビュー後に修正 (未レビュー)」の記録があればその後)。最後の巡を投稿する前ならその file に足してから投稿する。投稿済みなら、最後の巡のコメントの本文を引いて file に置き、判定の行を書き足して新しいコメントとして投稿し直す。最後の巡に判定の行が既にあれば、その行を置き換える。ready のまま足した巡には判定の行を書かない。CL の判定は、判定の行を持つ最後の出力で読む
+- **書き足す先**: 最後の巡の出力の末尾に、空行を挟んで 1 行で書き足す (「レビュー後に修正 (未レビュー)」の記録があればその後)。未投稿なら保存した file に足してから投稿する。投稿済みなら最後の巡のコメント本文を引く。判定の行が同じなら変更しない。違えばその行だけを置き換え、無ければ書き足す。修正だけの巡では元のコメントを編集し、再投稿しない。編集した出力は再検査を通らないので auto-merge を依頼せず、人へ返す。他の巡では変更した本文を新しいコメントとして投稿する。ready のまま足した巡には判定の行を書かない。CL の判定は、判定の行を持つ最後の出力で読む
 - **label**: ready にした後、判定が `人へ返す` なら「人の判断を待つ CL の label」の label を付ける
 - **ready の後に足す変更**: 判定の行を持つ CL で、CL を書く agent どうしの依頼か CL 計画を渡した側の指示で変更するときは先に draft に戻す。GitHub は `gh pr ready <番号> --undo`、GitLab は `glab mr update <番号> --draft` を使う。ready に戻すときに「人の判断を待つ CL の label」の「再判定の前」を当て、この節の判定をし直す。人が CL の上で頼んだ修正と、呼び出し元が中継した人の依頼には、着手前に「auto-merge の依頼を取り下げる」を当てる。修正は draft に戻さずに足し、判定し直さない。target の取り込みと conflict の解消は CL 自身の変更に数えない。
 - **auto-merge**: 判定が成功し、`mode` が `入れる` で `pass` のときだけ依頼の対象にする。レビュー出力の投稿・ready 化・label の処理を済ませて「auto-merge を依頼する」へ進む。CL 計画を渡された側は依頼せず、計画を渡した呼び出し元へ返す
@@ -126,7 +163,7 @@ label を付けた後に CL を取り直し、open と label を確かめる。�
 ここから「記録と取り消し」までは auto-merge の実行先の手順。既定 branch の定義を使う。依頼の重複で同じ CL の有効な記録や merge を重ねない。
 
 1. 「対象と控え」の fetch と CL の再取得を行う。コメント先の CL 番号と現在の head が依頼の番号と SHA に一致し、依頼が終了・取り下げ・返却済みでないことを確かめる。取り込み後のやり直しで現在の head と比べるのは、実行先自身が更新した控え。宣言が自分を指定し、merge 権限があることも確かめる。不一致・欠落・権限不足や判定の `stop` は理由を添えて「人へ返す」。
-   - 手順 1・4・6 の判定ごとに、CL の作者、依頼者、投稿の印を持つ全コメントの投稿者の書き込み権限を対象 repo で引き直す。最後の巡の後に「レビュー後に修正 (未レビュー)」の記録を投稿した者も含める。
+   - 手順 1・4・6 の判定ごとに、CL の作者、依頼者、投稿の印を持つ全コメントの投稿者の書き込み権限を対象 repo で引き直す。規範の分類と、最後の巡の後の「レビュー後に修正 (未レビュー)」の投稿者も含める。
    - GitHub は `gh api repos/<owner>/<repo>/collaborators/<login>/permission` で引く。GitLab は `glab api projects/<project id>/members/all/<user id>` を使う。1 人ずつ今回の標準出力を別々の file に保存する。取得に失敗したら中止し、失敗したコマンドと理由を添えて人へ返す。記録の投稿後は「記録と取り消し」に従う。
    - `--purpose auto-merge --recorded-head <控えた SHA>` で判定する。`--request <依頼コメントの id> <依頼時の SHA>` と人数分の `--permission <file>` を付ける。取り込み後も `--request` は変えない。判定の行と権限の照合は script が行う。ほかの tracker でも全員の書き込み権限と最後の判定の行の `pass` を確かめる。
 2. `hits` に「検査し直しが通らない」のほかの項目があれば「人へ返す」で返す

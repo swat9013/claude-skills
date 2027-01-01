@@ -13,7 +13,7 @@ playbook の「PR 到達前にレビュー工程を通す」step の続きとし
   - `要`: Act on を直して commit し、前巡の出力を保存した file を `prev=<file>` で渡して invoke し直す
   - そのほか: Act on を直して commit する。下の「件のための独立レビュー」に当たる差分があれば同項を通し、無ければレビューを終える。対象 3 に当たるときは、同じ巡で初めて出た件の推奨を、同項を終えてから別の commit で実装する
 - 巡ごとの出力は、注記行まで含めて逐語で、作業ツリーの外の file に保存する
-- PR を出したら (既存の PR なら push したら)、remote を fetch し、[merge-check.md](../../review-stage/references/merge-check.md) の「script の走らせ方」の「CL の file」を読んで取得する。同項の取得成功の条件を満たした file で `lint` を走らせる (引数は `--help`)。まだ投稿していない保存した file を投稿の順に `--pending-output` で、下の `ready-for-human` の役の label の綴りを `--human-label` で渡す。exit 0 になるまで出力の指示どおりに直す。続けて、保存した file を走らせた順に 1 file 1 コメントでそのまま投稿する (`gh pr comment <番号> --body-file <file>` / `glab mr note create <番号> --resolvable=false < <file>`)。新規 PR では、最後の巡は「新規 PR」の項の判定を済ませてから投稿する
+- PR を出したら (既存の PR なら push したら)、remote を fetch し、[merge-check.md](../../review-stage/references/merge-check.md) の「script の走らせ方」の「CL の file」を読んで取得する。同項の取得成功の条件を満たした file で `lint` を走らせる (引数は `--help`)。まだ投稿していない保存した file を投稿の順に `--pending-output` で、下の `ready-for-human` の役の label の綴りを `--human-label` で渡す。[ready にするときの判定](../../review-stage/references/merge-check.md#ready-にするときの判定) の `lint` の扱いに従う。続けて、保存した file を走らせた順に 1 file 1 コメントでそのまま投稿する (`gh pr comment <番号> --body-file <file>` / `glab mr note create <番号> --resolvable=false < <file>`)。新規 PR では、最後の巡は「新規 PR」の項の判定を済ませてから投稿する
 - 直さなかった指摘と担当範囲の外で見つけた欠陥は、作業ツリーの repo の issue の規範に従って起票するかを決める。規範の起票の節に無い基準の見出し語は `${CLAUDE_SKILL_DIR}/../issue-tracker-operations/references/filing-criteria-defaults.md` の既定の値で読む
 - 人の選択が要る件が残る CL は、説明文の先頭に `## 人が判断すること` の節を置く。
   - 答えのない Consider と、原則 leaf `${CLAUDE_SKILL_DIR}/../principle-index/references/leaves/principle-ai-delegation-boundary.md` が人に返す判断を載せる。
@@ -37,6 +37,10 @@ playbook の「PR 到達前にレビュー工程を通す」step の続きとし
     - 増分を渡さずに全差分を通すのは、その取り込みまでに未レビューの CL の commit か conflict の解消があるときと、CL に全差分の巡の記録が無いときだけにする。呼び出し元が今の target との分岐点からの全差分の記録を求めるなら、その記録の有無で決める
 - CL を分けるかは、最初のレビューの前に、人が判断する箇所の多さで決め (1 本では人が正否を判断しきれないと見たら分ける)、人には問わない。分けるなら、構造を変える CL を設計 doc の直しの CL の上に積み、分けた CL もそれぞれこの手順を通す。呼び出し元が CL 計画を渡したときは自分では分けず、分ける案を呼び出し元へ返す。既存の CL へ push する作業では分けず、分けなかった理由を `## 判断` の節に書く
 
+## 修正だけの独立レビュー
+
+[merge 判定の「修正だけの独立レビュー」](../../review-stage/references/merge-check.md#修正だけの独立レビュー) に従う。
+
 ## PR 説明文
 
 ### 新規 PR
@@ -44,7 +48,7 @@ playbook の「PR 到達前にレビュー工程を通す」step の続きとし
 - 節の構成は `swat-skills:pr` ([本文](../../pr/SKILL.md)) の template を土台にする。中身の無い節は省く。呼び出し元が求める節は、中身が無くても見出しを残して「なし」と書く
 - 呼び出し元か CL 計画が issue 参照を渡したら逐語で書き、渡されなければ書かない
 - PR は draft で出す (`gh pr create --draft` / `glab mr create --draft`)。ready にするのは、対象 repo に検査があれば通し、各 Act on を直すか起票の判断まで終え、必須の独立レビューがそろい、説明文に未確定の値が無く、観点が走った巡の出力をすべて投稿し終えたとき。待ちの長い値は、待つ値と手段を書いて未確定と明記し、draft のまま待つ。待ちきれずに終えるときは、未確定の値と手段を最終返答に載せる
-- ready にする直前に (最後の巡を投稿する前なら、その投稿の前に)、remote を fetch して `git remote set-head <remote> --auto` を走らせ、取り直した CL の file で「手順」の `lint` を exit 0 にしてから、まだ投稿していない保存した file だけを `--pending-output` に、同じ `--human-label` を渡して `check --purpose ready` を走らせる。`line` が null で exit 0 なら判定の行を書かずに進み、そうでなければ `${CLAUDE_SKILL_DIR}/../review-stage/references/merge-check.md` の「ready にするときの判定」に従う。ready は `gh pr ready <番号>` / `glab mr update <番号> --ready`
+- ready にする直前に (最後の巡を投稿する前なら、その投稿の前に)、remote を fetch して `git remote set-head <remote> --auto` を走らせ、取り直した CL の file で「手順」の `lint` の結果を同項どおりに扱う。まだ投稿していない保存した file だけを `--pending-output` に、同じ `--human-label` を渡して `check --purpose ready` を走らせる。`line` が null で exit 0 なら判定の行を書かずに進み、そうでなければ `${CLAUDE_SKILL_DIR}/../review-stage/references/merge-check.md` の「ready にするときの判定」に従う。ready は `gh pr ready <番号>` / `glab mr update <番号> --ready`
 
 ### 既存 CL
 
@@ -56,8 +60,10 @@ CL が draft なら「新規 PR」の ready 化の条件を使う。検査か必
 
 CL 計画を渡した呼び出し元だけが承認を集める。CL 計画が無ければ、人と対話する session が同じ依頼で追う CL をまとめる。無人の実行は問いを出さず、CL の URL と返した理由、本節を開くための本文の path と見出しを報告する。後から人が取りまとめを頼んだときは、その対話 session が指定された範囲の open な CL を tracker から引いて本節を通す。取りまとめの依頼では merge しない。
 
-1. [merge 判定](../../review-stage/references/merge-check.md) を Read する。tracker で open かつ ready の CL の説明文・判定の行・コメント・label を読み直す。conflict は同書の「conflict した CL」に従い、解消後も返した理由を拾う。`## 人が判断すること` に未回答の件が残る CL は、ほかに返した理由があっても承認の問いから外す。件ごとに選択肢と推奨を示して問い、答えの反映と「件のための独立レビュー」を済ませてから扱う。
-2. 人へ返った CL と、実行の審査が承認を求めて止めた CL だけを集める。auto-merge を依頼中で merge を待つ CL は除く。「人の判断を待つ CL の label」の「再判定の前」で label を外して再判定した CL は、その後の結果で決める。CL ごとに返した理由とその根拠、現在の head の完全な SHA をそろえる。レビュー範囲の取得には「対象と控え」「script の走らせ方」に従う。`check --purpose delegated --recorded-head <その SHA>` を `--explicit-request` なしで走らせる。項目 4 の根拠と `posted_review.unreviewed` の両方からレビュー範囲外の commit を拾う。取得や判定に失敗した CL は、失敗の根拠を報告して保留する。
+1. [merge 判定](../../review-stage/references/merge-check.md) を Read する。tracker で open かつ ready の CL の説明文・判定の行・コメント・label を読み直す。conflict は同書の「conflict した CL」に従い、解消後も返した理由を拾う。`## 人が判断すること` に未回答の件が残る CL は、ほかに返した理由があっても承認の問いから外す。件ごとに選択肢と推奨を示す。CL 計画があれば呼び出し元の件の手順に従う。無ければ次のように扱う。
+   - [件への答えで代行するとき](../../review-stage/references/merge-check.md#件への答えで代行するとき) に従って問う。同じ session に問いの控えと答えを残す。全件の反映と「件のための独立レビュー」を済ませる。
+   - 全件への回答が依頼になる CL は、下の 5 の依存順と「人の依頼で代行する merge」を使う。問いの SHA を使い、`--explicit-request` は付けない。人へ返った CL と、別に承認が要る CL だけを 2 へ回す。
+2. 人へ返った CL、1 で別に承認が要ると分かった CL、実行の審査が承認を求めて止めた CL だけを集める。auto-merge を依頼中で merge を待つ CL は除く。「人の判断を待つ CL の label」の「再判定の前」で label を外して再判定した CL は、その後の結果で決める。CL ごとに返した理由とその根拠、現在の head の完全な SHA をそろえる。レビュー範囲の取得には「対象と控え」「script の走らせ方」に従う。`check --purpose delegated --recorded-head <その SHA>` を `--explicit-request` なしで走らせる。項目 4 の根拠と `posted_review.unreviewed` の両方からレビュー範囲外の commit を拾う。取得や判定に失敗した CL は、失敗の根拠を報告して保留する。
 3. [本文の書き方](../../worklist/references/body-writing.md) を Read し、会話に「どの CL の merge を依頼しますか」を複数選択の 1 問で出す。呼び出し元か利用環境が Inbox を併用するときは [worklist](../../worklist/SKILL.md) の「出す」「答えを受ける」に従い、同じ内容を 1 つの `:::question-multi` にする。候補が無ければ問わない。
    - 選択肢は CL ごとに `- [ ] <repo と CL 番号> <完全な SHA> を merge する — <CL へのリンク> <変更内容> <返した理由とその根拠>` と書く。レビュー範囲外の commit があれば、該当する選択肢に「レビュー範囲外」とその commit を明記する。積んだ CL には必要な前段も書く。
    - 選んだ CL だけを判定に通すことと、選ばない CL は open のまま残すことを伝える。会話では、選ぶラベルをそのまま並べて一度に答えられるようにする。

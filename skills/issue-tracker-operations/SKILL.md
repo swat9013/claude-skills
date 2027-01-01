@@ -6,10 +6,11 @@ description: issue tracker への操作 (本文の書き換え・状態の label
 
 # issue-tracker-operations
 
-skill の手順が issue tracker に行う操作の手順と、操作を撃つ先 (置き場) の解決順と、issue 本文の要素と、軽微な不適合を CL の説明文に残す形と集め方。どの skill から操作するときも、操作ごとに下の file を Read して従う。手順は、呼び出し元の判定で決まる値 (裁いた行き先の label と付け替えで外す label・止めたときの宛先) を受ける形で書いてあり、呼び出し元はその値だけを持つ。対象 repo が案内する CLI を実行側が呼ぶ。GitHub・GitLab で script に渡す取得コマンドと鍵はこの skill が決める。
+skill の手順が issue tracker に行う操作の手順と、操作を撃つ先 (置き場) の解決順と、issue 本文の要素と、軽微な不適合を CL の説明文に残す形と集め方。どの skill から操作するときも、操作ごとに下の file を Read して従う。手順は、呼び出し元の判定で決まる値 (裁いた行き先の label と付け替えで外す label・止めたときの宛先) を受ける形で書いてあり、呼び出し元はその値だけを持つ。GitHub・GitLab での再構成は、下表の apply-plan に従い共通 script が CLI を呼ぶ。ほかは実行側が対象 repo の CLI を呼ぶ。GitHub・GitLab で script に渡す取得コマンドと鍵はこの skill が決める。
 
 | file | いつ Read するか |
 |---|---|
+| [apply-plan](references/apply-plan.md) | 再構成の調査を始めるとき・計画を人に示すとき・反映するとき |
 | [placement](references/placement.md) | issue か CL へのコマンドを撃つ前に、置き場を決めるとき・文面に置き場をまたぐ issue の参照を書くか読むとき |
 | [body-rewrite](references/body-rewrite.md) | issue の本文を書き換えるとき |
 | [body-elements](references/body-elements.md) | issue の本文を書くとき・検査するとき |
@@ -25,4 +26,4 @@ skill の手順が issue tracker に行う操作の手順と、操作を撃つ�
 
 gh と glab の issue の取得コマンド・取得結果の検査・共通の鍵への正規化・本文の切り出しは `${CLAUDE_SKILL_DIR}/scripts/issue-fetch.py` (subcommand `command` / `read` / `body`) で行い、表の fetch-result-keys はその鍵の対応の正本として読む。軽微な不適合の集計は `${CLAUDE_SKILL_DIR}/scripts/minor-nonconformity.py` (subcommand `collect`) で行い、取得は表の JSON 取得、出力の読み方は表の minor-nonconformity を参照する。
 
-issue の起票と、`body-rewrite.md` の待ちのコメントを除く自由文のコメントの手続きは持たない。起票は対象 repo の issue の規範に従う。起票とコメントについて持つのは、人が決めた内容を書く前に問うかと書いた後の知らせ、節から欠けた基準の箇条の既定の値、軽微な不適合を残す形と集め方だけ。
+再構成の計画を除き、issue の起票と、`body-rewrite.md` の待ちのコメントを除く自由文のコメントの手続きは持たない。起票は対象 repo の issue の規範に従う。そのとき起票とコメントについて持つのは、人が決めた内容を書く前に問うかと書いた後の知らせ、節から欠けた基準の箇条の既定の値、軽微な不適合を残す形と集め方だけ。

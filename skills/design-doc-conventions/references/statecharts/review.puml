@@ -48,6 +48,7 @@ state "不要 — docs 段階" as DocsStage
 state "停止" as Stopped
 state "再レビューの巡" as ReReview
 state "不要 — 再レビュー済み" as ReReviewed
+state "修正の独立レビュー" as FixReview
 
 [*] --> FirstRound
 FirstRound --> Needed : 出力を返す [docs 以外の段階で、直すと設計か要件が変わる Act on がある]
@@ -62,6 +63,11 @@ Stopped --> FirstRound : 呼び直す [原因を除いてから。停止の出�
 ReReview --> Needed : 出力を返す [Act on があり、増分があり、再レビューが上限に達していない]
 ReReview --> ReReviewed : 出力を返す [Act on が 0 件 / 増分なし / 再レビューが上限に達した]
 ReReview --> Stopped : 出力を返す [未 commit / reviewer 未起動 / その他]
+NoActOn --> FixReview : 呼び直す [ready で fix_review が出たときだけ、CL ごとに 1 回]
+NoDesignChange --> FixReview : 呼び直す [ready で fix_review が出たときだけ、CL ごとに 1 回]
+DocsStage --> FixReview : 呼び直す [ready で fix_review が出たときだけ、CL ごとに 1 回]
+ReReviewed --> FixReview : 呼び直す [ready で fix_review が出たときだけ、CL ごとに 1 回]
+FixReview --> [*] : 出力を返す [指摘なしなら再判定。指摘・停止・観点不足なら人へ返す。次の巡に進まない]
 NoActOn --> [*]
 NoDesignChange --> [*]
 DocsStage --> [*]
@@ -143,21 +149,21 @@ ReReviewed --> [*]
 ' uncovered: NoActOn x 上限を超える — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
 ' uncovered: NoActOn x 次巡で判定する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
 ' uncovered: NoActOn x 出力を返す — 出力は返し終えている
-' uncovered: NoActOn x 呼び直す — 直す修正が無いので増分が生まれず、呼び直さない
+
 ' uncovered: NoDesignChange x 区分する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
 ' uncovered: NoDesignChange x 反証する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
 ' uncovered: NoDesignChange x 実行して判定する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
 ' uncovered: NoDesignChange x 上限を超える — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
 ' uncovered: NoDesignChange x 次巡で判定する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
 ' uncovered: NoDesignChange x 出力を返す — 出力は返し終えている
-' uncovered: NoDesignChange x 呼び直す — 直す Act on が設計も要件も変えないので、再レビューを走らせない
+
 ' uncovered: DocsStage x 区分する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
 ' uncovered: DocsStage x 反証する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
 ' uncovered: DocsStage x 実行して判定する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
 ' uncovered: DocsStage x 上限を超える — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
 ' uncovered: DocsStage x 次巡で判定する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
 ' uncovered: DocsStage x 出力を返す — 出力は返し終えている
-' uncovered: DocsStage x 呼び直す — docs 段階は再レビューを走らせない
+
 ' uncovered: Stopped x 区分する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
 ' uncovered: Stopped x 反証する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
 ' uncovered: Stopped x 実行して判定する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
@@ -176,5 +182,11 @@ ReReviewed --> [*]
 ' uncovered: ReReviewed x 上限を超える — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
 ' uncovered: ReReviewed x 次巡で判定する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
 ' uncovered: ReReviewed x 出力を返す — 出力は返し終えている
-' uncovered: ReReviewed x 呼び直す — Act on が無いか、増分が無いか、再レビューが上限に達している
+
+' uncovered: FixReview x 区分する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: FixReview x 反証する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: FixReview x 実行して判定する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: FixReview x 上限を超える — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: FixReview x 次巡で判定する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
+' uncovered: FixReview x 呼び直す — 修正だけの巡は要でも繰り返さない
 @enduml

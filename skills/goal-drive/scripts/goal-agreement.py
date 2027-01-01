@@ -50,7 +50,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-import inbox_messages
+sys.path.insert(0, str(Path(__file__).absolute().parent / "../../worklist/scripts"))
+import inbox_messages  # noqa: E402
 
 FORMAT_VERSION = "1"
 CONTRACT, WORK, EVIDENCE, CONSENT = "契約", "対象の作業", "証拠", "合意と受け入れ"

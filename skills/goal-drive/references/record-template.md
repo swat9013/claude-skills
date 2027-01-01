@@ -95,7 +95,7 @@ SKILL.md の「goal の記録」で記録を作るときと、記録を書き直
 - <行の名前>: <用件 (cl-babysitter は用件ごとに種類・出どころ・渡す file の path と出典)> — 役: <cl-author | cl-babysitter> — branch: <branch> — worktree: <path> — 報告: <agent id か、原本の path と担当の address か、兼任> (<実行中 | 報告済み>)
 - triage: <issue 置き場>#<N>... — 工程: <収集 | 判定> — 報告: <agent id か、原本の path と担当の address か、兼任> (<実行中 | 報告済み>)
 - 記録の補完: <CL の URL> — 試した回数: <回数>/<上限> — <足りない範囲・理由・保存した出力の path>
-- 答えを渡す前の head: <CL の URL> <SHA>
+- 件の代行の控え: <CL の URL> <最初の問いの完全な SHA と各件の番号・問いの参照 | 問いで `review_fixes_and_delegate` が false なら最初の答えを渡す前の head>
 - 起動待ち: <行の名前か issue>: <用件 (cl-babysitter は種類と出どころも)> — 役: <cl-author | cl-babysitter | triage> — 渡す file: <path と出典 | 無し> — 待つ条件: <相手と答えか再開条件 | 無し>
 - 前提: <行の名前> — branch: <branch> — commit: <SHA>
 - 前提待ち: <issue 置き場>#<N> ← <行の名前>
