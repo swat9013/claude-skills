@@ -430,13 +430,6 @@ def _load_script(path: Path):
     return module
 
 
-def _table_rows(section: str) -> list[list[str]]:
-    rows = [line for line in section.splitlines() if line.lstrip().startswith("|")]
-    # 両端の `|` は 1 本ずつだけ外す: `||` の空欄を列の欠けにしない
-    cells = [[c.strip().strip("`") for c in row.strip().removeprefix("|").removesuffix("|").split("|")] for row in rows]
-    return [row for row in cells if not all(set(c) <= set("-: ") for c in row) or not any(row)]
-
-
 def _declared_rules(repo_root: Path, changed: list[str]) -> tuple[list[str], list[str]]:
     domain = repo_root / "docs" / "agents" / "domain.md"
     if not domain.is_file():
@@ -445,24 +438,10 @@ def _declared_rules(repo_root: Path, changed: list[str]) -> tuple[list[str], lis
         text = domain.read_text()
     except (OSError, UnicodeDecodeError) as e:
         return [], [f"宣言を読めず: {type(e).__name__}: {e}"]
-    m = re.search(r"^## 規約の置き場\n(.*?)(?=^## |\Z)", text, re.M | re.S)
-    if m is None:
-        return [], []
-    section = m[1]
-    rows = _table_rows(section)
-    if not rows or rows[0][:2] != ["file", "当たる path"]:
-        return [], ["宣言を読めず: 表に file / 当たる path の列が無い"]
-    if "`paths` と同じ照合" not in section:
-        return [], ["宣言を読めず: 照合規則の文が無いか、既定の文 (`paths` と同じ照合) と違う"]
-    if any(len(row) < 2 or not row[0] for row in rows[1:]):
-        return [], ["宣言を読めず: 表に列の足りない行がある"]
-    declared, notes = [], []
-    for file, globs in (row[:2] for row in rows[1:]):
-        # `{a,b}` の中のカンマでは切らない
-        matcher = _load_script(RULES_MATCHER)
-        patterns = [matcher.glob_regex(g) for g in matcher.split_globs(globs)]
-        if patterns and not any(p.fullmatch(path) for p in patterns for path in changed):
-            continue
+    reader = _load_script(SCRIPTS_DIR / "rule_sources.py")
+    files, notes = reader.declared(text, changed, _load_script(RULES_MATCHER))
+    declared = []
+    for file in files or []:
         if PurePosixPath(file) == PurePosixPath(REVIEW_MD):
             continue  # root の REVIEW.md は origin/HEAD の版だけを渡す (_review_instructions)。作業ツリーの版を規約に並べない
         if (repo_root / file).is_file():
@@ -492,8 +471,8 @@ def _review_instructions(repo_root: Path, changed: list[str], out: Path) -> tupl
 
 
 def _rule_files(repo_root: Path, changed: list[str]) -> tuple[list[str], list[str]]:
-    """差分の file に当たる規約: repo root と祖先 dir の CLAUDE.md と、`paths` が当たる `.claude/rules/`。"""
-    dirs = {""} | {parent.as_posix() for path in changed for parent in PurePosixPath(path).parents if parent.as_posix() != "."}
+    """差分の file に当たる規約: repo root・.claude・祖先 dir の CLAUDE.md と、`paths` が当たる `.claude/rules/`。"""
+    dirs = {"", ".claude"} | {parent.as_posix() for path in changed for parent in PurePosixPath(path).parents if parent.as_posix() != "."}
     claude_md = [f"{d}/CLAUDE.md" if d else "CLAUDE.md" for d in sorted(dirs)]
     rules, notes = _load_script(RULES_MATCHER).matching_rules(repo_root, changed)
     return [f for f in claude_md if (repo_root / f).is_file()] + rules, notes

@@ -1,8 +1,8 @@
 @startuml review-statechart
-' 1 枚に 2 つの状態機械を置く: 指摘 (上半分) と 巡 (下半分)。
+' 指摘と巡を分け、巡の後に行う最終規約判定を下に置く。
 ' 遷移ラベルは <イベント> [<guard>]。担い手は役割で書く。
 ' 指摘の区分を決めるのは呼び出し元だけ。反証者・攻撃役・reviewer 役は区分を決めない。
-' 2 つの状態機械はイベントを共有しないので、片方のイベントともう片方の状態の組合せは下の uncovered 宣言で未定義にする。
+' 指摘と巡で共有しないイベントは下の uncovered 宣言で未定義にする。
 ' 組合せの網羅は design-doc-conventions の check-statechart.py が検査する。
 
 ' ---- 指摘 ----
@@ -73,6 +73,19 @@ NoDesignChange --> [*]
 DocsStage --> [*]
 Stopped --> [*]
 ReReviewed --> [*]
+
+' ---- 巡の後の merge 条件。規約の置き場を宣言した repo だけで判定する。 ----
+state "最終規約判定" as FinalNorm
+state "合格" as NormPass
+state "保留" as NormHold
+
+[*] --> FinalNorm : 呼び直す [巡と必要な修正を終え、merge の候補になった]
+FinalNorm --> NormPass : 出力を返す [全規約を読み、個別の反証後に明文の違反なし]
+FinalNorm --> NormHold : 出力を返す [違反あり / 未読 / 判定なし]
+NormPass --> FinalNorm : 呼び直す [最終差分・規約・参照先・CL 自身の commit の変更で失効]
+NormHold --> FinalNorm : 呼び直す [未読・判定なしの解消後 / 修正の独立レビューと ready 判定後]
+NormPass --> [*]
+NormHold --> [*] : 出力を返す [解消不能・修正上限・承認した文面の違反は人へ返す]
 
 ' uncovered: Raised x 反証する — 反証にかけるのは落とし候補だけ
 ' uncovered: Raised x 実行して判定する — 実行して判定するのは実行待ちの指摘だけ
@@ -189,4 +202,21 @@ ReReviewed --> [*]
 ' uncovered: FixReview x 上限を超える — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
 ' uncovered: FixReview x 次巡で判定する — 指摘のイベントで、巡の状態を変えない (指摘を区分・反証するのは巡が出力を返す前の内側)
 ' uncovered: FixReview x 呼び直す — 修正だけの巡は要でも繰り返さない
+' uncovered: FinalNorm x 区分する — 指摘の区分や反証のイベントは merge 前の判定を動かさない
+' uncovered: FinalNorm x 反証する — 指摘の区分や反証のイベントは merge 前の判定を動かさない
+' uncovered: FinalNorm x 実行して判定する — 指摘の区分や反証のイベントは merge 前の判定を動かさない
+' uncovered: FinalNorm x 上限を超える — 指摘の区分や反証のイベントは merge 前の判定を動かさない
+' uncovered: FinalNorm x 次巡で判定する — 指摘の区分や反証のイベントは merge 前の判定を動かさない
+' uncovered: FinalNorm x 呼び直す — 判定を終えてから必要なら取り直す
+' uncovered: NormPass x 区分する — 指摘の区分や反証のイベントは merge 前の判定を動かさない
+' uncovered: NormPass x 反証する — 指摘の区分や反証のイベントは merge 前の判定を動かさない
+' uncovered: NormPass x 実行して判定する — 指摘の区分や反証のイベントは merge 前の判定を動かさない
+' uncovered: NormPass x 上限を超える — 指摘の区分や反証のイベントは merge 前の判定を動かさない
+' uncovered: NormPass x 次巡で判定する — 指摘の区分や反証のイベントは merge 前の判定を動かさない
+' uncovered: NormPass x 出力を返す — 判定は返却済み
+' uncovered: NormHold x 区分する — 指摘の区分や反証のイベントは merge 前の判定を動かさない
+' uncovered: NormHold x 反証する — 指摘の区分や反証のイベントは merge 前の判定を動かさない
+' uncovered: NormHold x 実行して判定する — 指摘の区分や反証のイベントは merge 前の判定を動かさない
+' uncovered: NormHold x 上限を超える — 指摘の区分や反証のイベントは merge 前の判定を動かさない
+' uncovered: NormHold x 次巡で判定する — 指摘の区分や反証のイベントは merge 前の判定を動かさない
 @enduml

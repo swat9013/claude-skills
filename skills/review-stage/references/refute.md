@@ -1,18 +1,18 @@
 # 反証者の prompt
 
-反証者へ渡す入力 file の雛形と、欄の埋め方。落とし候補 1 件につき 1 file とし、下の雛形を埋めて SKILL.md 手順 2「進行役の報告」の `dir` に `refute-<番号>.md` で書く。起動の prompt にはその file の path 1 行だけを書く。
+反証者へ渡す入力 file の雛形と、欄の埋め方。落とし候補 1 件につき 1 file とし、下の雛形を埋めて [進行役の報告](runner.md#進行役の報告)の `dir` に `refute-<番号>.md` で書く。起動の prompt にはその file の path 1 行だけを書く。
 
-`<hunk>` 欄には、SKILL.md 手順 2「進行役の報告」の `diff` の file から Location を含む hunk を逐語で切り出して埋める (`diff --git` 行と `@@` 行まで含め、file 全体の差分は貼らない)。指摘が複数箇所を指すならその全部を並べる。Location が差分に無いとき (Spec の「未実装」、差分の外を指す指摘) は `該当 hunk なし: <理由>` と 1 行書く — 空欄にすると、差分に無かったのか渡し忘れたのかが反証者から区別できない。切り出しに手間取ったときも同じ file から切り出し直す (diff を取り直すと、reviewer が読んだ差分と同じものである保証が無くなる)。
+`<hunk>` 欄には、[進行役の報告](runner.md#進行役の報告)の `diff` の file から Location を含む hunk を逐語で切り出して埋める (`diff --git` 行と `@@` 行まで含め、file 全体の差分は貼らない)。指摘が複数箇所を指すならその全部を並べる。Location が差分に無いとき (Spec の「未実装」、差分の外を指す指摘) は `該当 hunk なし: <理由>` と 1 行書く — 空欄にすると、差分に無かったのか渡し忘れたのかが反証者から区別できない。切り出しに手間取ったときも同じ file から切り出し直す (diff を取り直すと、reviewer が読んだ差分と同じものである保証が無くなる)。
 
 重要領域の名前と `REVIEW.md` の欄は設けない。指摘の Evidence にある引用はそのまま渡す。adversarial verification の指摘では、`<claim-sources>` に進行役の報告の `claim_sources` の path を入れる。他の観点では欄ごと落とす。
 
-`<commit-messages>` 欄は原則の指摘のときだけ、SKILL.md 手順 2「進行役の報告」の `commit_messages` の file の path を埋める (原則の reviewer が読んだものと同じ。反証者は git を実行できないので、渡さないと commit 本文に書かれた根拠を読めず、誤検知が Act on に残る)。他の観点では欄ごと落とす。
+`<commit-messages>` 欄は原則の指摘のときだけ、[進行役の報告](runner.md#進行役の報告)の `commit_messages` の file の path を埋める (原則の reviewer が読んだものと同じ。反証者は git を実行できないので、渡さないと commit 本文に書かれた根拠を読めず、誤検知が Act on に残る)。他の観点では欄ごと落とす。
 
-`<spec>` 欄は Spec の指摘のときだけ、SKILL.md 手順 2「進行役の報告」の `spec` の file の path を埋める (Spec reviewer に渡したものと同じ)。他の観点では欄ごと落とす。
+`<spec>` 欄は Spec の指摘のときだけ、[進行役の報告](runner.md#進行役の報告)の `spec` の file の path を埋める (Spec reviewer に渡したものと同じ)。他の観点では欄ごと落とす。
 
 `<dependency-evidence>` 欄は依存条件に関する Spec の指摘で、`dependency_evidence` があるときだけ埋める。その巡の Spec reviewer に渡した file の path をそのまま使う。
 
-設計の指摘では `<design-docs>` に SKILL.md 手順 2「進行役の報告」の `design-doc:` 行を、`<conformance-leaf>` に手順 3 で読んだ `principle-design-conformance` の絶対 path を入れる。他の観点では両欄を落とす。
+設計の指摘では `<design-docs>` に [進行役の報告](runner.md#進行役の報告)の `design-doc:` 行を、`<conformance-leaf>` に手順 3 で読んだ `principle-design-conformance` の絶対 path を入れる。他の観点では両欄を落とす。
 
 ```
 - 観点: <欠陥探し / adversarial verification / 原則 / Spec / 設計>

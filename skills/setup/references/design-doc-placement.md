@@ -14,7 +14,7 @@
 | `docs/design/payment/` | `src/payment/**` | `README.md` |
 ```
 
-- 読み手が各列をどう読むか (除外の文・空欄の扱い・重なる行の当て方) の正本は、原則 leaf `${CLAUDE_SKILL_DIR}/../principle-index/references/leaves/principle-design-conformance.md` の「設計 doc の置き場の引き方」。利用者に列の意味を説明するときは同節を Read して伝える
+- 利用者に各列の意味（除外の文・空欄の扱い・重なる行の当て方）を説明するときは、正本の[設計 doc の置き場の引き方](../../principle-index/references/leaves/principle-design-conformance.md#設計-doc-の置き場の引き方)を読んで伝える。
 - path の書き方: `置き場` は repo root 相対のディレクトリ、`索引` はそこからの相対 path。1 枚なら `README.md` と書く
 
 適用範囲は利用者に確かめる。読み手は変更の path が適用範囲に当たる行の設計 doc だけを当てるので、広すぎると関係の無い変更まで設計 doc に照らされ、狭すぎると照らすべき変更が照らされない。

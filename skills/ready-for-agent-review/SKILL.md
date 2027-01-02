@@ -44,6 +44,8 @@ issue ごとに番号・題名・本文・label・全コメントを逐語で読
 
 ## 2. 規範を揃える
 
+`${CLAUDE_SKILL_DIR}/scripts/norm-coverage.py` は `markdown-it-py` と `mdurl`（計約 110 KB）を使う。未取得なら起動時に `uv` がネットワーク経由で取得する。取得失敗も[起動失敗時の復旧](references/norm-collection.md#同じ検査内で復旧する)に従い、復旧できなければ理由を添えて停止する。
+
 検査者は、同じ invoke の中で [規範の適用範囲と読み取りの確認](references/norm-collection.md) に従い、issue ごとの必須規範を列挙し、共通する読み取りを共有する。規範の候補を開く前に参照先の `read-mode` を実行する。停止条件に達したら、未確認の規範の影響を排除できない issue だけを手順 5 の停止の形で返す。残る issue は手順 3 へ進める。
 
 指摘の根拠にできる出典は、対象 repo の規範と、この手順が名指しで読む plugin 同梱の基準 (principle leaf・component reference・本文の要素) の file:line に限る。
@@ -62,13 +64,13 @@ issue ごとに番号・題名・本文・label・全コメントを逐語で読
 - path に適用される `.claude/rules/**/*.md`
 - harness の指示文の component の reference (各 component の責務定義は、issue が置き場を指定するときの適合基準になる)
 - path が適用範囲に当たる設計 doc の置き場の索引
-- `docs/agents/domain.md` が案内する ADR のうち、path か変更対象の component の名前を本文に含み、status が Superseded / Deprecated でないもの
+- `docs/agents/domain.md` が案内する ADR で path か component 名が一致するもの。Superseded / Deprecated は除く。決定の履歴と宣言した置き場は ADR の代わりに宣言を含む
 
 script が決めるのは機械で決まる分だけで、次は読んで決める。
 
 - `notes` が挙げた読み: hook の file (中身を読み、Claude へ届ける注入文を持つなら同じ置き場の `hook-inject.md` を読む)、`paths` を読めなかった rules、glob で書けない適用範囲の除外・適用範囲が空・索引が無い設計 doc の行 (読んで当たるかを決める)、一覧から外した path (root 相対で渡し直す)
 - 設計 doc: `git fetch <remote> <既定 branch>` を試み、成功・失敗にかかわらず手元の `<remote>/<既定 branch>` の commit を固定する。fetch に失敗したら、手順 5 の「読んだ規範」(停止時は「停止」の行) に使った commit と版が古い可能性を記す。[規範の適用範囲と読み取りの確認](references/norm-collection.md) に従い、その版の宣言・索引・本文を使う。`principle-design-conformance` の「設計 doc の置き場の引き方」で当たるものだけを読む
-- ADR: `docs/agents/domain.md` が案内する ADR の置き場を、issue の主題語で grep して当たった ADR。status が Superseded / Deprecated でないものに限る
+- 変更対象の正本と決定記録は[規範の適用範囲と読み取りの確認](references/norm-collection.md)に従い、対象 repo の案内と issue の主題から選ぶ
 - 構成の正本のうちカテゴリ分けと配置規則・依存の向きを定める節と、それを検査する gate
 
 ## 3. 3 軸で候補を出す

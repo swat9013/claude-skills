@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.11"
-# dependencies = []
+# dependencies = ["markdown-it-py>=4,<5"]
 # ///
 """ready-for-agent-review の手順 2 で規範を列挙し、検査者の読み取りを照合する。
 
@@ -23,6 +23,8 @@ list は stdout に JSON `{"required": [{"path": <絶対 path (realpath)>, "why"
 - domain.md が backtick で案内する `…adr/` のディレクトリのうち、実在するものの下で、渡した path か変更対象の component の名前
   (skill のディレクトリ名・agent 定義の file 名 (拡張子を除く)) を本文に含み、status が Superseded / Deprecated でない ADR。
   名前は backtick で囲んだ形 (`name`・`<接頭辞>:name`・`/name`・`/<接頭辞>:name`) だけを数える (普通の語の一致は数えない)
+  「- 決定の履歴: `<置き場>/adr/`」の箇条が root 相対で指す実在の置き場では ADR に代えて domain.md を入れ、照合に使う正本を手順で選ぶ。
+  案内した置き場が入れ子なら、各 ADR に最も近い置き場の指定を使う
 
 渡した path は、先頭の `./` と余分な `/` を除き、--root 配下の絶対 path は root 相対に直してから照合する。root の外の絶対 path は、
 先頭の `/` を外した path が root の下に実在すればそれ (`/skills/foo/SKILL.md` は `skills/foo/SKILL.md`) として読む。実在しない root の外の path と、空・`/`・`.`
@@ -57,6 +59,8 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+from markdown_it import MarkdownIt
 
 # 他の skill の file は、この file の dir からの相対 path 1 本で指す (skill の置き場の段数は配り方で変わり、この形の path だけがそれに合わせて書き換わる)
 HERE = Path(__file__).resolve().parent
@@ -246,11 +250,38 @@ def _design_docs(root: Path, paths: list[str], domain_text: str | None, found: C
         found.add(index, f"設計 doc の索引 ({row['place']}。適用範囲に当たる path がある)")
 
 
-def _adr_dirs(root: Path, domain_text: str | None) -> list[Path]:
+def _adr_dirs(root: Path, domain_text: str | None, found: Collector) -> dict[Path, bool]:
+    """案内された置き場ごとに、決定の履歴と宣言されているかを返す。"""
     if domain_text is None:
-        return []
-    names = dict.fromkeys(token for token in BACKTICK.findall(domain_text) if token.endswith("adr/") and " " not in token)
-    return [root / name for name in names if (root / name).is_dir()]
+        return {}
+    lines = domain_text.split("\n")
+    tokens = MarkdownIt().parse(domain_text)
+    history = {
+        match.group(1)
+        for token in tokens
+        if token.type == "list_item_open" and token.map
+        if (match := re.fullmatch(r"- 決定の履歴: `([^`\s]+/adr/)`", lines[token.map[0]]))
+    }
+    names = (
+        child.content for token in tokens for child in token.children or []
+        if child.type == "code_inline" and child.content.endswith("adr/") and " " not in child.content
+    )
+    directories = {}
+    for name in names:
+        declared = name in history
+        if declared and Path(name).is_absolute():
+            continue
+        path = root / name
+        if not path.is_dir():
+            continue
+        directory = path.resolve()
+        if not declared:
+            directories.setdefault(directory, False)
+        elif directory.is_relative_to(root):
+            directories[directory] = True
+    if any(directories.values()):
+        found.add(root / "docs/agents/domain.md", "決定の履歴の宣言と現行の正本の案内")
+    return directories
 
 
 def _component_names(root: Path, paths: list[str]) -> list[str]:
@@ -274,10 +305,22 @@ def _names_in(text: str, name: str) -> bool:
     return re.search(rf"`/?(?:[A-Za-z0-9_-]+:)?{re.escape(name)}`", text) is not None
 
 
+def _adr_files(directory: Path, directories: dict[Path, bool]) -> list[Path]:
+    """別に案内された置き場は、その置き場を起点に扱う。"""
+    files = []
+    for base, subdirs, names in os.walk(directory):
+        subdirs[:] = [name for name in subdirs if Path(base, name) not in directories]
+        files.extend(Path(base, name) for name in names if name.endswith(".md"))
+    return sorted(files)
+
+
 def _adrs(root: Path, paths: list[str], domain_text: str | None, found: Collector) -> None:
     names = _component_names(root, paths)
-    for directory in _adr_dirs(root, domain_text):
-        for adr in sorted(directory.rglob("*.md")):
+    directories = _adr_dirs(root, domain_text, found)
+    for directory, is_history in directories.items():
+        if is_history:
+            continue
+        for adr in _adr_files(directory, directories):
             text = adr.read_text(encoding="utf-8", errors="replace")
             status = STATUS.search(text)
             if status and status.group(1).lower().startswith(RETIRED_STATUSES):

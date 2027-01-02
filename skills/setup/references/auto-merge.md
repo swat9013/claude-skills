@@ -49,7 +49,7 @@ agent が判定する側 (`CLAUDE.md` と `.claude/` の設定・宣言・設計
 
 対象 repo に実在するものだけを候補にする。
 
-- git hook の置き場: SKILL.md 手順 7-1 の表で検出する hook manager の設定 (`core.hooksPath` が指すディレクトリ・`.pre-commit-config.yaml`・lefthook の設定・`.husky/`)
+- git hook の置き場: [手順 7-1 の表](project.md#7-secret-検査)で検出する hook manager の設定 (`core.hooksPath` が指すディレクトリ・`.pre-commit-config.yaml`・lefthook の設定・`.husky/`)
 - CI の定義: `.github/workflows/`・`.gitlab-ci.yml`・`.circleci/`・`azure-pipelines.yml`・`bitbucket-pipelines.yml`・`Jenkinsfile`
 
 検査の定義 (`検査し直すコマンド` が呼ぶ script・設定) は候補に入れない。置き場は repo ごとに違い、path の規約で探すと当たらない path を候補に出すので、利用者に尋ねる。

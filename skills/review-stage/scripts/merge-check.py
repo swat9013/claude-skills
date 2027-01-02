@@ -39,6 +39,10 @@ tracker を読み書きせず、merge もしない。項目 3 の人の答えの
 
 `--purpose` ごとに当てる項目と出すもの:
 
+- 規約の置き場を宣言した repo では、控えのある代行と auto-merge に項目 12 を加える。最終規約判定の
+  norm_input (変更前の規約・最終差分・取り込みを除く commit) に対する合格を確認できなければ保留。投稿の input には norm_record を使う。
+  投稿者の権限も --permission で渡す。ready は norm_check に同じ照合を出し、判定の行には含めない。
+  代行で stop があれば既定 branch を確認できないので保留。人の承認ではどちらも解除できない。
 - `delegated` (人の依頼で代行する merge): 項目 1〜6。`verdict` と判定の行は出さない (項目 3 の人の答えの確かめと項目 11 は merge する側が持つ)
   `--recorded-head` を渡し `--explicit-request` を付けないときは、件への答えを受けた CL のレビュー照合用に
   `posted_review` と宣言の「修正の再レビューと全件回答による代行」が「入れる」か (`review_fixes_and_delegate`) を出す。
@@ -55,7 +59,7 @@ tracker を読み書きせず、merge もしない。項目 3 の人の答えの
   未レビューの修正がすべて記録にあり、取り込みを含まない 1 範囲に絞れれば、独立レビューの範囲 `fix_review` を出す。
   宣言が無いか `入れない` なら項目を当てず、`verdict` と `line` を null で出す
 - `auto-merge`: 宣言が `入れる` で、CL の target が既定 branch で、投稿の印を持つコメントの最後の判定の行が
-  fence 外の `merge 判定: pass` であり、下の依頼と書き込み権限を確認できたときだけ、項目 1〜10 を当て (`--recorded-head` 必須)、
+  fence 外の `merge 判定: pass` であり、下の依頼と書き込み権限を確認できたときだけ、項目 1〜10 と宣言があれば 12 を当て (`--recorded-head` 必須)、
   `verdict`・`hits` と、merge してよいかの `merge` を出す。それ以外は項目を当てず、`merge` を false、
   `stop` に理由を出す
   証拠が通り、ほかの項目にも当たらなければ、投稿前は `record` にコメント本文を出す (merge は false)。
@@ -66,10 +70,11 @@ tracker を読み書きせず、merge もしない。項目 3 の人の答えの
 (既定 branch を引けない・値が読めない) ときは、stderr の 1 行目を `宣言を読めない:` で始めて exit 2 で止まる — 手順はこの頭で、
 宣言の値を知らないまま判定の行を書くかを分ける。
 `ready` と `auto-merge` の `verdict` は、当てた項目のどれにも当たらなければ `pass`。
+`auto-merge` で項目 12 だけが止めるときは `保留` (再検査前は項目 9 を除く)。ほかの当たりは `人へ返す`。
 `auto-merge` では改名前の `merge の前の確かめの判定: 通す` も pass と読む。投稿前の出力は受け付けない。
 毎回、受信した依頼のコメント id (gh の node id / glab の note id) と依頼時の完全な SHA を `--request` に渡す。
 CL の番号と照合し、取り込みで控えを更新した後も元の依頼からの差分を項目 6 の基準で確かめる。
-CL の作者、依頼者、投稿の印を持つ全コメントとその後の未レビューの記録、規範分類の投稿者ごとに、対象 repo でその都度取得した
+CL の作者、依頼者、投稿の印を持つ全コメントとその後の未レビューの記録、規範分類・最終規約判定の投稿者ごとに、対象 repo でその都度取得した
 権限の JSON を 1 人 1 file で `--permission` に渡す。GitHub は user.login と permission (write / admin)、
 GitLab は id と state (active) と access_level (30 / 40 / 50) を照合する。取得方法は references/merge-check.md。
 
@@ -150,8 +155,11 @@ path の並びの外の fence の中の行は例示として読まない。path 
   glab の created_at と updated_at が同じ) を求める。
 - 項目 8 (repo の外へ出る変更を含む): CL 自身の変更の path が、宣言の `repo の外へ出る変更の path` の path に当たる
 - 項目 9 (検査し直しが通らない): 宣言の `検査し直すコマンド` が無いか `<root>` を含まないか、`--recheck-exit` が渡されないか 0 でない。
-  または、下の invariant 8〜11・18・19 のどれかを確認できない
+  または、下の invariant 8〜11・18〜20 のどれかを確認できない
 - 項目 10 (人が判断する件が残る): CL に `--human-label` (既定 `ready-for-human`) の label が付いている
+
+- 項目 12 (最終規約判定): 既定 branch に規約の置き場があれば、最終差分・規約と参照先の版・取り込み以外の CL 自身の
+  commit に対する独立判定の合格が要る。変更後の宣言が指す規約を削除しても保留。項目 11 は代行する側が持つ。
 
 invariant (破ると exit 非 0 にするか、項目に当てるか、stop を返す条件。項目の基準は上の定義が持つ):
 
@@ -173,13 +181,15 @@ invariant (破ると exit 非 0 にするか、項目に当てるか、stop を�
 11. merge の直前に未取り消しの記録は今回の証拠と一致する 1 件だけで、取り消し先の不明なコメントが無く、その記録について状態を読み直している
 12. auto-merge では投稿済みの最後の判定を pass と確認できなければ停止する
 13. auto-merge では依頼コメントを一意に特定できず、または CL 番号・SHA が一致しなければ停止する (依頼後の target の取り込みは項目 6 に従う)
-14. auto-merge では上記の主体全員の書き込み権限を確認できなければ停止する
+14. auto-merge では最終規約判定だけの投稿者を除く上記の主体全員の書き込み権限を確認できなければ停止する
 15. 「修正の再レビューと全件回答による代行」を読むとき、値が「入れる」「入れない」のどちらでもなければ exit 2
 16. 同じ宣言が「入れる」で、件への回答で代行する `delegated` に渡した問いの SHA が完全な 40 桁でなければ exit 2
 17. 「変更前後のテスト」は TEST_FILE に合う path か、末尾の file 名を test_*.py とした path だけを許す。
     * は英小文字・数字・下線の 1 文字以上にだけ当たる。読めなければ exit 2。指定が無ければ対象なし
 18. 対象の変更があれば、変更前後のテストの合格と各版の SHA・その版にある対象 path が Git と一致する
 19. 分類で保護を外すときは、依頼前の分類の投稿 ID と本文の SHA-256 が証拠に一致する
+20. 項目 12 は書き込み権限の無い投稿を除き、権限不明なら保留。未編集の同じ入力の不合格を再投稿で消せない。
+    自動では依頼前の合格だけを使い、投稿 ID と本文の SHA-256 を記録して merge の直前に照合する
 """
 
 from __future__ import annotations
@@ -193,8 +203,10 @@ import shlex
 import subprocess
 import sys
 from dataclasses import dataclass, field, replace
+from functools import cache
 from itertools import pairwise
-from pathlib import Path
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path, PurePosixPath
 from time import time
 
 from markdown_it import MarkdownIt
@@ -255,6 +267,7 @@ ITEM_NAMES = {
     8: "repo の外へ出る変更を含む",
     9: "検査し直しが通らない",
     10: "人が判断する件が残る",
+    12: "最終規約判定の合格が無い",
 }
 VERDICT_PREFIX = "merge 判定: "
 RETURN = "人へ返す"
@@ -265,7 +278,7 @@ RETURN = "人へ返す"
 OLD_VERDICT_PREFIX = "merge の前の確かめの判定: "
 OLD_RETURN = "問い直す"
 READY_ITEMS = (2, 3, 4, 5, 7, 8, 10)
-AUTO_MERGE_ITEMS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+AUTO_MERGE_ITEMS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12)
 DECL_KEY_LINE = re.compile(r"^[-*+]\s+\*\*(.+?)\*\*\s*[:：]\s*(.*)$")
 DECL_CHILD_LINE = re.compile(rf"^\s+{LIST_MARK}\s+(.*)$")
 CODE_SPAN = re.compile(r"`([^`]+)`")
@@ -1447,6 +1460,20 @@ def _check_record(cl: Cl, record_id: str, record: str, errors: list[str]) -> Non
         errors.append(f"別の未取り消しの記録がある: {other!r}")
 
 
+def _posted_norm(cl, record_id):
+    """単独の再検査で項目 12 が保留の間だけ、投稿時の識別子を記録の照合に使う。"""
+    for cid, body in zip(cl.comment_ids, cl.comments, strict=True):
+        if cid == record_id:
+            try:
+                posted = json.loads(body.partition("\n")[2], object_pairs_hook=_unique_keys)["evidence"]["final_norm"]
+                if (isinstance(posted["id"], str) and posted["id"]
+                        and re.fullmatch("[a-f0-9]{64}", posted["sha256"])):
+                    return {"id": posted["id"], "sha256": posted["sha256"]}
+            except (ValueError, TypeError, KeyError, RecursionError):
+                pass  # 不正な記録は _check_record で不一致にする。
+    return None
+
+
 @dataclass(frozen=True)
 class Recheck:
     exit_code: int | None
@@ -1455,7 +1482,7 @@ class Recheck:
     state: str | None
 
     def assess(self, decl: Declaration, cl: Cl, target: str, head: str, paths: list[str],
-               classified: dict | None = None) -> tuple[list[str], bool, str]:
+               classified: dict | None = None, final: dict | None = None, held=False) -> tuple[list[str], bool, str]:
         errors = []
         if "<root>" not in decl.recheck_command:
             errors.append(f"宣言の {KEY_RECHECK} が無いか <root> を含まない: {decl.recheck_command!r}")
@@ -1495,6 +1522,18 @@ class Recheck:
                 errors.append("規範の分類の投稿が一致しない")
             else:
                 payload["evidence"]["classification"] = classified
+        if held and self.record_id is not None and "final_norm" in proof:
+            # 項目 12 が merge を止めている。記録自体の照合には投稿時の証拠を残す。
+            payload["evidence"]["final_norm"] = proof["final_norm"]
+        elif held and self.record_id is not None:
+            if posted := _posted_norm(cl, self.record_id):
+                payload["evidence"]["final_norm"] = posted
+        elif final:
+            # 単独の再検査では投稿を受け取らない。項目 12 が照合した合格をここで記録に結ぶ。
+            if "final_norm" in proof and proof["final_norm"] != final:
+                errors.append("最終規約判定の投稿が一致しない")
+            else:
+                payload["evidence"]["final_norm"] = final
         record = RECORD_MARK + "\n" + json.dumps(payload, sort_keys=True, separators=(",", ":"))
         if self.record_id is not None:
             _check_record(cl, self.record_id, record, errors)
@@ -1510,19 +1549,37 @@ class Recheck:
         return errors, not recent, record
 
 
-def _writer(tracker: str, response: dict) -> str | int | None:
+def permission(tracker, response):
+    """主体と書き込み可否を返す。応答を読めないときは権限なしと区別する。"""
+    if response.get("status") == 404:
+        actor = response.get("actor")
+        if ((tracker == "gh" and isinstance(actor, str) and actor.strip())
+                or (tracker == "glab" and type(actor) is int and actor > 0)):
+            return actor, False
+        return None, None
     if tracker == "gh":
-        user = response.get("user")
-        if response.get("permission") in ("write", "admin") and isinstance(user, dict):
-            login = user.get("login")
-            if isinstance(login, str) and login and login == login.strip():
-                return login
+        user, level = response.get("user"), response.get("permission")
+        login = user.get("login") if isinstance(user, dict) else None
+        if isinstance(login, str) and login and login == login.strip() and level in ("admin", "write", "read", "none"):
+            return login, level in ("admin", "write")
     elif tracker == "glab":
-        uid, level = response.get("id"), response.get("access_level")
-        if (type(uid) is int and uid > 0 and response.get("state") == "active"
-                and type(level) is int and level in (30, 40, 50)):
-            return uid
-    return None
+        uid, level, state = response.get("id"), response.get("access_level"), response.get("state")
+        if type(uid) is int and uid > 0 and type(level) is int and isinstance(state, str) and state:
+            return uid, state == "active" and level in (30, 40, 50)
+    return None, None
+
+
+def _access(tracker, permissions):
+    access = {}
+    for path in permissions:
+        actor, allowed = permission(tracker, _read_object(path, "--permission", []))
+        if actor is not None:
+            access[actor] = allowed if actor not in access else None
+    return access
+
+
+def _writers(tracker, permissions):
+    return {actor for actor, allowed in _access(tracker, permissions).items() if allowed}
 
 
 def _request_error(cl: Cl, marker: Marker, request: list[str] | None, permissions: list[str],
@@ -1549,13 +1606,7 @@ def _request_error(cl: Cl, marker: Marker, request: list[str] | None, permission
             not _is_target_merge(s, target) for s in _rev_list(f"{sha}..{recorded_head}", f"^{target}"))):
         return "依頼の後に控えた head が取り込み以外で変わった"
 
-    writers = set()
-    errors = []
-    for path in permissions:
-        writer = _writer(cl.tracker, _read_object(path, "--permission", errors))
-        if writer is None or writer in writers:
-            return "書き込み権限を確認できない: " + ("、".join(errors) or path)
-        writers.add(writer)
+    writers = _writers(cl.tracker, permissions)
     actors = [("CL の作者", cl.author), ("依頼者", cl.comment_authors[index])]
     # 項目 4 は最後の巡の後の別コメントも記録に含める。
     records = [i for i in range(rounds[-1] + 1, len(cl.comments)) if _record_lines(cl.comments[i])]
@@ -1570,8 +1621,263 @@ def _request_error(cl: Cl, marker: Marker, request: list[str] | None, permission
     actor_type = str if cl.tracker == "gh" else int
     for role, actor in actors:
         if type(actor) is not actor_type or actor not in writers:
-            return f"{role}の書き込み権限を確認できない"
+            return f"{role}の書き込み権限を確認できない: {actor!r}"
     return None
+
+
+DOMAIN = "docs/agents/domain.md"
+
+
+def _git_bytes(*args):
+    return subprocess.run(["git", *args], env=_env(), capture_output=True, check=True).stdout
+
+
+def _tree_files(base, *paths):
+    entries = _git_bytes("ls-tree", "--full-tree", "-rz", base, "--", *paths)
+    files = {}
+    for entry in entries.rstrip(b"\0").split(b"\0") if entries else ():
+        meta, name = entry.split(b"\t", 1)
+        mode, _, oid = meta.decode().split()
+        files[name.decode()] = mode, oid
+    return files
+
+
+def _source(files, path):
+    if path not in files or files[path][0] not in ("100644", "100755"):
+        raise ValueError(f"{path} が通常 file に無い")
+    try:
+        return _git_bytes("cat-file", "blob", files[path][1]).decode()
+    except UnicodeError as error:
+        raise ValueError(f"{path} を UTF-8 で読めない") from error
+
+
+def norm_declaration(base):
+    if not base:
+        raise ValueError("既定 branch を確認できない")
+    files = _tree_files(base, DOMAIN)
+    if DOMAIN not in files:
+        return None
+    text = _source(files, DOMAIN).replace("\r\n", "\n")
+    return text if _rules().section(text) is not None else None
+
+
+def _script(path):
+    spec = spec_from_file_location(path.stem, path)
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@cache
+def _rules():
+    return _script(SKILL_MD.parent / "scripts/rule_sources.py")
+
+
+def norm_note(body):
+    return _rules().norm_note(body)
+
+
+def _norm_sources(files, text, paths):
+    # 配布元の同じ版の照合器を使い、候補のコードは読み込まない。
+    # 他の skill の file は、この file の dir からの相対 path 1 本で指す (skill の置き場の段数は配り方で変わり、この形の path だけがそれに合わせて書き換わる)
+    scripts = Path(__file__).resolve().parent
+    matcher = _script((scripts / "../../claude-config-reference/scripts/list-matching-rules.py").resolve())
+    declared, errors = _rules().declared(text, paths, matcher)
+    if errors or declared is None:
+        raise ValueError("、".join(errors) or "規約の置き場を読めない")
+    names = {DOMAIN, *declared}
+    if "REVIEW.md" in files:
+        names.add("REVIEW.md")
+    for path in paths:
+        for parent in PurePosixPath(path).parents:
+            name = str(parent / "CLAUDE.md")
+            if name in files:
+                names.add(name)
+    if ".claude/CLAUDE.md" in files:
+        names.add(".claude/CLAUDE.md")
+    for name in files:
+        if name.startswith(".claude/rules/") and name.endswith(".md"):
+            try:
+                patterns = matcher.rule_globs(_source(files, name))
+            except matcher.Unreadable as error:
+                raise ValueError(f"{name}: {error}") from error
+            if patterns is None or any(matcher.glob_regex(g).fullmatch(p) for g in patterns for p in paths):
+                names.add(name)
+    for name in sorted(names):
+        _source(files, name)
+    return {p: files[p][1] for p in sorted(names)}
+
+
+class ChangedDeclaration(ValueError):
+    """既定 branch と区別して、CL 側の修正を促す。"""
+
+
+def _check_declared_files(tree, diff, files, original):
+    """変更後の宣言は壊れる変更を止めるためだけに読む。glob が当たらない宣言先の削除も拾う。"""
+    text = norm_declaration(tree)
+    if text is None:
+        return
+    declared, errors = _rules().declared(text, None, None)
+    if errors:
+        raise ValueError("、".join(errors))
+    previous, _ = _rules().declared(original, None, None)
+    changed = [name for name in declared if name in diff or (
+        DOMAIN in diff and (name not in previous or name in files))]
+    if changed:
+        files = _tree_files(tree, *changed)
+        for name in changed:
+            _source(files, name)
+
+
+def _norm_input(cl, base, target, head, files, text):
+    tree = (_git_out("rev-parse", head + "^{tree}") if _is_ancestor(target, head)
+            else _git_out("merge-tree", "--write-tree", head, target))
+    raw = _git_bytes("diff", "--raw", "--no-relative", "--no-abbrev", "--no-renames", "--no-ext-diff", "--no-textconv",
+                     "--ignore-submodules=none", "-z", target, tree, "--").decode().split("\0")
+    diff = dict(zip(raw[1::2], raw[:-1:2], strict=True))
+    sources = _norm_sources(files, text, diff)
+    try:
+        _check_declared_files(tree, diff, files, text)
+    except ValueError as error:
+        raise ChangedDeclaration(f"変更後の宣言・宣言先（統合後の tree {tree}）: {error}。CL を直す") from error
+    commits = [s for s in _rev_list(f"{target}..{head}") if not _is_target_merge(s, target)]
+    return dict(base=base, target_sha=target, head=head, tree=tree, tracker=cl.tracker, cl=cl.number,
+                target=cl.target, diff=diff, sources=sources, commits=commits)
+
+
+def norm_record(inputs):
+    """判定者には全件を渡し、コメントには 3 つの一覧のダイジェストだけを載せる。"""
+    record = inputs.copy()
+    for key in ("diff", "sources", "commits"):
+        raw = json.dumps(inputs[key], sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        record[key] = hashlib.sha256(raw.encode()).hexdigest()
+    return record
+
+
+def _matching_note(body, expected):
+    note = json.loads(body.partition("\n")[2], object_pairs_hook=_unique_keys)
+    recorded = note["input"]
+    if type(recorded["cl"]) is not int or recorded["cl"] <= 0 or any(
+            recorded[k] != expected[k] for k in ("tracker", "cl", "diff", "sources", "commits")):
+        raise ValueError("対象・差分・適用規約・commit の不一致")
+    return note
+
+
+def _stale_reference(note, base, files):
+    """記録した既定 branch の同じ path に実在した完全な OID だけで失効を確定する。"""
+    previous = note["input"].get("base")
+    refs = note.get("references")
+    if (not isinstance(refs, dict) or previous == base or not isinstance(previous, str)
+            or not re.fullmatch("[a-f0-9]{40}", previous)):
+        return False
+    for path, oid in refs.items():
+        if (not isinstance(oid, str) or not re.fullmatch("[a-f0-9]{40}", oid)
+                or (path in files and files[path][1] == oid)):
+            continue
+        try:
+            if _is_ancestor(previous, base) and _tree_files(previous, path).get(path) in (
+                    ("100644", oid), ("100755", oid)):
+                return True
+        except (ValueError, subprocess.CalledProcessError):
+            continue
+    return False
+
+
+def _norm_verdict(note, inputs, files):
+    recorded = note["input"]
+    if not isinstance(recorded["target"], str) or not recorded["target"] or any(
+            not re.fullmatch("[a-f0-9]{40}", recorded[k]) for k in ("base", "target_sha", "head", "tree")):
+        raise ValueError("判定時の版が不明")
+    if note["verdict"] == "missing":
+        return "missing", str(note["reason"])
+    for path, oid in note["references"].items():
+        if path not in files or files[path][1] != oid:
+            raise ValueError(f"参照先の版が違う: {path}")
+        _source(files, path)
+    sources = {**inputs["sources"], **note["references"]}
+    if type(note["seconds"]) is not int or note["seconds"] < 0:
+        raise ValueError("所要秒数が不明")
+    if note["verdict"] == "unreadable":
+        return "unreadable", str(note["reason"])
+    checks = note["checks"]
+    if set(checks.keys()) != set(sources) or not all(isinstance(v, str) and v.strip() for v in checks.values()):
+        raise ValueError("規約ごとの根拠が不足")
+    if not isinstance(note["findings"], list):
+        raise ValueError("違反の一覧が無い")
+    remaining = []
+    for finding in note["findings"]:
+        source, line, quote = finding["source"], finding["line"], finding["quote"]
+        if (source not in sources or finding["path"] not in inputs["diff"] or type(line) is not int or line < 1
+                or not all(isinstance(v, str) and v.strip() for v in (quote, finding["reason"], finding["evidence"]))
+                or type(finding["refuted"]) is not bool):
+            raise ValueError("違反の根拠が不明")
+        lines = _source(files, source).splitlines()
+        if line > len(lines) or quote not in lines[line - 1]:
+            raise ValueError(f"{source}:{line} に引用が無い")
+        if not finding["refuted"]:
+            remaining.append(finding)
+        elif finding["evidence"] == "なし":
+            raise ValueError("反証の具体物が無い")
+    verdict = "fail" if remaining else "pass"
+    if note["verdict"] != verdict:
+        raise ValueError("違反と合否が矛盾")
+    return verdict, remaining
+
+
+def final_norm(cl, base, target, head, result, access, request_id=None):
+    """未宣言なら出力を増やさない。合格の投稿だけを再検査の証拠に結ぶ。"""
+    def hold(status, reason):
+        return dict(number=12, hit=True, evidence=[dict(status=status, reason=reason)])
+
+    try:
+        text = norm_declaration(base)
+        if text is None:
+            return None
+        files = _tree_files(base)
+        inputs = _norm_input(cl, base, target, head, files, text)
+    except ChangedDeclaration as error:
+        return hold("unreadable", str(error))
+    except (ValueError, subprocess.CalledProcessError) as error:
+        return hold("unreadable", f"{base}: {error}")
+    result["norm_input"] = inputs
+    result["norm_record"] = norm_record(inputs)
+    latest = hold("missing", "最終規約判定が無い")
+    binding = None
+    for i, body in enumerate(cl.comments):
+        if not norm_note(body):
+            continue
+        actor = cl.comment_authors[i]
+        if actor is None or actor == "":
+            continue
+        if type(actor) is not (str if cl.tracker == "gh" else int) or access.get(actor) is None:
+            return hold("missing", "判定の投稿者の書き込み権限を確認できない")
+        if not access[actor]:
+            continue
+        binding = None
+        if request_id and i >= cl.comment_ids.index(request_id):
+            return hold("missing", "依頼後の判定は使えない")
+        if not cl.unedited[i] or not cl.comment_ids[i] or cl.comment_ids.count(cl.comment_ids[i]) != 1:
+            latest = hold("missing", "判定の id または未編集を確認できない")
+            continue
+        note = None
+        try:
+            note = _matching_note(body, result["norm_record"])
+            verdict, detail = _norm_verdict(note, inputs, files)
+        except (ValueError, TypeError, KeyError, AttributeError, RecursionError) as error:
+            if note is not None and note.get("verdict") == "fail" and not _stale_reference(note, base, files):
+                return hold("fail", f"不合格の根拠が不備で違反を特定できない（{error}）。差分を直すか、人に引き継ぐ")
+            latest = hold("missing", f"判定を利用できない: {error}")
+            continue
+        if verdict == "fail":
+            return hold("fail", {"違反": detail, "再開": "差分を直す。人が方針を決めた場合だけ別の CL で規約を変更する"})
+        if verdict in ("unreadable", "missing"):
+            latest = hold(verdict, detail)
+        else:
+            binding = classification_id(cl.comment_ids[i], body)
+    if binding is None:
+        return latest
+    result["final_norm"] = binding
+    return dict(number=12, hit=False, evidence=[])
 
 
 def _path_items(paths: list[str], decl: Declaration, cl: Cl, result: dict, *,
@@ -1584,8 +1890,8 @@ def _path_items(paths: list[str], decl: Declaration, cl: Cl, result: dict, *,
         actor = cl.comment_authors[i]
         if not cl.unedited[i]:
             binding, reason = {}, "分類が未編集と確認できない"
-        elif (type(actor) is not (str if cl.tracker == "gh" else int) or len(answer_permissions) != 1
-              or _writer(cl.tracker, _read_object(answer_permissions[0], "--permission", [])) != actor):
+        elif (type(actor) is not (str if cl.tracker == "gh" else int) or actor not in _writers(
+                cl.tracker, answer_permissions)):
             binding, reason = {}, "分類の投稿者の書き込み権限を確認できない"
     protected = protected_paths(paths, decl, answers=answers, classified=bool(binding))
     if binding:
@@ -1634,6 +1940,16 @@ def evaluate(cl_path: str, remote: str, purpose: str, recorded_head: str | None,
                              else "全件に答えると merge の依頼になります。問いの後に CL 自身の commit が増えず、"
                                   "保護 path と外部反映を含む代行の判定を通れば merge します。")
                 result["answer_question"] = f"CL #{cl.number} {result['head']} — {condition}"
+        if recorded_head is not None:
+            try:
+                default = default_branch(remote)
+            except Fatal as error:
+                result["stop"] = str(error)
+            else:
+                item = final_norm(cl, _commit(f"{remote}/{default}"), _commit(result["target"]), result["head"],
+                                  result, _access(cl.tracker, permissions))
+                if item:
+                    result["items"].append(item)
         return {"purpose": purpose, **result}
     if explicit_request:
         raise Fatal("--explicit-request は --purpose delegated にだけ付ける")
@@ -1677,10 +1993,18 @@ def evaluate(cl_path: str, remote: str, purpose: str, recorded_head: str | None,
     items = {i["number"]: i for i in base["items"]}
     paths = _changed_paths(base["target"], base["head"])
     items.update((i["number"], i) for i in _path_items(paths, decl, cl, base))
+    norm = final_norm(cl, _commit(f"{remote}/{default}"), _commit(base["target"]), base["head"], base,
+                      _access(cl.tracker, permissions), request[0] if purpose == "auto-merge" else None)
+    if norm:
+        if purpose == "ready":
+            base["norm_check"] = norm
+        else:
+            items[12] = norm
     if purpose == "auto-merge":
         base.pop("classify", None)
         evidence, out["stop_and_notify"], record = recheck.assess(
-            decl, cl, base["target"], base["head"], paths, base.get("classification"))
+            decl, cl, base["target"], base["head"], paths, base.get("classification"), base.get("final_norm"),
+            held=norm is not None and norm["hit"])
         items[9] = {"number": 9, "hit": bool(evidence), "evidence": evidence}
     labelled = human_label in cl.labels
     items[10] = {"number": 10, "hit": labelled, "evidence": [f"label {human_label}"] if labelled else []}
@@ -1693,6 +2017,10 @@ def evaluate(cl_path: str, remote: str, purpose: str, recorded_head: str | None,
     out["items"] = chosen
     out["hits"] = hits
     out["verdict"] = RETURN if hits else "pass"
+    if purpose == "auto-merge" and norm and norm["hit"] and not any(
+            item["hit"] and item["number"] != 12 and (item["number"] != 9 or recheck.exit_code is not None)
+            for item in chosen):
+        out["verdict"] = "保留"
     if purpose == "ready":
         out["line"] = VERDICT_PREFIX + (RETURN + " — " + "・".join(hits) if hits else "pass")
     elif not hits:

@@ -4,7 +4,7 @@
 
 応答のたびに context 全体を読み直すので、依存先の照会・撃ち直し・失敗が無い巡は次の 4 つの message で終える。各 message の呼び出しの結果は、その応答の結果として受け取る (出力を変数に入れて後の応答で表示し直さない・途中で切らない)。本書のコマンドは、どれも対象 repo の作業ツリーを cwd にして起動する。
 
-1. 起動の prompt のとおり、「範囲」の `start` の起動と file の Read を並べる。代行する呼び出し元は、SKILL.md「進行の置き場」の prompt が並べる file のうち本書のほかの Read と、`start` を並べる
+1. 起動の prompt のとおり、「範囲」の `start` の起動と file の Read を並べる。代行する呼び出し元は、[進行役への依頼](round.md#進行役への依頼) の prompt が並べる file のうち本書のほかの Read と、`start` を並べる
 2. 次のうち要るものだけを、1 つの message にすべて並べて取る (置き場の正本の Read と `diff` の Read も同じ message に並べる)。どれも要らなければ、この message を飛ばす
    - `issue-tracker.md` が置き場の正本として別の file を指していれば、その file
    - `start` の `diff_text` が null なら、`diff` の file。`diff_reads` の `offset` と `limit` の組ごとに 1 つの Read にする (組ごとなら 1 回で読み切れる)
